@@ -32,6 +32,7 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 | 0159 | `server`: ignora pedidos de ativação sem entrada do usuário (roubo de foco) |
 | 0160, 0163, 0164, 0165 | `wlmaker`: limite de arquivos, sinais bloqueados em todas as threads, programas do Autostart sem zumbis, SIGTERM como Sair |
 | 0161, 0162, 0168 | testes do refactor do layout, avisos do compilador, erros de protocolo no log |
+| 0187 | `idle`: a contagem recomeça quando o último inibidor acaba (antes bloqueava na hora); o `ScreenLock.SettingsFile` (`LockAfter=`, relido por inotify) serve ao Big WindowMaker e pode ir junto ou ficar aqui |
 | libbase 0001, 0002 | `subprocess`: fecha os pipes de um processo terminado (close-on-exec); inicializa as saídas no teste |
 | libbase 0003 | `plist`: string sem aspas só se for ASCII |
 
