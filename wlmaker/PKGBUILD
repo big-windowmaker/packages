@@ -439,13 +439,19 @@
 #         (GTK; GParted em "Nova partição") entrava como filho da janela-mãe
 #         e depois virava janela própria ainda dentro dela: BS_ASSERT, o
 #         wlmaker abortava e a sessão voltava ao login
+#   0190  Tela cheia: entrar/sair dela não desativa mais a janela por um
+#         instante (o jogo SDL/Wine via perda de foco e se minimizava); uma
+#         janela tela cheia só fica acima das outras enquanto ativa (EWMH):
+#         o jogo ou launcher aberto pelo Big Picture da Steam aparece na
+#         frente, e o Big Picture volta ao topo (com o foco) quando o jogo
+#         fecha, também com o jogo em outro monitor
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
 #         lidos de volta; o check() falhava com LANG=pt_BR)
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=14
+pkgrel=15
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -665,6 +671,7 @@ _patches=(
   0187-idle-Reads-the-lock-time-from-ScreenLock.SettingsFil.patch
   0188-lock_mgr-An-output-without-a-lock-surface-yet-is-ski.patch
   0189-xwl_surface-A-transient-dialog-that-becomes-modal-le.patch
+  0190-workspace-A-window-activated-over-a-fullscreen-one-i.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -857,6 +864,7 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             'bf2163e7903e9d04ca73188484cc5e5a4debf98e974e3479819245294eb49891'
             'ce1559e7acb37784ff5e0dc0d709b1a7cad6c280bf85dec5c9d96349a088dc66'
             '477e225568ac30c271f772949af17d596cb9a4d0b4d9514ca3b207ff7995bf9a'
+            '7683be5ae76b7acf6a62ec9b06ef1187c7ba27c14ec342b4250a0e2c1fb8f606'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5')
