@@ -11,7 +11,6 @@ pkgbase = wlmaker
 	makedepends = gettext
 	makedepends = cmake
 	makedepends = git
-	makedepends = librsvg
 	makedepends = wayland-protocols
 	makedepends = wmake-zones>=0.5.0
 	depends = cairo

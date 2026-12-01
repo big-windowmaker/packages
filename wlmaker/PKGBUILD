@@ -482,7 +482,6 @@ makedepends=(
   gettext  # catálogos .mo do domínio wlmaker (msgfmt)
   cmake
   git
-  librsvg  # o wlmaker desenha os ícones SVG do Alt+Tab (0140)
   wayland-protocols
   'wmake-zones>=0.5.0'  # núcleo das zonas (estático sem LTO, 0104): histórico, foco espacial, modos (0113), Rolagem (0183)
 )
