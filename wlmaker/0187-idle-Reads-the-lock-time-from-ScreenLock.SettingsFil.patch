@@ -1,4 +1,4 @@
-From 6ae2591034b780c31d5d01a5e9cd3985ad6751fc Mon Sep 17 00:00:00 2001
+From 4cfda9916b55f59f4380a953553c4b445f173bf2 Mon Sep 17 00:00:00 2001
 From: ruscher <rruscher@gmail.com>
 Date: Sun, 29 Nov 2026 01:07:20 -0300
 Subject: [PATCH] idle: Reads the lock time from ScreenLock.SettingsFile;
@@ -17,13 +17,13 @@ locked the screen right at its end.
 
 Adds a unit test for the settings parser.
 ---
- src/idle.c           | 260 +++++++++++++++++++++++++++++++++++++++++--
+ src/idle.c           | 273 +++++++++++++++++++++++++++++++++++++++++--
  src/idle.h           |  20 +++-
  tests/wlmaker_test.c |   2 +
- 3 files changed, 272 insertions(+), 10 deletions(-)
+ 3 files changed, 285 insertions(+), 10 deletions(-)
 
 diff --git a/src/idle.c b/src/idle.c
-index 0b9230a..bafa64d 100644
+index 0b9230a..a16adcf 100644
 --- a/src/idle.c
 +++ b/src/idle.c
 @@ -23,8 +23,15 @@
@@ -87,19 +87,20 @@ index 0b9230a..bafa64d 100644
      monitor_ptr->wl_event_loop_ptr = wl_display_get_event_loop(
          server_ptr->wl_display_ptr);
  
-@@ -154,6 +185,11 @@ wlmaker_idle_monitor_t *wlmaker_idle_monitor_create(
+@@ -154,6 +185,12 @@ wlmaker_idle_monitor_t *wlmaker_idle_monitor_create(
          return NULL;
      }
  
 +    // 'SettingsFile': The time set in the session's preferences, read again
 +    // when the file changes.
-+    _wlmaker_idle_monitor_load_settings(monitor_ptr);
++    // The watch first: A change while the file is read is not missed.
 +    _wlmaker_idle_monitor_watch(monitor_ptr);
++    _wlmaker_idle_monitor_load_settings(monitor_ptr);
 +
      monitor_ptr->timer_event_source_ptr = wl_event_loop_add_timer(
          monitor_ptr->wl_event_loop_ptr,
          _wlmaker_idle_monitor_timer,
-@@ -191,6 +227,19 @@ void wlmaker_idle_monitor_destroy(wlmaker_idle_monitor_t *idle_monitor_ptr)
+@@ -191,6 +228,19 @@ void wlmaker_idle_monitor_destroy(wlmaker_idle_monitor_t *idle_monitor_ptr)
          idle_monitor_ptr->timer_event_source_ptr = NULL;
      }
  
@@ -119,7 +120,7 @@ index 0b9230a..bafa64d 100644
      if (NULL != idle_monitor_ptr->lock_config_dict_ptr) {
          bspl_dict_unref(idle_monitor_ptr->lock_config_dict_ptr);
          idle_monitor_ptr->lock_config_dict_ptr = NULL;
-@@ -210,13 +259,7 @@ void wlmaker_idle_monitor_reset(wlmaker_idle_monitor_t *idle_monitor_ptr)
+@@ -210,13 +260,7 @@ void wlmaker_idle_monitor_reset(wlmaker_idle_monitor_t *idle_monitor_ptr)
          idle_monitor_ptr->wlr_idle_notifier_v1_ptr,
          idle_monitor_ptr->server_ptr->wlr_seat_ptr);
  
@@ -134,7 +135,7 @@ index 0b9230a..bafa64d 100644
  }
  
  /* ------------------------------------------------------------------------- */
-@@ -273,7 +316,40 @@ void wlmaker_idle_monitor_uninhibit(wlmaker_idle_monitor_t *idle_monitor_ptr)
+@@ -273,7 +317,40 @@ void wlmaker_idle_monitor_uninhibit(wlmaker_idle_monitor_t *idle_monitor_ptr)
      wlr_idle_notifier_v1_set_inhibited(
          idle_monitor_ptr->wlr_idle_notifier_v1_ptr,
          0 < idle_monitor_ptr->inhibits);
@@ -176,7 +177,7 @@ index 0b9230a..bafa64d 100644
  }
  
  /* == Local (static) methods =============================================== */
-@@ -329,6 +405,10 @@ int _wlmaker_idle_monitor_timer(void *data_ptr)
+@@ -329,6 +406,10 @@ int _wlmaker_idle_monitor_timer(void *data_ptr)
   */
  int _wlmaker_idle_msec(wlmaker_idle_monitor_t *idle_monitor_ptr)
  {
@@ -187,7 +188,7 @@ index 0b9230a..bafa64d 100644
      const char *idle_seconds_ptr = bspl_dict_get_string_value(
          idle_monitor_ptr->lock_config_dict_ptr, "IdleSeconds");
      if (NULL == idle_seconds_ptr) return 0;
-@@ -345,6 +425,130 @@ int _wlmaker_idle_msec(wlmaker_idle_monitor_t *idle_monitor_ptr)
+@@ -345,6 +426,142 @@ int _wlmaker_idle_msec(wlmaker_idle_monitor_t *idle_monitor_ptr)
      return 1000 * seconds;
  }
  
@@ -257,22 +258,34 @@ index 0b9230a..bafa64d 100644
 +{
 +    char *path_ptr = _wlmaker_idle_settings_path(idle_monitor_ptr);
 +    if (NULL == path_ptr) return;
++    // The directory: "." for a bare file name (read relative to the current
++    // directory, too), "/" for a file in the root directory.
++    const char *dir_ptr = ".";
++    const char *basename_ptr = path_ptr;
 +    char *slash_ptr = strrchr(path_ptr, '/');
-+    if (NULL == slash_ptr || slash_ptr == path_ptr) {
++    if (NULL != slash_ptr) {
++        basename_ptr = slash_ptr + 1;
++        if (slash_ptr == path_ptr) {
++            dir_ptr = "/";
++        } else {
++            *slash_ptr = '\0';
++            dir_ptr = path_ptr;
++        }
++    }
++    if ('\0' == *basename_ptr) {
 +        free(path_ptr);
 +        return;
 +    }
-+    *slash_ptr = '\0';
-+    idle_monitor_ptr->settings_basename_ptr = logged_strdup(slash_ptr + 1);
-+    if (0 != mkdir(path_ptr, 0755) && EEXIST != errno) {
-+        bs_log(BS_DEBUG | BS_ERRNO, "Failed mkdir(%s)", path_ptr);
++    idle_monitor_ptr->settings_basename_ptr = logged_strdup(basename_ptr);
++    if (0 != mkdir(dir_ptr, 0755) && EEXIST != errno) {
++        bs_log(BS_DEBUG | BS_ERRNO, "Failed mkdir(%s)", dir_ptr);
 +    }
 +    idle_monitor_ptr->inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
 +    if (0 > idle_monitor_ptr->inotify_fd ||
 +        0 > inotify_add_watch(
-+            idle_monitor_ptr->inotify_fd, path_ptr,
++            idle_monitor_ptr->inotify_fd, dir_ptr,
 +            IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_MOVED_FROM)) {
-+        bs_log(BS_WARNING | BS_ERRNO, "Failed to watch %s", path_ptr);
++        bs_log(BS_WARNING | BS_ERRNO, "Failed to watch %s", dir_ptr);
 +        free(path_ptr);
 +        return;
 +    }
@@ -318,7 +331,7 @@ index 0b9230a..bafa64d 100644
  /* ------------------------------------------------------------------------- */
  /**
   * Creates and adds a new inhibitor to the monitor.
-@@ -447,4 +651,44 @@ void _wlmaker_idle_monitor_handle_unlock(
+@@ -447,4 +664,44 @@ void _wlmaker_idle_monitor_handle_unlock(
      wlmaker_idle_monitor_reset(idle_monitor_ptr);
  }
  

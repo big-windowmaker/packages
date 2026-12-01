@@ -1,6 +1,6 @@
 # Patches do wlmaker e o upstream
 
-O pacote `wlmaker` aplica 180 patches (177 do wlmaker e 3 do `libbase`) sobre o
+O pacote `wlmaker` aplica 183 patches (180 do wlmaker e 3 do `libbase`) sobre o
 commit `5576886` do [phkaeser/wlmaker](https://github.com/phkaeser/wlmaker).
 Cada rebase custa uma rodada inteira, e uma mudança grande no upstream pode
 nos prender a uma versão velha. A meta do
@@ -34,6 +34,8 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 | 0161, 0162, 0168 | testes do refactor do layout, avisos do compilador, erros de protocolo no log |
 | 0187 | `idle`: a contagem recomeça quando o último inibidor acaba (antes bloqueava na hora); o `ScreenLock.SettingsFile` (`LockAfter=`, relido por inotify) serve ao Big WindowMaker e pode ir junto ou ficar aqui |
 | 0188 | `lock_mgr`: pula a atualização de um monitor que ainda não tem superfície de bloqueio (segfault ao voltar um monitor com a sessão bloqueada); vai ao upstream |
+| 0189 | `xwl_surface`: um diálogo transitório antes de modal (GTK: GParted, "Nova partição") sai da janela-mãe antes de ganhar janela própria (BS_ASSERT em `container.c`, a sessão caía); vai ao upstream |
+| 0190 | `workspace`: entrar/sair da tela cheia não desativa a janela (jogos SDL se minimizavam); tela cheia acima das outras só enquanto ativa (EWMH), na ordem entre si; vai ao upstream |
 | libbase 0001, 0002 | `subprocess`: fecha os pipes de um processo terminado (close-on-exec); inicializa as saídas no teste |
 | libbase 0003 | `plist`: string sem aspas só se for ASCII |
 

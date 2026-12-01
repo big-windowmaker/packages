@@ -1,4 +1,4 @@
-From 7d29b02710468f714dd48719199175f7518da785 Mon Sep 17 00:00:00 2001
+From c0ae09e4478811acfcec662cd3bc1956c39ec3cf Mon Sep 17 00:00:00 2001
 From: ruscher <rruscher@gmail.com>
 Date: Mon, 30 Nov 2026 16:15:01 -0300
 Subject: [PATCH] workspace: A window activated over a fullscreen one is shown,
@@ -14,18 +14,22 @@ window was activated: A game or launcher started from Steam's Big
 Picture got the keyboard focus, but stayed hidden behind it. As EWMH
 asks, a fullscreen window is now above the others only while activated:
 Activating an overlapping window stacks it right below that window;
-activating it again brings it back on top.
+activating it again brings it back on top. Several overlapping fullscreen
+windows keep their order below it.
 
 The topmost visible window (the one activated when the activated window
 is unmapped or minimized) also considers the fullscreen windows: Big
 Picture on another output did not get the focus back when the game was
 closed.
+
+Adds the fullscreen_keeps_activation, fullscreen_stacking and
+fullscreen_stacking_order tests.
 ---
- src/toolkit/workspace.c | 382 +++++++++++++++++++++++++++++++++++++---
- 1 file changed, 361 insertions(+), 21 deletions(-)
+ src/toolkit/workspace.c | 467 ++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 446 insertions(+), 21 deletions(-)
 
 diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
-index 1ddcc28..9df972d 100644
+index 1ddcc28..4def443 100644
 --- a/src/toolkit/workspace.c
 +++ b/src/toolkit/workspace.c
 @@ -248,6 +248,13 @@ static const int _wlmtk_workspace_placement_step = 24;
@@ -100,7 +104,7 @@ index 1ddcc28..9df972d 100644
              workspace_ptr->activated_window_ptr = window_ptr;
              wlmtk_window_set_activated(window_ptr, true);
          }
-@@ -880,17 +889,126 @@ wlmtk_workspace_t *wlmtk_workspace_from_dlnode(
+@@ -880,17 +889,129 @@ wlmtk_workspace_t *wlmtk_workspace_from_dlnode(
  wlmtk_window_t *_wlmtk_workspace_topmost_visible_window(
      wlmtk_workspace_t *workspace_ptr)
  {
@@ -195,6 +199,8 @@ index 1ddcc28..9df972d 100644
 +        &workspace_ptr->window_container) return;
 +
 +    struct wlr_box box = wlmtk_window_get_bounding_box(window_ptr);
++    // Each one below the previous one moved: They keep their order.
++    wlmtk_window_t *above_ptr = window_ptr;
 +    bs_dllist_node_t *dlnode_ptr =
 +        workspace_ptr->fullscreen_container.elements.head_ptr;
 +    while (NULL != dlnode_ptr) {
@@ -206,9 +212,9 @@ index 1ddcc28..9df972d 100644
 +        struct wlr_box intersection;
 +        if (!wlr_box_intersection(&intersection, &box, &fs_box)) continue;
 +
-+        // Right below `window_ptr`: Atop the element below it, if any.
-+        bs_dllist_node_t *below_ptr =
-+            wlmtk_dlnode_from_element(element_ptr)->next_ptr;
++        // Right below `above_ptr`: Atop the element below it, if any.
++        bs_dllist_node_t *below_ptr = wlmtk_dlnode_from_element(
++            wlmtk_window_element(above_ptr))->next_ptr;
 +        wlmtk_container_remove_element(
 +            &workspace_ptr->fullscreen_container, fs_element_ptr);
 +        wlmtk_container_add_element_atop(
@@ -216,43 +222,46 @@ index 1ddcc28..9df972d 100644
 +            NULL != below_ptr ? wlmtk_element_from_dlnode(below_ptr) : NULL,
 +            fs_element_ptr);
 +
-+        // Also right after `window_ptr` in @ref wlmtk_workspace_t::windows.
++        // Also right after `above_ptr` in @ref wlmtk_workspace_t::windows.
 +        bs_dllist_node_t *fs_win_dlnode_ptr =
 +            wlmtk_dlnode_from_window(fs_window_ptr);
 +        bs_dllist_remove(&workspace_ptr->windows, fs_win_dlnode_ptr);
 +        bs_dllist_node_t *after_ptr =
-+            wlmtk_dlnode_from_window(window_ptr)->next_ptr;
++            wlmtk_dlnode_from_window(above_ptr)->next_ptr;
 +        if (NULL != after_ptr) {
 +            bs_dllist_insert_node_before(
 +                &workspace_ptr->windows, after_ptr, fs_win_dlnode_ptr);
 +        } else {
 +            bs_dllist_push_back(&workspace_ptr->windows, fs_win_dlnode_ptr);
 +        }
++        above_ptr = fs_window_ptr;
 +    }
 +}
 +
  /* ------------------------------------------------------------------------- */
  /** Virtual destructor, wraps to our dtor. */
  void _wlmtk_workspace_window_element_destroy(wlmtk_element_t *element_ptr)
-@@ -1541,6 +1659,8 @@ static void test_multi_output_extents(bs_test_t *test_ptr);
+@@ -1541,6 +1662,9 @@ static void test_multi_output_extents(bs_test_t *test_ptr);
  static void test_multi_output_reposition(bs_test_t *test_ptr);
  static void test_window_position(bs_test_t *test_ptr);
  static void test_reposition(bs_test_t *test_ptr);
 +static void test_fullscreen_keeps_activation(bs_test_t *test_ptr);
 +static void test_fullscreen_stacking(bs_test_t *test_ptr);
++static void test_fullscreen_stacking_order(bs_test_t *test_ptr);
  
  static void *_wlmtk_workspace_test_setup(void);
  static void _wlmtk_workspace_test_teardown(void *setup_context_ptr);
-@@ -1564,6 +1684,8 @@ static const bs_test_case_t _wlmtk_workspace_test_cases[] = {
+@@ -1564,6 +1688,9 @@ static const bs_test_case_t _wlmtk_workspace_test_cases[] = {
      { 1, "multi_output_reposition", test_multi_output_reposition },
      { 1, "window_position", test_window_position },
      { 1, "reposition", test_reposition },
 +    { 1, "fullscreen_keeps_activation", test_fullscreen_keeps_activation },
 +    { 1, "fullscreen_stacking", test_fullscreen_stacking },
++    { 1, "fullscreen_stacking_order", test_fullscreen_stacking_order },
      BS_TEST_CASE_SENTINEL()
  };
  
-@@ -2828,4 +2950,222 @@ void test_placement_pointer_output(bs_test_t *test_ptr)
+@@ -2828,4 +2955,302 @@ void test_placement_pointer_output(bs_test_t *test_ptr)
      wl_display_destroy(display_ptr);
  }
  
@@ -470,6 +479,86 @@ index 1ddcc28..9df972d 100644
 +    wlmtk_element_destroy(&fe2_ptr->element);
 +    wlmtk_window_destroy(w1);
 +    wlmtk_element_destroy(&fe1_ptr->element);
++    wlmtk_workspace_destroy(ws_ptr);
++    wl_display_destroy(display_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Tests that two overlapping fullscreen windows, moved below a window that
++ * gets activated over them, keep their order (the topmost one stays right
++ * below the activated window).
++ */
++void test_fullscreen_stacking_order(bs_test_t *test_ptr)
++{
++    struct wl_display *display_ptr = wl_display_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, display_ptr);
++    struct wlr_output_layout *wlr_output_layout_ptr =
++        wlr_output_layout_create(display_ptr);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, wlr_output_layout_ptr);
++    struct wlr_output o1 = { .width = 1024, .height = 768, .scale = 1 };
++    wlmtk_test_wlr_output_init(&o1);
++    wlr_output_layout_add(wlr_output_layout_ptr, &o1, 0, 0);
++    wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(
++        wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
++    wlmtk_workspace_enable(ws_ptr, true);
++    wlmtk_container_t *fs_ptr = &ws_ptr->fullscreen_container;
++    wlmtk_container_t *wc_ptr = &ws_ptr->window_container;
++
++    // Two fullscreen windows on o1.
++    wlmtk_fake_element_t *fe_ptr[3];
++    wlmtk_window_t *w[3];
++    for (int i = 0; i < 3; ++i) {
++        fe_ptr[i] = wlmtk_fake_element_create();
++        BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, fe_ptr[i]);
++        wlmtk_fake_element_set_dimensions(fe_ptr[i], 100, 100);
++        w[i] = wlmtk_test_window_create(&fe_ptr[i]->element);
++        BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, w[i]);
++    }
++    for (int i = 0; i < 2; ++i) {
++        wlmtk_workspace_map_window(ws_ptr, w[i]);
++        wlmtk_window_commit_fullscreen(w[i], true);
++        wlmtk_fake_element_set_dimensions(fe_ptr[i], 1024, 768);
++    }
++    // w[0] went below w[1] when w[1] was mapped: Activated, it is back.
++    wlmtk_workspace_activate_window(ws_ptr, w[0]);
++    for (int i = 0; i < 2; ++i) {
++        BS_TEST_VERIFY_EQ_OR_RETURN(
++            test_ptr, fs_ptr, wlmtk_window_element(w[i])->parent_container_ptr);
++    }
++    // Their order, top first.
++    wlmtk_window_t *top_ptr = wlmtk_window_from_element(
++        wlmtk_element_from_dlnode(fs_ptr->elements.head_ptr));
++    wlmtk_window_t *bottom_ptr = top_ptr == w[0] ? w[1] : w[0];
++
++    // A window over them (a dialog): Both right below it, in their order.
++    wlmtk_workspace_map_window(ws_ptr, w[2]);
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_window_is_activated(w[2]));
++    BS_TEST_VERIFY_TRUE(test_ptr, bs_dllist_empty(&fs_ptr->elements));
++    bs_dllist_node_t *n_ptr = wc_ptr->elements.head_ptr;
++    BS_TEST_VERIFY_EQ_OR_RETURN(
++        test_ptr, wlmtk_dlnode_from_element(wlmtk_window_element(w[2])), n_ptr);
++    BS_TEST_VERIFY_EQ_OR_RETURN(
++        test_ptr, wlmtk_dlnode_from_element(wlmtk_window_element(top_ptr)),
++        n_ptr->next_ptr);
++    BS_TEST_VERIFY_EQ_OR_RETURN(
++        test_ptr, wlmtk_dlnode_from_element(wlmtk_window_element(bottom_ptr)),
++        n_ptr->next_ptr->next_ptr);
++    BS_TEST_VERIFY_EQ_OR_RETURN(
++        test_ptr, wlmtk_dlnode_from_window(w[2]), ws_ptr->windows.head_ptr);
++    BS_TEST_VERIFY_EQ_OR_RETURN(
++        test_ptr, wlmtk_dlnode_from_window(top_ptr),
++        ws_ptr->windows.head_ptr->next_ptr);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, wlmtk_dlnode_from_window(bottom_ptr),
++        ws_ptr->windows.head_ptr->next_ptr->next_ptr);
++
++    for (int i = 2; i >= 0; --i) {
++        wlmtk_workspace_unmap_window(ws_ptr, w[i]);
++        wlmtk_window_destroy(w[i]);
++        wlmtk_element_destroy(&fe_ptr[i]->element);
++    }
 +    wlmtk_workspace_destroy(ws_ptr);
 +    wl_display_destroy(display_ptr);
 +}
