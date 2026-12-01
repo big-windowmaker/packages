@@ -426,13 +426,32 @@
 #         soltura era recusada e o ícone voltava)
 #   0186  Clip: se os ícones não puderem descer (sem espaço ou sem memória),
 #         a soltura é recusada e o ícone volta, sem dois ícones na mesma célula
+#   0187  Bloqueio por inatividade: o tempo vem do ScreenLock.SettingsFile
+#         (LockAfter=, o ~/.config/big-wm/idle.conf da aba Inatividade do
+#         big-wm-display-resolution), relido quando muda; ao fim do último
+#         inibidor (vídeo pausado, jogo fechado, big-wm-idle) a contagem
+#         recomeça, em vez de bloquear na hora
+#   0188  Tela de bloqueio: um monitor que (re)aparece com a sessão bloqueada
+#         ainda não tem a superfície do bloqueio; uma mudança de layout nesse
+#         intervalo (monitor que volta do sono, que cai e volta) derrubava o
+#         wlmaker (segfault em 0x18) e a sessão voltava ao login
+#   0189  XWayland: um diálogo que o X marca como transitório antes de modal
+#         (GTK; GParted em "Nova partição") entrava como filho da janela-mãe
+#         e depois virava janela própria ainda dentro dela: BS_ASSERT, o
+#         wlmaker abortava e a sessão voltava ao login
+#   0190  Tela cheia: entrar/sair dela não desativa mais a janela por um
+#         instante (o jogo SDL/Wine via perda de foco e se minimizava); uma
+#         janela tela cheia só fica acima das outras enquanto ativa (EWMH):
+#         o jogo ou launcher aberto pelo Big Picture da Steam aparece na
+#         frente, e o Big Picture volta ao topo (com o foco) quando o jogo
+#         fecha, também com o jogo em outro monitor
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
 #         lidos de volta; o check() falhava com LANG=pt_BR)
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=11
+pkgrel=15
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -463,7 +482,6 @@ makedepends=(
   gettext  # catálogos .mo do domínio wlmaker (msgfmt)
   cmake
   git
-  librsvg  # o wlmaker desenha os ícones SVG do Alt+Tab (0140)
   wayland-protocols
   'wmake-zones>=0.5.0'  # núcleo das zonas (estático sem LTO, 0104): histórico, foco espacial, modos (0113), Rolagem (0183)
 )
@@ -649,6 +667,10 @@ _patches=(
   0184-share-Scrolling-in-the-menu-of-the-wmake-zones-wl-do.patch
   0185-clip-A-drop-on-a-taken-cell-inserts-there-the-icons-.patch
   0186-clip-A-push-that-moves-nothing-refuses-the-drop-the-.patch
+  0187-idle-Reads-the-lock-time-from-ScreenLock.SettingsFil.patch
+  0188-lock_mgr-An-output-without-a-lock-surface-yet-is-ski.patch
+  0189-xwl_surface-A-transient-dialog-that-becomes-modal-le.patch
+  0190-workspace-A-window-activated-over-a-fullscreen-one-i.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -838,6 +860,10 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             '3b3b0208e988cc7a694c2cecd1fd4e6621a3aca6123923082a0e098bd8069387'
             '5f7e139c987b71e5c0512046b3f2fed464a1aa34bf9144b51d6309c02e670426'
             'a1d670724eca0734a372213be22fcd1022d066095b9a3cc60ef889b1a84f556a'
+            'b0f43340bf332cfaacce75cce185546affb6e24fedbebc01439f3140d373d75e'
+            'ce1559e7acb37784ff5e0dc0d709b1a7cad6c280bf85dec5c9d96349a088dc66'
+            '8fb147b61121c87cbcf9975e087e5a98fef311b4bd251f95b3162b4034f6bc3d'
+            '1df3015d1c8b43e2038684f90ec7ddcf0a5919703ceca9eb396e0cd25809f7db'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5')
