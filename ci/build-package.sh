@@ -48,6 +48,25 @@ cd "${work}/${pkgdir_arg}"
 PACKAGER=${PACKAGER:-Big WindowMaker <rruscher@gmail.com>}
 as_builder() { sudo -u builder -H env PATH=/usr/local/bin:/usr/bin "PACKAGER=$PACKAGER" "$@"; }
 
+# Dependências do build (as do pkgbase, as mesmas do makepkg --syncdeps)
+# instaladas antes, com novas tentativas: um espelho lento por um momento
+# (visto: "Operation too slow" baixando uma .sig) não derruba o build. O que
+# falhar nas três vezes fica para o makepkg --syncdeps, que mostra o erro.
+install_build_deps() {
+  local -a deps missing
+  mapfile -t deps < <(as_builder makepkg --printsrcinfo |
+    awk -F' = ' '/^$/ { exit } /^\t(make|check)?depends = / { print $2 }')
+  ((${#deps[@]})) || return 0
+  mapfile -t missing < <(pacman -T "${deps[@]}" || true)
+  ((${#missing[@]})) || return 0
+  for attempt in 1 2 3; do
+    pacman -S --needed --noconfirm --asdeps "${missing[@]}" && return 0
+    echo "falha ao instalar as dependências (tentativa ${attempt})" >&2
+    ((attempt < 3)) && sleep 30
+  done
+  return 0
+}
+
 echo "::group::namcap PKGBUILD"
 as_builder namcap PKGBUILD | tee "${work}/namcap-PKGBUILD.txt"
 echo "::endgroup::"
@@ -83,7 +102,7 @@ if [[ -f .ci-localdeps ]]; then
     # --nocheck: os testes da dependência rodam no job dela; aqui ela só
     # serve para compilar este pacote (e uma falha de teste dela não deve
     # aparecer como falha deste).
-    (cd "${work}/${dep}" && as_builder makepkg --syncdeps --noconfirm --cleanbuild --nocheck)
+    (cd "${work}/${dep}" && install_build_deps && as_builder makepkg --syncdeps --noconfirm --cleanbuild --nocheck)
     pacman -U --noconfirm "${work}/${dep}"/*.pkg.tar.zst
     echo "::endgroup::"
   done < .ci-localdeps
@@ -109,6 +128,7 @@ echo "::group::makepkg"
 if ((nodeps)); then
   as_builder makepkg --nodeps --noconfirm --cleanbuild --log
 else
+  install_build_deps
   as_builder makepkg --syncdeps --noconfirm --cleanbuild --log
 fi
 echo "::endgroup::"
