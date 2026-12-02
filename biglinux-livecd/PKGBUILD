@@ -10,7 +10,7 @@
 
 pkgname=biglinux-livecd
 pkgver=26.10.26
-pkgrel=23
+pkgrel=24
 pkgdesc="BigLinux live-session setup and Calamares installer integration"
 arch=('any')
 url="https://github.com/biglinux/biglinux-livecd"
@@ -47,9 +47,9 @@ optdepends=(
     'qt6-multimedia: sound effects of the NeuroDefender game in the bigwindowmaker installer'
 )
 makedepends=('git')
-_commit=cb82181abd5ca93df4cea90674a04e35ec3236cb
+_commit=9ab47cb3fdc9312d7139dfa20adefcdb37682365
 source=("biglinux-livecd::git+https://github.com/big-windowmaker/biglinux-livecd.git#commit=${_commit}")
-sha256sums=('344f1a12262ac839d4b47ee30064487f1ee1584226b7c3a552bc9888dfbf7940')
+sha256sums=('3bfa7168b9f6dfe81f3b3a323b9d5ec425be0de14d1d289f49e7ebb809d761c7')
 install="${pkgname}.install"
 
 package() {

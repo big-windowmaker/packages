@@ -17,7 +17,7 @@ if [[ ! -f /etc/pacman.d/gnupg/trustdb.gpg ]]; then
   pacman-key --init
   pacman-key --populate archlinux manjaro
 fi
-pacman -Sy --noconfirm --needed base-devel git pacman-contrib sudo >/dev/null
+pacman -Syu --noconfirm --needed base-devel git pacman-contrib sudo >/dev/null
 
 owner_uid=$(stat -c %u "${repo_root}/${pkgdir_arg}/PKGBUILD")
 owner=$(getent passwd "${owner_uid}" | cut -d: -f1 || true)
