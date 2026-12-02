@@ -47,9 +47,9 @@ optdepends=(
     'qt6-multimedia: sound effects of the NeuroDefender game in the bigwindowmaker installer'
 )
 makedepends=('git')
-_commit=9ab47cb3fdc9312d7139dfa20adefcdb37682365
+_commit=9de34551532bbf3977f84287f5209b0c55038d10
 source=("biglinux-livecd::git+https://github.com/big-windowmaker/biglinux-livecd.git#commit=${_commit}")
-sha256sums=('3bfa7168b9f6dfe81f3b3a323b9d5ec425be0de14d1d289f49e7ebb809d761c7')
+sha256sums=('2d39aae55173741c0d05e65d76382baa78993baae5464a4e4e8b4877e2df7b86')
 install="${pkgname}.install"
 
 package() {
