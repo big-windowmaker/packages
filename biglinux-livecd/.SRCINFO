@@ -1,7 +1,7 @@
 pkgbase = biglinux-livecd
 	pkgdesc = BigLinux live-session setup and Calamares installer integration
 	pkgver = 26.10.26
-	pkgrel = 23
+	pkgrel = 24
 	url = https://github.com/biglinux/biglinux-livecd
 	install = biglinux-livecd.install
 	arch = any
@@ -35,7 +35,7 @@ pkgbase = biglinux-livecd
 	optdepends = openssh: remote access to the live session with the sshenable boot argument
 	optdepends = shadow: set the temporary password the sshenable boot argument uses
 	optdepends = qt6-multimedia: sound effects of the NeuroDefender game in the bigwindowmaker installer
-	source = biglinux-livecd::git+https://github.com/big-windowmaker/biglinux-livecd.git#commit=cb82181abd5ca93df4cea90674a04e35ec3236cb
-	sha256sums = 344f1a12262ac839d4b47ee30064487f1ee1584226b7c3a552bc9888dfbf7940
+	source = biglinux-livecd::git+https://github.com/big-windowmaker/biglinux-livecd.git#commit=9de34551532bbf3977f84287f5209b0c55038d10
+	sha256sums = 2d39aae55173741c0d05e65d76382baa78993baae5464a4e4e8b4877e2df7b86
 
 pkgname = biglinux-livecd
