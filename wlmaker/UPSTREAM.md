@@ -1,6 +1,6 @@
 # Patches do wlmaker e o upstream
 
-O pacote `wlmaker` aplica 183 patches (180 do wlmaker e 3 do `libbase`) sobre o
+O pacote `wlmaker` aplica 201 patches (198 do wlmaker e 3 do `libbase`) sobre o
 commit `5576886` do [phkaeser/wlmaker](https://github.com/phkaeser/wlmaker).
 Cada rebase custa uma rodada inteira, e uma mudança grande no upstream pode
 nos prender a uma versão velha. A meta do
@@ -36,6 +36,7 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 | 0188 | `lock_mgr`: pula a atualização de um monitor que ainda não tem superfície de bloqueio (segfault ao voltar um monitor com a sessão bloqueada); vai ao upstream |
 | 0189 | `xwl_surface`: um diálogo transitório antes de modal (GTK: GParted, "Nova partição") sai da janela-mãe antes de ganhar janela própria (BS_ASSERT em `container.c`, a sessão caía); vai ao upstream |
 | 0190 | `workspace`: entrar/sair da tela cheia não desativa a janela (jogos SDL se minimizavam); tela cheia acima das outras só enquanto ativa (EWMH), na ordem entre si; vai ao upstream |
+| 0204, 0205 | `tl_menu`: destrói os itens de área que o submenu troca (ficavam na memória), e só os troca quando as áreas mudam; vão ao upstream |
 | libbase 0001, 0002 | `subprocess`: fecha os pipes de um processo terminado (close-on-exec); inicializa as saídas no teste |
 | libbase 0003 | `plist`: string sem aspas só se for ASCII |
 
@@ -43,13 +44,13 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 
 Úteis fora do Big WindowMaker, mas são decisões de produto do upstream.
 
-- **Protocolos:** 0001 (xdg-activation), 0002 (decoração KDE), 0006 (presentation-time), 0007 (single-pixel-buffer), 0008 (xdg-foreign), 0009 (ext-idle-notify), 0010 (gamma), 0011, 0012 (relative-pointer), 0013 (virtual pointer), 0014 (virtual keyboard), 0042, 0081 (foreign-toplevel), 0149 (pointer-constraints).
+- **Protocolos:** 0001 (xdg-activation), 0002 (decoração KDE), 0006 (presentation-time), 0007 (single-pixel-buffer), 0008 (xdg-foreign), 0009 (ext-idle-notify), 0010 (gamma), 0011, 0012 (relative-pointer), 0013 (virtual pointer), 0014 (virtual keyboard), 0042, 0081 (foreign-toplevel), 0149 (pointer-constraints), 0197 (ext-workspace-v1: avisar as mudanças e aceitar a troca).
 - **Paridade com o Window Maker:** 0019 (sombrear), 0020, 0021 (miniaturizar), 0062–0064 (submenus, rolagem de menus), 0075 (áreas de trabalho por número), 0077 (título justificado), 0078 (aceleração do ponteiro), 0079 (recarregar no SIGHUP), 0080, 0084, 0086, 0092, 0093 (efeitos e comportamento do Dock, gavetas), 0094 (arrastar e soltar), 0126, 0134, 0135, 0171 (menu raiz), 0140 (Alt+Tab), 0174–0186 (Clip em grade).
 - **Dockapps nativos:** 0028–0030, 0051, 0067–0071 (`wlmcalclock`, `wlmmixer`, preferências).
 
 ## 3. Específicos do Big WindowMaker: ficam aqui
 
-- **Zonas e mosaico (wmake-zones):** 0104, 0106, 0107, 0109, 0113, 0117–0121, 0146, 0170, 0183.
+- **Zonas e mosaico (wmake-zones):** 0104, 0106, 0107, 0109, 0113, 0117–0121, 0146, 0170, 0183; a faixa contínua, as áreas dinâmicas e a visão geral, 0191–0196 e 0198–0203, 0206–0208 (as partes do toolkit, 0191, 0192, 0193, 0195 e 0200, podem ir ao upstream com elas).
 - **Integração com a sessão do big-wm:** 0099, 0105, 0115, 0116, 0184 (`share/`), 0123, 0124, 0130, 0131, 0148 (dockapps do X11 pelo XWayland), 0132 (borda dos dockapps), 0133 (Spectacle), 0145, 0173 (wlmdock).
 - **Tradução:** 0047, 0114, 0127.
 

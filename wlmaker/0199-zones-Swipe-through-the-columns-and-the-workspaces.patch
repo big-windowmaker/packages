@@ -1,0 +1,1230 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Thu, 10 Dec 2026 18:11:36 -0300
+Subject: [PATCH] zones: Swipe through the columns and the workspaces
+
+Three fingers sideways move the strip, up and down the workspaces, both
+following the fingers. The middle button does the same with the modifiers
+that move and resize a window. Other gestures go to the client, as do all
+of them while it has the pointer locked.
+---
+ src/CMakeLists.txt  |   1 +
+ src/input/cursor.c  | 332 ++++++++++++++++++++++++++++++++++++++++++++
+ src/input/manager.c |  24 ++++
+ src/input/manager.h |  59 ++++++++
+ src/scroll.c        | 104 +++++++++++++-
+ src/scroll.h        |  22 +++
+ src/swipe.c         | 268 +++++++++++++++++++++++++++++++++++
+ src/swipe.h         |  77 ++++++++++
+ src/zones.c         |  28 +++-
+ 9 files changed, 908 insertions(+), 7 deletions(-)
+ create mode 100644 src/swipe.c
+ create mode 100644 src/swipe.h
+
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index c459673..8807b63 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -122,6 +122,7 @@ target_sources(wlmaker_lib PRIVATE
+   root_menu.c
+   scroll.c
+   server.c
++  swipe.c
+   task_list.c
+   zones.c
+   tile_drag.c
+diff --git a/src/input/cursor.c b/src/input/cursor.c
+index 55f546c..cb4a821 100644
+--- a/src/input/cursor.c
++++ b/src/input/cursor.c
+@@ -45,6 +45,7 @@
+ #include <wlr/types/wlr_output_layout.h>
+ #include <wlr/types/wlr_pointer.h>
+ #include <wlr/types/wlr_pointer_constraints_v1.h>
++#include <wlr/types/wlr_pointer_gestures_v1.h>
+ #include <wlr/types/wlr_relative_pointer_v1.h>
+ #include <wlr/types/wlr_seat.h>
+ #include <wlr/types/wlr_xcursor_manager.h>
+@@ -90,6 +91,22 @@ struct _wlmim_cursor_t {
+     struct wl_listener        axis_listener;
+     /** Listener for the `frame` event of `wlr_cursor`. */
+     struct wl_listener        frame_listener;
++    /** Listener for the `swipe_begin` event of `wlr_cursor`. */
++    struct wl_listener        swipe_begin_listener;
++    /** Listener for the `swipe_update` event of `wlr_cursor`. */
++    struct wl_listener        swipe_update_listener;
++    /** Listener for the `swipe_end` event of `wlr_cursor`. */
++    struct wl_listener        swipe_end_listener;
++    /** Listener for the `pinch_begin` event of `wlr_cursor`. */
++    struct wl_listener        pinch_begin_listener;
++    /** Listener for the `pinch_update` event of `wlr_cursor`. */
++    struct wl_listener        pinch_update_listener;
++    /** Listener for the `pinch_end` event of `wlr_cursor`. */
++    struct wl_listener        pinch_end_listener;
++    /** Listener for the `hold_begin` event of `wlr_cursor`. */
++    struct wl_listener        hold_begin_listener;
++    /** Listener for the `hold_end` event of `wlr_cursor`. */
++    struct wl_listener        hold_end_listener;
+ 
+     /** Listener for the `request_set_cursor` event of `wlr_seat`. */
+     struct wl_listener        seat_request_set_cursor_listener;
+@@ -106,6 +123,8 @@ struct _wlmim_cursor_t {
+     struct wlr_relative_pointer_manager_v1 *wlr_relative_pointer_manager_v1_ptr;
+     /** The pointer constraints manager. Owned by wl_display. */
+     struct wlr_pointer_constraints_v1 *wlr_pointer_constraints_v1_ptr;
++    /** The pointer gestures, for the clients. Owned by wl_display. */
++    struct wlr_pointer_gestures_v1 *wlr_pointer_gestures_v1_ptr;
+     /** The constraint in effect: on the surface with pointer focus. */
+     struct wlr_pointer_constraint_v1 *active_constraint_ptr;
+     /** `new_constraint` of `wlr_pointer_constraints_v1::events`. */
+@@ -117,6 +136,14 @@ struct _wlmim_cursor_t {
+ 
+     /** Whether the current left-button press emulates a right button. */
+     bool                      left_button_emulates_right;
++    /** Whether the filter consumes the current swipe. */
++    bool                      swipe_consumed;
++    /** Whether a drag with the middle button is given to the swipe filter. */
++    bool                      dragging;
++    /** Position at the last event of that drag. */
++    double                    drag_x;
++    /** See @ref _wlmim_cursor_t::drag_x. */
++    double                    drag_y;
+ 
+     /** The output layout, for the scale of the outputs. */
+     struct wlr_output_layout  *wlr_output_layout_ptr;
+@@ -182,6 +209,10 @@ static void _wlmim_cursor_handle_motion_absolute(
+ static void _wlmim_cursor_handle_button(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
++static bool _wlmim_cursor_drag_button(
++    wlmim_cursor_t *cursor_ptr,
++    const struct wlr_pointer_button_event *wlr_pointer_button_event_ptr,
++    uint32_t modifiers);
+ static void _wlmim_cursor_handle_axis(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+@@ -189,6 +220,31 @@ static void _wlmim_cursor_handle_frame(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+ 
++static void _wlmim_cursor_handle_swipe_begin(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmim_cursor_handle_swipe_update(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmim_cursor_handle_swipe_end(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmim_cursor_handle_pinch_begin(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmim_cursor_handle_pinch_update(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmim_cursor_handle_pinch_end(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmim_cursor_handle_hold_begin(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmim_cursor_handle_hold_end(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++
+ static void _wlmim_cursor_handle_seat_request_set_cursor(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+@@ -370,6 +426,16 @@ wlmim_cursor_t *wlmim_cursor_create(
+             &cursor_ptr->wlr_seat_ptr->pointer_state.events.focus_change,
+             &cursor_ptr->pointer_focus_change_listener,
+             _wlmim_cursor_handle_pointer_focus_change);
++
++        cursor_ptr->wlr_pointer_gestures_v1_ptr =
++            wlr_pointer_gestures_v1_create(wl_display_ptr);
++        if (NULL == cursor_ptr->wlr_pointer_gestures_v1_ptr) {
++            bs_log(BS_ERROR,
++                   "Failed wlr_pointer_gestures_v1_create(%p)",
++                   wl_display_ptr);
++            wlmim_cursor_destroy(cursor_ptr);
++            return NULL;
++        }
+     }
+ 
+     // tinywl: wlr_cursor *only* displays an image on screen. It does not move
+@@ -401,6 +467,38 @@ wlmim_cursor_t *wlmim_cursor_create(
+         &cursor_ptr->wlr_cursor_ptr->events.frame,
+         &cursor_ptr->frame_listener,
+         _wlmim_cursor_handle_frame);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.swipe_begin,
++        &cursor_ptr->swipe_begin_listener,
++        _wlmim_cursor_handle_swipe_begin);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.swipe_update,
++        &cursor_ptr->swipe_update_listener,
++        _wlmim_cursor_handle_swipe_update);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.swipe_end,
++        &cursor_ptr->swipe_end_listener,
++        _wlmim_cursor_handle_swipe_end);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.pinch_begin,
++        &cursor_ptr->pinch_begin_listener,
++        _wlmim_cursor_handle_pinch_begin);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.pinch_update,
++        &cursor_ptr->pinch_update_listener,
++        _wlmim_cursor_handle_pinch_update);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.pinch_end,
++        &cursor_ptr->pinch_end_listener,
++        _wlmim_cursor_handle_pinch_end);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.hold_begin,
++        &cursor_ptr->hold_begin_listener,
++        _wlmim_cursor_handle_hold_begin);
++    wlmtk_util_connect_listener_signal(
++        &cursor_ptr->wlr_cursor_ptr->events.hold_end,
++        &cursor_ptr->hold_end_listener,
++        _wlmim_cursor_handle_hold_end);
+ 
+     wlmtk_util_connect_listener_signal(
+         &cursor_ptr->wlr_seat_ptr->events.request_set_cursor,
+@@ -425,6 +523,14 @@ void wlmim_cursor_destroy(wlmim_cursor_t *cursor_ptr)
+     wlmtk_util_disconnect_listener(
+         &cursor_ptr->seat_request_set_cursor_listener);
+     if (NULL != cursor_ptr->wlr_cursor_ptr) {
++        wlmtk_util_disconnect_listener(&cursor_ptr->hold_end_listener);
++        wlmtk_util_disconnect_listener(&cursor_ptr->hold_begin_listener);
++        wlmtk_util_disconnect_listener(&cursor_ptr->pinch_end_listener);
++        wlmtk_util_disconnect_listener(&cursor_ptr->pinch_update_listener);
++        wlmtk_util_disconnect_listener(&cursor_ptr->pinch_begin_listener);
++        wlmtk_util_disconnect_listener(&cursor_ptr->swipe_end_listener);
++        wlmtk_util_disconnect_listener(&cursor_ptr->swipe_update_listener);
++        wlmtk_util_disconnect_listener(&cursor_ptr->swipe_begin_listener);
+         wlmtk_util_disconnect_listener(&cursor_ptr->frame_listener);
+         wlmtk_util_disconnect_listener(&cursor_ptr->axis_listener);
+         wlmtk_util_disconnect_listener(&cursor_ptr->button_listener);
+@@ -909,9 +1015,44 @@ void _wlmim_cursor_handle_button(
+     if (wlmim_filter_button(cursor_ptr->input_manager_ptr, &ev, modifiers)) {
+         return;
+     }
++    if (_wlmim_cursor_drag_button(cursor_ptr, &ev, modifiers)) return;
+     wlmtk_root_pointer_button(cursor_ptr->root_ptr, &ev, modifiers);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * Offers a drag with the middle button and a modifier to the swipe filter.
++ *
++ * @return Whether the button event is part of such a drag.
++ */
++bool _wlmim_cursor_drag_button(
++    wlmim_cursor_t *cursor_ptr,
++    const struct wlr_pointer_button_event *wlr_pointer_button_event_ptr,
++    uint32_t modifiers)
++{
++    if (BTN_MIDDLE != wlr_pointer_button_event_ptr->button) return false;
++    wlmim_swipe_t swipe = {
++        .phase = WLMIM_SWIPE_BEGIN,
++        .modifiers = modifiers,
++        .time_msec = wlr_pointer_button_event_ptr->time_msec
++    };
++    if (WL_POINTER_BUTTON_STATE_PRESSED ==
++        wlr_pointer_button_event_ptr->state) {
++        if (0 == modifiers || cursor_ptr->swipe_consumed ||
++            NULL != cursor_ptr->active_constraint_ptr) return false;
++        cursor_ptr->dragging = wlmim_filter_swipe(
++            cursor_ptr->input_manager_ptr, &swipe);
++        cursor_ptr->drag_x = cursor_ptr->wlr_cursor_ptr->x;
++        cursor_ptr->drag_y = cursor_ptr->wlr_cursor_ptr->y;
++        return cursor_ptr->dragging;
++    }
++    if (!cursor_ptr->dragging) return false;
++    cursor_ptr->dragging = false;
++    swipe.phase = WLMIM_SWIPE_END;
++    wlmim_filter_swipe(cursor_ptr->input_manager_ptr, &swipe);
++    return true;
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Handler for the `axis` event of `wlr_cursor`.
+@@ -963,6 +1104,184 @@ void _wlmim_cursor_handle_frame(
+     wlr_seat_pointer_notify_frame(cursor_ptr->wlr_seat_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * Handler for `swipe_begin` of `wlr_cursor`: Offered to the filter first. A
++ * client that locked or confined the pointer gets all of them.
++ */
++void _wlmim_cursor_handle_swipe_begin(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, swipe_begin_listener);
++    struct wlr_pointer_swipe_begin_event *e_ptr = data_ptr;
++    wlmim_report_activity(cursor_ptr->input_manager_ptr);
++
++    wlmim_swipe_t swipe = {
++        .phase = WLMIM_SWIPE_BEGIN,
++        .fingers = e_ptr->fingers,
++        .time_msec = e_ptr->time_msec
++    };
++    cursor_ptr->swipe_consumed =
++        NULL == cursor_ptr->active_constraint_ptr &&
++        !cursor_ptr->dragging &&
++        wlmim_filter_swipe(cursor_ptr->input_manager_ptr, &swipe);
++    if (cursor_ptr->swipe_consumed ||
++        NULL == cursor_ptr->wlr_pointer_gestures_v1_ptr) return;
++    wlr_pointer_gestures_v1_send_swipe_begin(
++        cursor_ptr->wlr_pointer_gestures_v1_ptr,
++        cursor_ptr->wlr_seat_ptr,
++        e_ptr->time_msec,
++        e_ptr->fingers);
++}
++
++/** Handler for `swipe_update` of `wlr_cursor`. */
++void _wlmim_cursor_handle_swipe_update(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, swipe_update_listener);
++    struct wlr_pointer_swipe_update_event *e_ptr = data_ptr;
++    wlmim_report_activity(cursor_ptr->input_manager_ptr);
++
++    if (cursor_ptr->swipe_consumed) {
++        wlmim_swipe_t swipe = {
++            .phase = WLMIM_SWIPE_UPDATE,
++            .fingers = e_ptr->fingers,
++            .time_msec = e_ptr->time_msec,
++            .dx = e_ptr->dx,
++            .dy = e_ptr->dy
++        };
++        wlmim_filter_swipe(cursor_ptr->input_manager_ptr, &swipe);
++        return;
++    }
++    if (NULL == cursor_ptr->wlr_pointer_gestures_v1_ptr) return;
++    wlr_pointer_gestures_v1_send_swipe_update(
++        cursor_ptr->wlr_pointer_gestures_v1_ptr,
++        cursor_ptr->wlr_seat_ptr,
++        e_ptr->time_msec,
++        e_ptr->dx,
++        e_ptr->dy);
++}
++
++/** Handler for `swipe_end` of `wlr_cursor`. */
++void _wlmim_cursor_handle_swipe_end(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, swipe_end_listener);
++    struct wlr_pointer_swipe_end_event *e_ptr = data_ptr;
++    wlmim_report_activity(cursor_ptr->input_manager_ptr);
++
++    if (cursor_ptr->swipe_consumed) {
++        cursor_ptr->swipe_consumed = false;
++        wlmim_swipe_t swipe = {
++            .phase = WLMIM_SWIPE_END,
++            .time_msec = e_ptr->time_msec,
++            .cancelled = e_ptr->cancelled
++        };
++        wlmim_filter_swipe(cursor_ptr->input_manager_ptr, &swipe);
++        return;
++    }
++    if (NULL == cursor_ptr->wlr_pointer_gestures_v1_ptr) return;
++    wlr_pointer_gestures_v1_send_swipe_end(
++        cursor_ptr->wlr_pointer_gestures_v1_ptr,
++        cursor_ptr->wlr_seat_ptr,
++        e_ptr->time_msec,
++        e_ptr->cancelled);
++}
++
++/** Handler for `pinch_begin` of `wlr_cursor`: For the client. */
++void _wlmim_cursor_handle_pinch_begin(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, pinch_begin_listener);
++    struct wlr_pointer_pinch_begin_event *e_ptr = data_ptr;
++    wlmim_report_activity(cursor_ptr->input_manager_ptr);
++    if (NULL == cursor_ptr->wlr_pointer_gestures_v1_ptr) return;
++    wlr_pointer_gestures_v1_send_pinch_begin(
++        cursor_ptr->wlr_pointer_gestures_v1_ptr,
++        cursor_ptr->wlr_seat_ptr,
++        e_ptr->time_msec,
++        e_ptr->fingers);
++}
++
++/** Handler for `pinch_update` of `wlr_cursor`: For the client. */
++void _wlmim_cursor_handle_pinch_update(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, pinch_update_listener);
++    struct wlr_pointer_pinch_update_event *e_ptr = data_ptr;
++    wlmim_report_activity(cursor_ptr->input_manager_ptr);
++    if (NULL == cursor_ptr->wlr_pointer_gestures_v1_ptr) return;
++    wlr_pointer_gestures_v1_send_pinch_update(
++        cursor_ptr->wlr_pointer_gestures_v1_ptr,
++        cursor_ptr->wlr_seat_ptr,
++        e_ptr->time_msec,
++        e_ptr->dx,
++        e_ptr->dy,
++        e_ptr->scale,
++        e_ptr->rotation);
++}
++
++/** Handler for `pinch_end` of `wlr_cursor`: For the client. */
++void _wlmim_cursor_handle_pinch_end(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, pinch_end_listener);
++    struct wlr_pointer_pinch_end_event *e_ptr = data_ptr;
++    wlmim_report_activity(cursor_ptr->input_manager_ptr);
++    if (NULL == cursor_ptr->wlr_pointer_gestures_v1_ptr) return;
++    wlr_pointer_gestures_v1_send_pinch_end(
++        cursor_ptr->wlr_pointer_gestures_v1_ptr,
++        cursor_ptr->wlr_seat_ptr,
++        e_ptr->time_msec,
++        e_ptr->cancelled);
++}
++
++/** Handler for `hold_begin` of `wlr_cursor`: For the client. */
++void _wlmim_cursor_handle_hold_begin(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, hold_begin_listener);
++    struct wlr_pointer_hold_begin_event *e_ptr = data_ptr;
++    wlmim_report_activity(cursor_ptr->input_manager_ptr);
++    if (NULL == cursor_ptr->wlr_pointer_gestures_v1_ptr) return;
++    wlr_pointer_gestures_v1_send_hold_begin(
++        cursor_ptr->wlr_pointer_gestures_v1_ptr,
++        cursor_ptr->wlr_seat_ptr,
++        e_ptr->time_msec,
++        e_ptr->fingers);
++}
++
++/** Handler for `hold_end` of `wlr_cursor`: For the client. */
++void _wlmim_cursor_handle_hold_end(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmim_cursor_t *cursor_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmim_cursor_t, hold_end_listener);
++    struct wlr_pointer_hold_end_event *e_ptr = data_ptr;
++    wlmim_report_activity(cursor_ptr->input_manager_ptr);
++    if (NULL == cursor_ptr->wlr_pointer_gestures_v1_ptr) return;
++    wlr_pointer_gestures_v1_send_hold_end(
++        cursor_ptr->wlr_pointer_gestures_v1_ptr,
++        cursor_ptr->wlr_seat_ptr,
++        e_ptr->time_msec,
++        e_ptr->cancelled);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Handler for the `request_set_cursor` event of `wlr_seat`.
+@@ -1014,6 +1333,19 @@ void _wlmim_cursor_process_motion(
+         &wlmim_events(cursor_ptr->input_manager_ptr)->cursor_position_updated,
+         cursor_ptr->wlr_cursor_ptr);
+ 
++    if (cursor_ptr->dragging) {
++        wlmim_swipe_t swipe = {
++            .phase = WLMIM_SWIPE_UPDATE,
++            .time_msec = time_msec,
++            .dx = cursor_ptr->wlr_cursor_ptr->x - cursor_ptr->drag_x,
++            .dy = cursor_ptr->wlr_cursor_ptr->y - cursor_ptr->drag_y
++        };
++        cursor_ptr->drag_x = cursor_ptr->wlr_cursor_ptr->x;
++        cursor_ptr->drag_y = cursor_ptr->wlr_cursor_ptr->y;
++        wlmim_filter_swipe(cursor_ptr->input_manager_ptr, &swipe);
++        return;
++    }
++
+     wlmtk_root_pointer_motion(
+         cursor_ptr->root_ptr,
+         cursor_ptr->wlr_cursor_ptr->x,
+diff --git a/src/input/manager.c b/src/input/manager.c
+index 40eda59..1cf3466 100644
+--- a/src/input/manager.c
++++ b/src/input/manager.c
+@@ -101,6 +101,10 @@ struct _wlmim_t {
+     wlmim_button_filter_t     button_filter;
+     /** Argument to @ref wlmim_t::button_filter. */
+     void                      *button_filter_ud_ptr;
++    /** Optional filter for swipes. */
++    wlmim_swipe_filter_t      swipe_filter;
++    /** Argument to @ref wlmim_t::swipe_filter. */
++    void                      *swipe_filter_ud_ptr;
+ };
+ 
+ /** Wraps an input device. */
+@@ -379,6 +383,26 @@ bool wlmim_filter_button(
+         modifiers);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++void wlmim_set_swipe_filter(
++    wlmim_t *input_manager_ptr,
++    wlmim_swipe_filter_t filter,
++    void *ud_ptr)
++{
++    input_manager_ptr->swipe_filter = filter;
++    input_manager_ptr->swipe_filter_ud_ptr = ud_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++bool wlmim_filter_swipe(
++    wlmim_t *input_manager_ptr,
++    const wlmim_swipe_t *swipe_ptr)
++{
++    if (NULL == input_manager_ptr->swipe_filter) return false;
++    return input_manager_ptr->swipe_filter(
++        input_manager_ptr->swipe_filter_ud_ptr, swipe_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmim_set_cursor_magnification(
+     wlmim_t *input_manager_ptr,
+diff --git a/src/input/manager.h b/src/input/manager.h
+index 5c7ecf7..0298448 100644
+--- a/src/input/manager.h
++++ b/src/input/manager.h
+@@ -137,6 +137,44 @@ typedef bool (*wlmim_button_filter_t)(
+     const struct wlr_pointer_button_event *wlr_pointer_button_event_ptr,
+     uint32_t modifiers);
+ 
++/** Phase of a swipe. */
++typedef enum {
++    WLMIM_SWIPE_BEGIN,
++    WLMIM_SWIPE_UPDATE,
++    WLMIM_SWIPE_END,
++} wlmim_swipe_phase_t;
++
++/** A swipe on a touchpad, or a drag with the middle button and a modifier. */
++typedef struct {
++    /** Phase. */
++    wlmim_swipe_phase_t       phase;
++    /** Number of fingers. 0 for a drag with the button. */
++    uint32_t                  fingers;
++    /** At the beginning: The keyboard modifiers held. */
++    uint32_t                  modifiers;
++    /** Time of the event. */
++    uint32_t                  time_msec;
++    /** For an update: Motion since the last event, in pixels. */
++    double                    dx;
++    /** See @ref wlmim_swipe_t::dx. */
++    double                    dy;
++    /** At the end: It was cancelled. */
++    bool                      cancelled;
++} wlmim_swipe_t;
++
++/**
++ * Filter for swipes.
++ *
++ * @param ud_ptr
++ * @param swipe_ptr
++ *
++ * @return At the beginning: Whether to consume the whole swipe. Clients then
++ *     do not see it. Not used for the other phases.
++ */
++typedef bool (*wlmim_swipe_filter_t)(
++    void *ud_ptr,
++    const wlmim_swipe_t *swipe_ptr);
++
+ typedef bool (*wlmim_keybinding_callback_t)(
+     const struct wlmim_keybinding_combo *kc);
+ 
+@@ -231,6 +269,27 @@ bool wlmim_filter_button(
+     const struct wlr_pointer_button_event *wlr_pointer_button_event_ptr,
+     uint32_t modifiers);
+ 
++/**
++ * Sets the filter for swipes. There is one filter; this replaces it.
++ *
++ * @param input_manager_ptr
++ * @param filter              The filter, or NULL to clear it.
++ * @param ud_ptr              Passed to `filter`.
++ */
++void wlmim_set_swipe_filter(
++    wlmim_t *input_manager_ptr,
++    wlmim_swipe_filter_t filter,
++    void *ud_ptr);
++
++/**
++ * Runs the swipe filter, if any.
++ *
++ * @return See @ref wlmim_swipe_filter_t.
++ */
++bool wlmim_filter_swipe(
++    wlmim_t *input_manager_ptr,
++    const wlmim_swipe_t *swipe_ptr);
++
+ /** @return Pointer to struct wlr_cursor of @ref wlmim_t::cursor_ptr. */
+ struct wlr_cursor *wlmim_wlr_cursor(wlmim_t *input_manager_ptr);
+ 
+diff --git a/src/scroll.c b/src/scroll.c
+index e763264..8425430 100644
+--- a/src/scroll.c
++++ b/src/scroll.c
+@@ -44,6 +44,8 @@
+ #define EDGE_PX 48
+ /** Scrolling speed at the very edge, in pixels per second. */
+ #define EDGE_SPEED 1500.0
++/** A swipe goes on for this long at the speed it was released, in seconds. */
++#define SWIPE_INERTIA 0.3
+ 
+ /** Forward declaration: A strip. */
+ typedef struct _strip_t strip_t;
+@@ -85,6 +87,8 @@ struct _wlmaker_scroll_t {
+     scroll_window_t           *drag_window_ptr;
+     /** The strip below the pointer of the drag. */
+     strip_t                   *drag_strip_ptr;
++    /** The strip that follows a swipe. */
++    strip_t                   *swipe_strip_ptr;
+ 
+     /** Listener for @ref wlmtk_desktop_events_t::window_mapped. */
+     struct wl_listener        window_mapped_listener;
+@@ -140,6 +144,10 @@ struct _strip_t {
+     struct wlr_output         *clock_output_ptr;
+     /** When the animation started, in milliseconds. */
+     double                    start_msec;
++    /** How long it takes, in milliseconds. */
++    double                    duration_msec;
++    /** Speed of the swipe that ended, until the next layout. */
++    double                    release_speed;
+     /** Time of the last frame, in milliseconds. */
+     double                    frame_msec;
+     /** Scrolling at the edge during a drag, in pixels per second. */
+@@ -239,6 +247,7 @@ static wz_view_ctx _strip_ctx(
+ static void _strip_insert(strip_t *strip_ptr, scroll_window_t *w, int width);
+ static void _strip_arrange(strip_t *strip_ptr, bool animate);
+ static void _strip_settle(strip_t *strip_ptr);
++static void _strip_start(strip_t *strip_ptr, struct wlr_output *wlr_output_ptr);
+ static void _strip_stop(strip_t *strip_ptr);
+ static void _strip_activate(strip_t *strip_ptr);
+ static strip_t *_strip_of_active_window(wlmaker_scroll_t *scroll_ptr);
+@@ -331,6 +340,7 @@ void wlmaker_scroll_leave(
+     scroll_ptr->active = false;
+     scroll_ptr->drag_window_ptr = NULL;
+     scroll_ptr->drag_strip_ptr = NULL;
++    scroll_ptr->swipe_strip_ptr = NULL;
+ 
+     for (bs_dllist_node_t *n = scroll_ptr->windows.head_ptr;
+          NULL != n;
+@@ -550,6 +560,68 @@ void wlmaker_scroll_drag_end(
+     _strip_activate(to_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++void wlmaker_scroll_swipe(
++    wlmaker_scroll_t *scroll_ptr,
++    struct wlr_output *wlr_output_ptr,
++    double by)
++{
++    strip_t *strip_ptr = scroll_ptr->swipe_strip_ptr;
++    if (NULL == strip_ptr) {
++        wlmtk_workspace_t *ws_ptr = wlmtk_desktop_get_shown_workspace(
++            scroll_ptr->server_ptr->desktop_ptr, wlr_output_ptr);
++        if (!scroll_ptr->active || NULL == ws_ptr) return;
++        strip_ptr = _strip(scroll_ptr, ws_ptr, wlr_output_ptr, false);
++        if (NULL == strip_ptr || 0 == strip_ptr->s.ncol) return;
++        scroll_ptr->swipe_strip_ptr = strip_ptr;
++        // Takes over where an animation has the windows.
++        scroll_window_t *w =
++            (scroll_window_t*)(intptr_t)wz_scroll_active_id(&strip_ptr->s);
++        if (NULL != strip_ptr->clock_output_ptr) {
++            strip_ptr->view += w->rect.x - w->x;
++        }
++    }
++    struct wlr_output *o = _strip_output(strip_ptr);
++    if (NULL == o) return;
++    wz_view_ctx ctx = _strip_ctx(strip_ptr, o);
++    int col;
++    double first = wz_view_snap(&strip_ptr->s, &ctx, -1e9, &col);
++    double last = wz_view_snap(&strip_ptr->s, &ctx, 1e9, &col);
++    double view = BS_MAX(
++        BS_MIN(first, strip_ptr->view),
++        BS_MIN(strip_ptr->view + by, BS_MAX(last, strip_ptr->view)));
++    strip_ptr->keep_view = true;
++    if (NULL == strip_ptr->clock_output_ptr) {
++        _strip_start(strip_ptr, o);
++    } else if (view != strip_ptr->view) {
++        wlr_output_schedule_frame(o);
++    }
++    strip_ptr->view = view;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_scroll_swipe_end(wlmaker_scroll_t *scroll_ptr, double speed)
++{
++    strip_t *strip_ptr = scroll_ptr->swipe_strip_ptr;
++    scroll_ptr->swipe_strip_ptr = NULL;
++    struct wlr_output *o = NULL != strip_ptr ? _strip_output(strip_ptr) : NULL;
++    if (NULL == o || 0 == strip_ptr->s.ncol) return;
++
++    wz_scroll *s = &strip_ptr->s;
++    wz_view_ctx ctx = _strip_ctx(strip_ptr, o);
++    int col;
++    double view = wz_view_snap(
++        s, &ctx, strip_ptr->view + SWIPE_INERTIA * speed, &col);
++    if (col != s->active) {
++        wz_scroll_activate(s, s->col[col].id[s->col[col].active]);
++        _strip_activate(strip_ptr);
++    }
++    strip_ptr->view = view;
++    strip_ptr->keep_view = true;
++    strip_ptr->release_speed = fabs(speed);
++    wlmaker_scroll_mark(scroll_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmaker_scroll_resized(
+     wlmaker_scroll_t *scroll_ptr,
+@@ -1073,6 +1145,9 @@ void _strip_destroy(strip_t *strip_ptr)
+     if (scroll_ptr->drag_strip_ptr == strip_ptr) {
+         scroll_ptr->drag_strip_ptr = NULL;
+     }
++    if (scroll_ptr->swipe_strip_ptr == strip_ptr) {
++        scroll_ptr->swipe_strip_ptr = NULL;
++    }
+     for (bs_dllist_node_t *n = scroll_ptr->windows.head_ptr;
+          NULL != n;
+          n = n->next_ptr) {
+@@ -1231,7 +1306,8 @@ static void _strip_fit(strip_t *strip_ptr, const wz_view_ctx *ctx_ptr)
+         strip_ptr->view += wz_view_col_x(s, ctx_ptr, s->active) -
+             strip_ptr->anchor_x;
+     }
+-    if (!strip_ptr->keep_view) {
++    if (!strip_ptr->keep_view &&
++        strip_ptr != strip_ptr->scroll_ptr->swipe_strip_ptr) {
+         strip_ptr->view = wz_view_fit(
+             s, ctx_ptr, strip_ptr->view,
+             wz_scroll_find(s, strip_ptr->anchor_id, NULL));
+@@ -1243,7 +1319,7 @@ static void _strip_fit(strip_t *strip_ptr, const wz_view_ctx *ctx_ptr)
+ }
+ 
+ /** Has the output's frames drive the strip. */
+-static void _strip_start(strip_t *strip_ptr, struct wlr_output *wlr_output_ptr)
++void _strip_start(strip_t *strip_ptr, struct wlr_output *wlr_output_ptr)
+ {
+     strip_ptr->start_msec = bs_mono_nsec() / 1e6;
+     strip_ptr->frame_msec = strip_ptr->start_msec;
+@@ -1406,9 +1482,19 @@ void _strip_arrange(strip_t *strip_ptr, bool animate)
+         o->enabled && wlmtk_workspace_shown(strip_ptr->workspace_ptr);
+     int shift = (int)lround(strip_ptr->view - strip_ptr->placed_view);
+     strip_ptr->placed_view = strip_ptr->view;
++    strip_ptr->duration_msec = scroll_ptr->cfg_ptr->live.duration_ms;
++    if (0 < strip_ptr->release_speed) {
++        // Has it slow down from the speed of the fingers.
++        strip_ptr->duration_msec = BS_MAX(
++            strip_ptr->duration_msec,
++            BS_MIN(3 * strip_ptr->duration_msec,
++                   3e3 * abs(shift) / strip_ptr->release_speed));
++        strip_ptr->release_speed = 0;
++    }
+     bool bound = NULL != wlmtk_workspace_get_wlr_output(
+         strip_ptr->workspace_ptr);
+-    bool held = 0 != strip_ptr->edge_speed;
++    bool held = 0 != strip_ptr->edge_speed ||
++        strip_ptr == scroll_ptr->swipe_strip_ptr;
+     bool moves = false;
+ 
+     const wz_view_item *item_ptr = scroll_ptr->items_ptr;
+@@ -2013,15 +2099,21 @@ void _handle_frame(struct wl_listener *listener_ptr, __UNUSED__ void *data_ptr)
+         return;
+     }
+ 
+-    double duration = scroll_ptr->cfg_ptr->live.duration_ms;
++    if (strip_ptr == scroll_ptr->swipe_strip_ptr) {
++        if (strip_ptr->view != strip_ptr->placed_view) {
++            _strip_arrange(strip_ptr, false);
++        }
++        return;
++    }
++
+     double elapsed = now - strip_ptr->start_msec;
+-    if (elapsed >= duration) {
++    if (elapsed >= strip_ptr->duration_msec) {
+         _strip_settle(strip_ptr);
+         return;
+     }
+     struct wlr_box area = wlmtk_desktop_get_usable_area(
+         scroll_ptr->server_ptr->desktop_ptr, o);
+-    _strip_show(strip_ptr, &area, elapsed / duration, false);
++    _strip_show(strip_ptr, &area, elapsed / strip_ptr->duration_msec, false);
+     wlr_output_schedule_frame(o);
+ }
+ 
+diff --git a/src/scroll.h b/src/scroll.h
+index 990d5fa..bd6344c 100644
+--- a/src/scroll.h
++++ b/src/scroll.h
+@@ -169,6 +169,28 @@ void wlmaker_scroll_drag_end(
+     double y,
+     bool cancelled);
+ 
++/**
++ * The strip shown on the output follows a swipe.
++ *
++ * @param scroll_ptr
++ * @param wlr_output_ptr
++ * @param by                  How far to scroll, in pixels. Positive: Towards
++ *                            the last column.
++ */
++void wlmaker_scroll_swipe(
++    wlmaker_scroll_t *scroll_ptr,
++    struct wlr_output *wlr_output_ptr,
++    double by);
++
++/**
++ * The swipe ended: The strip stops at a column, which gets the focus.
++ *
++ * @param scroll_ptr
++ * @param speed               Speed of the swipe, in pixels per second, with
++ *                            the sign of `by` above. 0 for no inertia.
++ */
++void wlmaker_scroll_swipe_end(wlmaker_scroll_t *scroll_ptr, double speed);
++
+ /** The user resized the window: Its column takes the size. */
+ void wlmaker_scroll_resized(
+     wlmaker_scroll_t *scroll_ptr,
+diff --git a/src/swipe.c b/src/swipe.c
+new file mode 100644
+index 0000000..3dd5638
+--- /dev/null
++++ b/src/swipe.c
+@@ -0,0 +1,268 @@
++/* ========================================================================= */
++/**
++ * @file swipe.c
++ *
++ * @copyright
++ * Copyright (c) 2026 Big WindowMaker
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#ifdef WLMAKER_HAVE_ZONES
++
++#include "swipe.h"
++
++#include <libbase/libbase.h>
++#include <math.h>
++#include <stdint.h>
++#include <stdlib.h>
++
++#define WLR_USE_UNSTABLE
++#include <wlr/types/wlr_output.h>
++#include <wlr/types/wlr_output_layout.h>
++#undef WLR_USE_UNSTABLE
++
++#include "toolkit/toolkit.h"
++
++/* == Declarations ========================================================= */
++
++/** Motion before the swipe takes a direction, in pixels. */
++#define THRESHOLD_PX 16
++/** The speed is that of about the last ... milliseconds. */
++#define SPEED_MSEC 50.0
++/** The workspaces go on for this long at the speed, in seconds. */
++#define INERTIA 0.3
++
++/** What the swipe moves. */
++typedef enum {
++    /** Not known yet, or there is no swipe. */
++    SWIPE_UNDECIDED,
++    /** The strip of the scrolling. */
++    SWIPE_STRIP,
++    /** The workspaces. */
++    SWIPE_WORKSPACES,
++} swipe_target_t;
++
++/** State of a swipe. */
++struct _wlmaker_swipe_t {
++    /** Back-link. */
++    wlmaker_server_t          *server_ptr;
++    /** Configuration. */
++    const wz_config           *cfg_ptr;
++    /** The scrolling. */
++    wlmaker_scroll_t          *scroll_ptr;
++    /** The workspaces that come and go. */
++    wlmaker_dynamic_workspaces_t *dynamic_ptr;
++
++    /** The output it began on. Only valid while it is in the layout. */
++    struct wlr_output         *wlr_output_ptr;
++    /** What it moves. */
++    swipe_target_t            target;
++    /** Fingers on the touchpad. 0 for a drag with the button. */
++    uint32_t                  fingers;
++    /** Motion since it began, or since it has a target. */
++    double                    x;
++    /** See @ref _wlmaker_swipe_t::x. */
++    double                    y;
++    /** Speed along the direction it took, in pixels per second. */
++    double                    speed;
++    /** Time of the last motion. */
++    uint32_t                  time_msec;
++};
++
++static bool _has_output(const wlmaker_swipe_t *swipe_ptr);
++static double _factor(const wlmaker_swipe_t *swipe_ptr);
++static double _workspaces_per_pixel(const wlmaker_swipe_t *swipe_ptr);
++static bool _begin(wlmaker_swipe_t *swipe_ptr, const wlmim_swipe_t *event_ptr);
++static void _update(
++    wlmaker_swipe_t *swipe_ptr,
++    const wlmim_swipe_t *event_ptr);
++static void _end(wlmaker_swipe_t *swipe_ptr, const wlmim_swipe_t *event_ptr);
++
++/* == Exported methods ===================================================== */
++
++/* ------------------------------------------------------------------------- */
++wlmaker_swipe_t *wlmaker_swipe_create(
++    wlmaker_server_t *server_ptr,
++    const wz_config *cfg_ptr,
++    wlmaker_scroll_t *scroll_ptr,
++    wlmaker_dynamic_workspaces_t *dynamic_ptr)
++{
++    wlmaker_swipe_t *swipe_ptr = logged_calloc(1, sizeof(*swipe_ptr));
++    if (NULL == swipe_ptr) return NULL;
++    swipe_ptr->server_ptr = server_ptr;
++    swipe_ptr->cfg_ptr = cfg_ptr;
++    swipe_ptr->scroll_ptr = scroll_ptr;
++    swipe_ptr->dynamic_ptr = dynamic_ptr;
++    return swipe_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_swipe_destroy(wlmaker_swipe_t *swipe_ptr)
++{
++    free(swipe_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++bool wlmaker_swipe_handle(
++    wlmaker_swipe_t *swipe_ptr,
++    const wlmim_swipe_t *event_ptr)
++{
++    if (WLMIM_SWIPE_BEGIN == event_ptr->phase) {
++        return _begin(swipe_ptr, event_ptr);
++    }
++    if (WLMIM_SWIPE_UPDATE == event_ptr->phase) {
++        if (_has_output(swipe_ptr)) _update(swipe_ptr, event_ptr);
++    } else {
++        _end(swipe_ptr, event_ptr);
++    }
++    return true;
++}
++
++/* == Local (static) methods =============================================== */
++
++/* ------------------------------------------------------------------------- */
++/** Returns whether the output it began on is still there. */
++bool _has_output(const wlmaker_swipe_t *swipe_ptr)
++{
++    return NULL != wlr_output_layout_get(
++        swipe_ptr->server_ptr->wlr_output_layout_ptr,
++        swipe_ptr->wlr_output_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Returns how far the view moves, per pixel of the swipe. */
++double _factor(const wlmaker_swipe_t *swipe_ptr)
++{
++    if (0 == swipe_ptr->fingers) return -1;
++    const wz_scroll_live *live_ptr = &swipe_ptr->cfg_ptr->live;
++    return live_ptr->natural ? -live_ptr->sensitivity : live_ptr->sensitivity;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Returns how many workspaces further a pixel of the swipe is. */
++double _workspaces_per_pixel(const wlmaker_swipe_t *swipe_ptr)
++{
++    int distance = swipe_ptr->cfg_ptr->live.distance;
++    if (0 == swipe_ptr->fingers) {
++        int width;
++        wlr_output_effective_resolution(
++            swipe_ptr->wlr_output_ptr, &width, &distance);
++    }
++    return _factor(swipe_ptr) / BS_MAX(1, distance);
++}
++
++/* ------------------------------------------------------------------------- */
++/** A swipe begins. Returns whether it is one for the scrolling mode. */
++bool _begin(wlmaker_swipe_t *swipe_ptr, const wlmim_swipe_t *event_ptr)
++{
++    const wz_scroll_live *live_ptr = &swipe_ptr->cfg_ptr->live;
++    if (SWIPE_UNDECIDED != swipe_ptr->target) {
++        // Another touchpad, before the end of the swipe on the first one.
++        const wlmim_swipe_t end = { .cancelled = true };
++        _end(swipe_ptr, &end);
++    }
++    if (!wlmaker_scroll_active(swipe_ptr->scroll_ptr) ||
++        !live_ptr->gestures ||
++        (0 != event_ptr->fingers &&
++         (uint32_t)live_ptr->fingers != event_ptr->fingers) ||
++        wlmtk_desktop_locked(swipe_ptr->server_ptr->desktop_ptr)) {
++        return false;
++    }
++    swipe_ptr->wlr_output_ptr = wlmaker_server_get_output_at_cursor(
++        swipe_ptr->server_ptr);
++    if (NULL == swipe_ptr->wlr_output_ptr) return false;
++    swipe_ptr->fingers = event_ptr->fingers;
++    swipe_ptr->target = SWIPE_UNDECIDED;
++    swipe_ptr->x = 0;
++    swipe_ptr->y = 0;
++    swipe_ptr->speed = 0;
++    swipe_ptr->time_msec = event_ptr->time_msec;
++    return true;
++}
++
++/* ------------------------------------------------------------------------- */
++/** The fingers moved. */
++void _update(wlmaker_swipe_t *swipe_ptr, const wlmim_swipe_t *event_ptr)
++{
++    swipe_ptr->x += event_ptr->dx;
++    swipe_ptr->y += event_ptr->dy;
++    if (SWIPE_UNDECIDED == swipe_ptr->target) {
++        if (THRESHOLD_PX > hypot(swipe_ptr->x, swipe_ptr->y)) return;
++        swipe_ptr->target = fabs(swipe_ptr->x) > fabs(swipe_ptr->y) ?
++            SWIPE_STRIP : SWIPE_WORKSPACES;
++        swipe_ptr->x = 0;
++        swipe_ptr->y = 0;
++        swipe_ptr->time_msec = event_ptr->time_msec;
++        return;
++    }
++
++    double delta = SWIPE_STRIP == swipe_ptr->target ?
++        event_ptr->dx : event_ptr->dy;
++    swipe_ptr->speed *= exp(
++        -(double)(event_ptr->time_msec - swipe_ptr->time_msec) / SPEED_MSEC);
++    swipe_ptr->speed += delta * 1e3 / SPEED_MSEC;
++    swipe_ptr->time_msec = event_ptr->time_msec;
++
++    if (SWIPE_STRIP == swipe_ptr->target) {
++        wlmaker_scroll_swipe(
++            swipe_ptr->scroll_ptr,
++            swipe_ptr->wlr_output_ptr,
++            delta * _factor(swipe_ptr));
++    } else if (wlmaker_dynamic_workspaces_active(swipe_ptr->dynamic_ptr)) {
++        wlmaker_dynamic_workspaces_drag(
++            swipe_ptr->dynamic_ptr,
++            swipe_ptr->wlr_output_ptr,
++            swipe_ptr->y * _workspaces_per_pixel(swipe_ptr));
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/** The fingers left the touchpad. */
++void _end(wlmaker_swipe_t *swipe_ptr, const wlmim_swipe_t *event_ptr)
++{
++    swipe_target_t target = swipe_ptr->target;
++    swipe_ptr->target = SWIPE_UNDECIDED;
++    double speed = 0;
++    if (swipe_ptr->cfg_ptr->live.inertia && !event_ptr->cancelled) {
++        // None of it is left if the fingers rested before.
++        speed = swipe_ptr->speed * exp(
++            -(double)(event_ptr->time_msec - swipe_ptr->time_msec) /
++            SPEED_MSEC);
++    }
++    if (SWIPE_STRIP == target) {
++        wlmaker_scroll_swipe_end(
++            swipe_ptr->scroll_ptr, speed * _factor(swipe_ptr));
++        return;
++    }
++    if (SWIPE_WORKSPACES != target || !_has_output(swipe_ptr)) return;
++
++    // The speed takes it to the next workspace, but not past it.
++    double offset = swipe_ptr->y * _workspaces_per_pixel(swipe_ptr);
++    double rest = offset + INERTIA * speed * _workspaces_per_pixel(swipe_ptr);
++    rest = BS_MAX(floor(offset), BS_MIN(rest, ceil(offset)));
++    if (wlmaker_dynamic_workspaces_active(swipe_ptr->dynamic_ptr)) {
++        wlmaker_dynamic_workspaces_drop(
++            swipe_ptr->dynamic_ptr, swipe_ptr->wlr_output_ptr, rest);
++    } else if (0.5 <= rest) {
++        wlmtk_desktop_switch_to_next_workspace(
++            swipe_ptr->server_ptr->desktop_ptr);
++    } else if (-0.5 >= rest) {
++        wlmtk_desktop_switch_to_previous_workspace(
++            swipe_ptr->server_ptr->desktop_ptr);
++    }
++}
++
++#endif  // WLMAKER_HAVE_ZONES
++
++/* == End of swipe.c ======================================================= */
+diff --git a/src/swipe.h b/src/swipe.h
+new file mode 100644
+index 0000000..f054490
+--- /dev/null
++++ b/src/swipe.h
+@@ -0,0 +1,77 @@
++/* ========================================================================= */
++/**
++ * @file swipe.h
++ *
++ * What a swipe on a touchpad (or a drag with the middle button) moves in the
++ * scrolling mode: sideways the strip, up and down the workspaces.
++ *
++ * @copyright
++ * Copyright (c) 2026 Big WindowMaker
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#ifndef __WLMAKER_SWIPE_H__
++#define __WLMAKER_SWIPE_H__
++
++#include <stdbool.h>
++
++#include "dynamic_workspaces.h"
++#include "input/manager.h"
++#include "scroll.h"
++#include "server.h"
++#include "wz-config.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif  // __cplusplus
++
++/** Forward declaration: State of a swipe. */
++typedef struct _wlmaker_swipe_t wlmaker_swipe_t;
++
++/**
++ * Creates the handling of swipes.
++ *
++ * @param server_ptr
++ * @param cfg_ptr             Configuration. Must outlive it, as the next two.
++ * @param scroll_ptr
++ * @param dynamic_ptr
++ *
++ * @return NULL on error.
++ */
++wlmaker_swipe_t *wlmaker_swipe_create(
++    wlmaker_server_t *server_ptr,
++    const wz_config *cfg_ptr,
++    wlmaker_scroll_t *scroll_ptr,
++    wlmaker_dynamic_workspaces_t *dynamic_ptr);
++
++/** Destroys the handling of swipes. */
++void wlmaker_swipe_destroy(wlmaker_swipe_t *swipe_ptr);
++
++/**
++ * Handles an event of a swipe.
++ *
++ * @param swipe_ptr
++ * @param event_ptr
++ *
++ * @return See @ref wlmim_swipe_filter_t.
++ */
++bool wlmaker_swipe_handle(
++    wlmaker_swipe_t *swipe_ptr,
++    const wlmim_swipe_t *event_ptr);
++
++#ifdef __cplusplus
++}  // extern "C"
++#endif  // __cplusplus
++
++#endif  // __WLMAKER_SWIPE_H__
++/* == End of swipe.h ======================================================= */
+diff --git a/src/zones.c b/src/zones.c
+index 067894d..aff4934 100644
+--- a/src/zones.c
++++ b/src/zones.c
+@@ -69,6 +69,7 @@ void wlmaker_zones_command(__UNUSED__ wlmaker_zones_t *zones_ptr,
+ #include "input/manager.h"
+ #include "scroll.h"
+ #include "server.h"
++#include "swipe.h"
+ #include "toolkit/toolkit.h"
+ 
+ #include "wz-config.h"
+@@ -276,6 +277,8 @@ struct _wlmaker_zones_t {
+     wlmaker_scroll_t          *scroll_ptr;
+     /** The workspaces that come and go, in the scrolling. */
+     wlmaker_dynamic_workspaces_t *dynamic_ptr;
++    /** Swipes on a touchpad, in the scrolling. */
++    wlmaker_swipe_t           *swipe_ptr;
+     /** The scrolling was entered, and did not find its strips yet. */
+     bool                      scroll_entering;
+     /** What was wrong in the configuration file, NULL if nothing was. */
+@@ -2036,6 +2039,19 @@ static void _wlmaker_zones_apply_drag_modifier(wlmaker_zones_t *zones_ptr,
+     wlmtk_window_set_drag_modifier(window_ptr, _drag_mods(zones_ptr->cfg.drag_modifier));
+ }
+ 
++/**
++ * Implements @ref wlmim_swipe_filter_t: The middle button swipes with the
++ * modifiers that move and resize a window with the other two.
++ */
++static bool _swipe_filter(void *ud_ptr, const wlmim_swipe_t *swipe_ptr)
++{
++    wlmaker_zones_t *zones_ptr = ud_ptr;
++    uint32_t mods = _drag_mods(zones_ptr->cfg.drag_modifier);
++    if (WLMIM_SWIPE_BEGIN == swipe_ptr->phase && 0 == swipe_ptr->fingers &&
++        (0 == mods || mods != (mods & swipe_ptr->modifiers))) return false;
++    return wlmaker_swipe_handle(zones_ptr->swipe_ptr, swipe_ptr);
++}
++
+ /* == Scrolling and the memory of the free mode ============================ */
+ 
+ /** Remembers how the window is in the free mode (Zones or off). */
+@@ -3838,10 +3854,17 @@ wlmaker_zones_t *wlmaker_zones_create(wlmaker_server_t *server_ptr)
+         zones_ptr->dynamic_ptr = wlmaker_dynamic_workspaces_create(
+             server_ptr, &zones_ptr->cfg, zones_ptr->scroll_ptr);
+     }
+-    if (NULL == zones_ptr->dynamic_ptr) {
++    if (NULL != zones_ptr->dynamic_ptr) {
++        zones_ptr->swipe_ptr = wlmaker_swipe_create(
++            server_ptr, &zones_ptr->cfg,
++            zones_ptr->scroll_ptr, zones_ptr->dynamic_ptr);
++    }
++    if (NULL == zones_ptr->swipe_ptr) {
+         wlmaker_zones_destroy(zones_ptr);
+         return NULL;
+     }
++    wlmim_set_swipe_filter(
++        server_ptr->input_manager_ptr, _swipe_filter, zones_ptr);
+ 
+     wlmtk_desktop_events_t *e = wlmtk_desktop_events(server_ptr->desktop_ptr);
+     wlmtk_util_connect_listener_signal(&e->window_move_begin,
+@@ -3903,6 +3926,9 @@ void wlmaker_zones_destroy(wlmaker_zones_t *zones_ptr)
+ {
+     if (NULL == zones_ptr) return;
+     // The windows outlive the zones (the server closes the clients later).
++    wlmim_set_swipe_filter(
++        zones_ptr->server_ptr->input_manager_ptr, NULL, NULL);
++    wlmaker_swipe_destroy(zones_ptr->swipe_ptr);
+     wlmaker_dynamic_workspaces_destroy(zones_ptr->dynamic_ptr);
+     wlmaker_scroll_destroy(zones_ptr->scroll_ptr);
+     _picker_close(zones_ptr);

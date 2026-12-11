@@ -1,0 +1,654 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Thu, 10 Dec 2026 17:02:53 -0300
+Subject: [PATCH] toolkit: Clip elements without resizing or hiding them
+
+---
+ include/toolkit/element.h |  69 +++++++++++++++++++++++
+ src/toolkit/buffer.c      |  35 +++++++++++-
+ src/toolkit/container.c   |  17 ++++++
+ src/toolkit/element.c     | 116 ++++++++++++++++++++++++++++++++++++--
+ src/toolkit/rectangle.c   |  84 ++++++++++++++++++++++++---
+ src/toolkit/surface.c     |  45 +++++++++++----
+ src/xdg_popup.c           |   1 +
+ 7 files changed, 341 insertions(+), 26 deletions(-)
+
+diff --git a/include/toolkit/element.h b/include/toolkit/element.h
+index 8bbf791..1a33f7f 100644
+--- a/include/toolkit/element.h
++++ b/include/toolkit/element.h
+@@ -182,6 +182,13 @@ struct _wlmtk_element_vmt_t {
+      * @param element_ptr
+      */
+     void (*layout)(wlmtk_element_t *element_ptr);
++    /**
++     * Applies @ref wlmtk_element_t::clip to what the element draws. Called
++     * when the clip changed, or the scene node was created.
++     *
++     * @param element_ptr
++     */
++    void (*apply_clip)(wlmtk_element_t *element_ptr);
+ };
+ 
+ /** State of an element. */
+@@ -229,6 +236,23 @@ struct _wlmtk_element_t {
+      */
+     bool                      placeholder;
+ 
++    /** Whether @ref wlmtk_element_t::clip applies. */
++    bool                      clipped;
++    /**
++     * The part that is shown, relative to the element's position: Its own
++     * clip (@ref wlmtk_element_set_clip) within the parent's.
++     */
++    struct wlr_box            clip;
++    /** Whether @ref wlmtk_element_t::own_clip was set. */
++    bool                      own_clipped;
++    /** See @ref wlmtk_element_set_clip. */
++    struct wlr_box            own_clip;
++    /** Not clipped along with the parent (menus, popups). */
++    bool                      ignore_parent_clip;
++    /** Offset of the scene node from the position, from the clipping. */
++    int                       clip_x;
++    /** See @ref wlmtk_element_t::clip_x. */
++    int                       clip_y;
+     /** Whether the pointer is currently within the element's bounds. */
+     bool                      pointer_inside;
+ 
+@@ -316,6 +340,51 @@ void wlmtk_element_attach_to_scene_graph(
+  */
+ void wlmtk_element_set_visible(wlmtk_element_t *element_ptr, bool visible);
+ 
++/**
++ * Shows only the part of the element within `clip_ptr`: That part is drawn,
++ * and takes the pointer. Dimensions and visibility stay as they are. An empty
++ * box hides the element without unmapping or minimizing anything.
++ *
++ * @param element_ptr
++ * @param clip_ptr            Relative to the element's position. NULL: All.
++ */
++void wlmtk_element_set_clip(
++    wlmtk_element_t *element_ptr,
++    const struct wlr_box *clip_ptr);
++
++/**
++ * Computes @ref wlmtk_element_t::clip again, and applies it if it changed. A
++ * container calls this for its elements when its own clip changed.
++ *
++ * @param element_ptr
++ */
++void wlmtk_element_update_clip(wlmtk_element_t *element_ptr);
++
++/** @return Whether the position, relative to the element, is clipped away. */
++static inline bool wlmtk_element_clips_point(
++    const wlmtk_element_t *element_ptr,
++    double x,
++    double y)
++{
++    return element_ptr->clipped &&
++        !wlr_box_contains_point(&element_ptr->clip, x, y);
++}
++
++/**
++ * For leaf elements drawn from one scene node, when applying a clip: Computes
++ * the box to draw, and moves the node to its top left corner.
++ *
++ * @param element_ptr
++ * @param width               Size of the element, when not clipped.
++ * @param height
++ *
++ * @return The part to draw, relative to the element's position.
++ */
++struct wlr_box wlmtk_element_clip_leaf(
++    wlmtk_element_t *element_ptr,
++    int width,
++    int height);
++
+ /** Calls @ref wlmtk_container_invalidate_layout on the parent container. */
+ void wlmtk_element_invalidate_parent_layout(wlmtk_element_t *element_ptr);
+ 
+diff --git a/src/toolkit/buffer.c b/src/toolkit/buffer.c
+index 8102a05..195e729 100644
+--- a/src/toolkit/buffer.c
++++ b/src/toolkit/buffer.c
+@@ -46,6 +46,7 @@ static void _wlmtk_buffer_element_get_dimensions(
+ static bool _wlmtk_buffer_element_pointer_accepts_motion(
+     wlmtk_element_t *element_ptr,
+     wlmtk_pointer_motion_event_t *motion_event_ptr);
++static void _wlmtk_buffer_element_apply_clip(wlmtk_element_t *element_ptr);
+ static void _wlmtk_buffer_handle_wlr_scene_buffer_node_destroy(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+@@ -60,6 +61,7 @@ static const wlmtk_element_vmt_t buffer_element_vmt = {
+     .create_scene_node = _wlmtk_buffer_element_create_scene_node,
+     .get_dimensions = _wlmtk_buffer_element_get_dimensions,
+     .pointer_accepts_motion = _wlmtk_buffer_element_pointer_accepts_motion,
++    .apply_clip = _wlmtk_buffer_element_apply_clip,
+ };
+ 
+ /* == Exported methods ===================================================== */
+@@ -121,6 +123,7 @@ void wlmtk_buffer_set(
+         wlr_scene_buffer_set_buffer(
+             buffer_ptr->wlr_scene_buffer_ptr,
+             buffer_ptr->wlr_buffer_ptr);
++        _wlmtk_buffer_element_apply_clip(&buffer_ptr->super_element);
+     }
+ }
+ 
+@@ -215,7 +218,37 @@ bool _wlmtk_buffer_element_pointer_accepts_motion(
+             0 <= motion_event_ptr->x &&
+             motion_event_ptr->x < buffer_ptr->wlr_buffer_ptr->width &&
+             0 <= motion_event_ptr->y &&
+-            motion_event_ptr->y < buffer_ptr->wlr_buffer_ptr->height);
++            motion_event_ptr->y < buffer_ptr->wlr_buffer_ptr->height &&
++            !wlmtk_element_clips_point(
++                element_ptr, motion_event_ptr->x, motion_event_ptr->y));
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements @ref wlmtk_element_vmt_t::apply_clip. Shows part of it. */
++void _wlmtk_buffer_element_apply_clip(wlmtk_element_t *element_ptr)
++{
++    wlmtk_buffer_t *buffer_ptr = BS_CONTAINER_OF(
++        element_ptr, wlmtk_buffer_t, super_element);
++    if (NULL == buffer_ptr->wlr_scene_buffer_ptr ||
++        NULL == buffer_ptr->wlr_buffer_ptr) return;
++
++    struct wlr_box box = wlmtk_element_clip_leaf(
++        element_ptr,
++        buffer_ptr->wlr_buffer_ptr->width,
++        buffer_ptr->wlr_buffer_ptr->height);
++    if (element_ptr->clipped) {
++        struct wlr_fbox src = {
++            .x = box.x, .y = box.y,
++            .width = box.width, .height = box.height };
++        wlr_scene_buffer_set_source_box(
++            buffer_ptr->wlr_scene_buffer_ptr, &src);
++        wlr_scene_buffer_set_dest_size(
++            buffer_ptr->wlr_scene_buffer_ptr, box.width, box.height);
++    } else {
++        wlr_scene_buffer_set_source_box(
++            buffer_ptr->wlr_scene_buffer_ptr, NULL);
++        wlr_scene_buffer_set_dest_size(buffer_ptr->wlr_scene_buffer_ptr, 0, 0);
++    }
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+diff --git a/src/toolkit/container.c b/src/toolkit/container.c
+index d3e4d6a..d2f0c15 100644
+--- a/src/toolkit/container.c
++++ b/src/toolkit/container.c
+@@ -72,6 +72,9 @@ static bool _wlmtk_container_element_keyboard_sym(
+ static void _wlmtk_container_element_layout(
+     wlmtk_element_t *element_ptr);
+ 
++static void _wlmtk_container_element_apply_clip(
++    wlmtk_element_t *element_ptr);
++
+ static void _wlmtk_container_handle_wlr_scene_tree_node_destroy(
+     struct wl_listener *listener_ptr,
+     __UNUSED__ void *data_ptr);
+@@ -91,6 +94,7 @@ static const wlmtk_element_vmt_t container_element_vmt = {
+     .keyboard_event = _wlmtk_container_element_keyboard_event,
+     .keyboard_sym = _wlmtk_container_element_keyboard_sym,
+     .layout = _wlmtk_container_element_layout,
++    .apply_clip = _wlmtk_container_element_apply_clip,
+ };
+ 
+ /* == Exported methods ===================================================== */
+@@ -780,6 +784,19 @@ void _wlmtk_container_element_layout(wlmtk_element_t *element_ptr)
+         NULL);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Implements @ref wlmtk_element_vmt_t::apply_clip. Clips each element. */
++void _wlmtk_container_element_apply_clip(wlmtk_element_t *element_ptr)
++{
++    wlmtk_container_t *container_ptr = BS_CONTAINER_OF(
++        element_ptr, wlmtk_container_t, super_element);
++    for (bs_dllist_node_t *dlnode_ptr = container_ptr->elements.head_ptr;
++         dlnode_ptr != NULL;
++         dlnode_ptr = dlnode_ptr->next_ptr) {
++        wlmtk_element_update_clip(wlmtk_element_from_dlnode(dlnode_ptr));
++    }
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Handles the 'destroy' callback of wlr_scene_tree_ptr->node.
+diff --git a/src/toolkit/element.c b/src/toolkit/element.c
+index ca4a71b..2f98a55 100644
+--- a/src/toolkit/element.c
++++ b/src/toolkit/element.c
+@@ -52,6 +52,9 @@ static bool _wlmtk_element_keyboard_sym(
+     uint32_t modifiers);
+ static void _wlmtk_element_layout(wlmtk_element_t *element_ptr);
+ 
++static void _wlmtk_element_update_enabled(wlmtk_element_t *element_ptr);
++static void _wlmtk_element_apply_clip(wlmtk_element_t *element_ptr);
++
+ static void handle_wlr_scene_node_destroy(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+@@ -128,6 +131,9 @@ wlmtk_element_vmt_t wlmtk_element_extend(
+     if (NULL != element_vmt_ptr->layout) {
+         element_ptr->vmt.layout = element_vmt_ptr->layout;
+     }
++    if (NULL != element_vmt_ptr->apply_clip) {
++        element_ptr->vmt.apply_clip = element_vmt_ptr->apply_clip;
++    }
+ 
+     return orig_vmt;
+ }
+@@ -198,6 +204,8 @@ void wlmtk_element_attach_to_scene_graph(
+         wlr_scene_node_set_position(element_ptr->wlr_scene_node_ptr,
+                                     element_ptr->x,
+                                     element_ptr->y);
++        wlmtk_element_update_clip(element_ptr);
++        _wlmtk_element_apply_clip(element_ptr);
+         return;
+     }
+ 
+@@ -209,6 +217,7 @@ void wlmtk_element_attach_to_scene_graph(
+ 
+     wlr_scene_node_reparent(element_ptr->wlr_scene_node_ptr,
+                             parent_wlr_scene_tree_ptr);
++    wlmtk_element_update_clip(element_ptr);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -219,7 +228,7 @@ void wlmtk_element_set_visible(wlmtk_element_t *element_ptr, bool visible)
+ 
+     element_ptr->visible = visible;
+     if (NULL != element_ptr->wlr_scene_node_ptr) {
+-        wlr_scene_node_set_enabled(element_ptr->wlr_scene_node_ptr, visible);
++        _wlmtk_element_update_enabled(element_ptr);
+     }
+ 
+     wlmtk_element_invalidate_parent_layout(element_ptr);
+@@ -242,8 +251,10 @@ void wlmtk_element_get_position(
+ {
+     // The node may have been moved without us noticing... update it.
+     if (NULL != element_ptr->wlr_scene_node_ptr) {
+-        element_ptr->x = element_ptr->wlr_scene_node_ptr->x;
+-        element_ptr->y = element_ptr->wlr_scene_node_ptr->y;
++        element_ptr->x =
++            element_ptr->wlr_scene_node_ptr->x - element_ptr->clip_x;
++        element_ptr->y =
++            element_ptr->wlr_scene_node_ptr->y - element_ptr->clip_y;
+     }
+ 
+     if (NULL != x_ptr) *x_ptr = element_ptr->x;
+@@ -276,17 +287,81 @@ void wlmtk_element_set_position(
+     int y)
+ {
+     if (NULL != element_ptr->wlr_scene_node_ptr) {
+-        wlr_scene_node_set_position(element_ptr->wlr_scene_node_ptr, x, y);
++        wlr_scene_node_set_position(
++            element_ptr->wlr_scene_node_ptr,
++            x + element_ptr->clip_x,
++            y + element_ptr->clip_y);
+     }
+ 
+     // Optimization clause: Can leave here, if coordinates didn't change.
+     if (element_ptr->x == x && element_ptr->y == y) return;
+     element_ptr->x = x;
+     element_ptr->y = y;
++    wlmtk_element_update_clip(element_ptr);
+ 
+     wlmtk_element_invalidate_parent_layout(element_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++void wlmtk_element_set_clip(
++    wlmtk_element_t *element_ptr,
++    const struct wlr_box *clip_ptr)
++{
++    element_ptr->own_clipped = NULL != clip_ptr;
++    if (NULL != clip_ptr) element_ptr->own_clip = *clip_ptr;
++    wlmtk_element_update_clip(element_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmtk_element_update_clip(wlmtk_element_t *element_ptr)
++{
++    bool clipped = element_ptr->own_clipped;
++    struct wlr_box clip = clipped ? element_ptr->own_clip : (struct wlr_box){};
++
++    wlmtk_container_t *parent_ptr = element_ptr->parent_container_ptr;
++    if (NULL != parent_ptr && parent_ptr->super_element.clipped &&
++        !element_ptr->ignore_parent_clip) {
++        struct wlr_box parent_clip = parent_ptr->super_element.clip;
++        parent_clip.x -= element_ptr->x;
++        parent_clip.y -= element_ptr->y;
++        if (!clipped) {
++            clip = parent_clip;
++        } else if (!wlr_box_intersection(&clip, &clip, &parent_clip)) {
++            clip = (struct wlr_box){};
++        }
++        clipped = true;
++    }
++
++    if (element_ptr->clipped == clipped &&
++        wlr_box_equal(&element_ptr->clip, &clip)) return;
++    element_ptr->clipped = clipped;
++    element_ptr->clip = clip;
++    _wlmtk_element_apply_clip(element_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++struct wlr_box wlmtk_element_clip_leaf(
++    wlmtk_element_t *element_ptr,
++    int width,
++    int height)
++{
++    struct wlr_box box = { .width = width, .height = height };
++    if (element_ptr->clipped &&
++        !wlr_box_intersection(&box, &box, &element_ptr->clip)) {
++        // Nothing to draw: The node gets disabled.
++        box = (struct wlr_box){ .width = width, .height = height };
++    }
++    int x, y;
++    wlmtk_element_get_position(element_ptr, &x, &y);
++    element_ptr->clip_x = box.x;
++    element_ptr->clip_y = box.y;
++    if (NULL != element_ptr->wlr_scene_node_ptr) {
++        wlr_scene_node_set_position(
++            element_ptr->wlr_scene_node_ptr, x + box.x, y + box.y);
++    }
++    return box;
++}
++
+ /* ------------------------------------------------------------------------- */
+ bool wlmtk_element_pointer_motion(
+     wlmtk_element_t *element_ptr,
+@@ -297,8 +372,16 @@ bool wlmtk_element_pointer_motion(
+     if (NULL == element_ptr->vmt.pointer_accepts_motion) return false;
+     if (!element_ptr->visible) return false;
+ 
+-    bool inside = BS_ASSERT_NOTNULL(element_ptr->vmt.pointer_accepts_motion)(
+-        element_ptr, motion_event_ptr);
++    // Clipped away: Not under the pointer. A grab (eg. selecting text, with
++    // the button held) goes on, though.
++    bool hidden = element_ptr->clipped &&
++        wlr_box_empty(&element_ptr->clip) &&
++        (NULL == element_ptr->parent_container_ptr ||
++         element_ptr->parent_container_ptr->pointer_grab_element_ptr !=
++         element_ptr);
++    bool inside = !hidden &&
++        BS_ASSERT_NOTNULL(element_ptr->vmt.pointer_accepts_motion)(
++            element_ptr, motion_event_ptr);
+ 
+     if (inside) {
+         if (wlmtk_element_pointer_focus(element_ptr, motion_event_ptr)) {
+@@ -382,6 +465,27 @@ void wlmtk_element_pointer_grab_cancel(
+ 
+ /* == Local (static) methods =============================================== */
+ 
++/* ------------------------------------------------------------------------- */
++/** Enables the scene node, if the element is visible and not clipped away. */
++void _wlmtk_element_update_enabled(wlmtk_element_t *element_ptr)
++{
++    if (NULL == element_ptr->wlr_scene_node_ptr) return;
++    wlr_scene_node_set_enabled(
++        element_ptr->wlr_scene_node_ptr,
++        element_ptr->visible &&
++        (!element_ptr->clipped || !wlr_box_empty(&element_ptr->clip)));
++}
++
++/* ------------------------------------------------------------------------- */
++/** Has the element draw what its clip shows. */
++void _wlmtk_element_apply_clip(wlmtk_element_t *element_ptr)
++{
++    _wlmtk_element_update_enabled(element_ptr);
++    if (NULL != element_ptr->vmt.apply_clip) {
++        element_ptr->vmt.apply_clip(element_ptr);
++    }
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** Does nothing, returns false. */
+ bool _wlmtk_element_pointer_button(
+diff --git a/src/toolkit/rectangle.c b/src/toolkit/rectangle.c
+index 51f8f14..7100106 100644
+--- a/src/toolkit/rectangle.c
++++ b/src/toolkit/rectangle.c
+@@ -70,6 +70,7 @@ static void _wlmtk_rectangle_get_dimensions(
+     int *y1_ptr,
+     int *x2_ptr,
+     int *y2_ptr);
++static void _wlmtk_rectangle_element_apply_clip(wlmtk_element_t *element_ptr);
+ static void _wlmtk_rectangle_handle_wlr_scene_rect_node_destroy(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+@@ -85,6 +86,7 @@ static const wlmtk_element_vmt_t _wlmtk_rectangle_element_vmt = {
+     .create_scene_node = _wlmtk_rectangle_element_create_scene_node,
+     .pointer_accepts_motion = _wlmtk_rectangle_element_pointer_accepts_motion,
+     .get_dimensions = _wlmtk_rectangle_get_dimensions,
++    .apply_clip = _wlmtk_rectangle_element_apply_clip,
+ };
+ 
+ /* == Exported methods ===================================================== */
+@@ -140,12 +142,7 @@ void wlmtk_rectangle_set_size(
+     rectangle_ptr->width = width;
+     rectangle_ptr->height = height;
+ 
+-    if (NULL != rectangle_ptr->wlr_scene_rect_ptr) {
+-        wlr_scene_rect_set_size(
+-            rectangle_ptr->wlr_scene_rect_ptr,
+-            rectangle_ptr->width,
+-            rectangle_ptr->height);
+-    }
++    _wlmtk_rectangle_element_apply_clip(&rectangle_ptr->super_element);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -232,7 +229,8 @@ bool _wlmtk_rectangle_element_pointer_accepts_motion(
+     wlmtk_rectangle_t *rectangle_ptr = BS_CONTAINER_OF(
+         element_ptr, wlmtk_rectangle_t, super_element);
+     return  (0 <= mev_ptr->x && mev_ptr->x < rectangle_ptr->width &&
+-             0 <= mev_ptr->y && mev_ptr->y < rectangle_ptr->height);
++             0 <= mev_ptr->y && mev_ptr->y < rectangle_ptr->height &&
++             !wlmtk_element_clips_point(element_ptr, mev_ptr->x, mev_ptr->y));
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -260,6 +258,20 @@ void _wlmtk_rectangle_get_dimensions(
+     if (NULL != y2_ptr) *y2_ptr = rectangle_ptr->height;
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Implements @ref wlmtk_element_vmt_t::apply_clip. Sizes the rectangle. */
++void _wlmtk_rectangle_element_apply_clip(wlmtk_element_t *element_ptr)
++{
++    wlmtk_rectangle_t *rectangle_ptr = BS_CONTAINER_OF(
++        element_ptr, wlmtk_rectangle_t, super_element);
++    if (NULL == rectangle_ptr->wlr_scene_rect_ptr) return;
++
++    struct wlr_box box = wlmtk_element_clip_leaf(
++        element_ptr, rectangle_ptr->width, rectangle_ptr->height);
++    wlr_scene_rect_set_size(
++        rectangle_ptr->wlr_scene_rect_ptr, box.width, box.height);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Handles the 'destroy' callback of wlr_scene_rect_ptr->node.
+@@ -295,12 +307,14 @@ void _wlmtk_rectangle_handle_element_pointer_enter(
+ static void test_create_destroy(bs_test_t *test_ptr);
+ static void test_create_destroy_scene(bs_test_t *test_ptr);
+ static void test_pointer_motion(bs_test_t *test_ptr);
++static void test_clip(bs_test_t *test_ptr);
+ 
+ /** Test cases */
+ static const bs_test_case_t _wlmtk_rectangle_test_cases[] = {
+     { 1, "create_destroy", test_create_destroy },
+     { 1, "create_destroy_scene", test_create_destroy_scene },
+     { 1, "pointer_motion", test_pointer_motion },
++    { 1, "clip", test_clip },
+     BS_TEST_CASE_SENTINEL()
+ };
+ 
+@@ -380,4 +394,60 @@ void test_pointer_motion(bs_test_t *test_ptr)
+     wlmtk_rectangle_destroy(rectangle_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** The clip of a container shows, and takes the pointer for, a part only. */
++void test_clip(bs_test_t *test_ptr)
++{
++    struct wlr_scene *scene_ptr = wlr_scene_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, scene_ptr);
++    wlmtk_container_t c;
++    BS_TEST_VERIFY_TRUE_OR_RETURN(
++        test_ptr, wlmtk_container_init_attached(&c, &scene_ptr->tree));
++    wlmtk_element_set_visible(&c.super_element, true);
++    wlmtk_rectangle_t *r_ptr = wlmtk_rectangle_create(100, 50, 0xff102030);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, r_ptr);
++    wlmtk_element_t *e_ptr = wlmtk_rectangle_element(r_ptr);
++    wlmtk_element_set_visible(e_ptr, true);
++    wlmtk_element_set_position(e_ptr, 10, 0);
++    wlmtk_container_add_element(&c, e_ptr);
++
++    // From x = 40 in the container, ie. 30 within the rectangle.
++    struct wlr_box clip = { .x = 40, .width = 500, .height = 20 };
++    wlmtk_element_set_clip(&c.super_element, &clip);
++    BS_TEST_VERIFY_EQ(test_ptr, 70, r_ptr->wlr_scene_rect_ptr->width);
++    BS_TEST_VERIFY_EQ(test_ptr, 20, r_ptr->wlr_scene_rect_ptr->height);
++    BS_TEST_VERIFY_EQ(test_ptr, 40, r_ptr->wlr_scene_rect_ptr->node.x);
++    int x, y;
++    wlmtk_element_get_position(e_ptr, &x, &y);
++    BS_TEST_VERIFY_EQ(test_ptr, 10, x);
++
++    wlmtk_pointer_motion_event_t m = { .x = 39, .y = 5 };
++    BS_TEST_VERIFY_FALSE(
++        test_ptr, wlmtk_element_pointer_motion(&c.super_element, &m));
++    m = (wlmtk_pointer_motion_event_t){ .x = 41, .y = 5 };
++    BS_TEST_VERIFY_TRUE(
++        test_ptr, wlmtk_element_pointer_motion(&c.super_element, &m));
++
++    // Moving the rectangle within the clip shows more of it.
++    wlmtk_element_set_position(e_ptr, 30, 0);
++    BS_TEST_VERIFY_EQ(test_ptr, 90, r_ptr->wlr_scene_rect_ptr->width);
++
++    // An empty clip hides it, while it stays visible to the toolkit.
++    wlmtk_element_set_clip(&c.super_element, &(struct wlr_box){});
++    BS_TEST_VERIFY_FALSE(test_ptr, r_ptr->wlr_scene_rect_ptr->node.enabled);
++    BS_TEST_VERIFY_TRUE(test_ptr, e_ptr->visible);
++    BS_TEST_VERIFY_FALSE(
++        test_ptr, wlmtk_element_pointer_motion(&c.super_element, &m));
++
++    wlmtk_element_set_clip(&c.super_element, NULL);
++    BS_TEST_VERIFY_TRUE(test_ptr, r_ptr->wlr_scene_rect_ptr->node.enabled);
++    BS_TEST_VERIFY_EQ(test_ptr, 100, r_ptr->wlr_scene_rect_ptr->width);
++    BS_TEST_VERIFY_EQ(test_ptr, 30, r_ptr->wlr_scene_rect_ptr->node.x);
++
++    wlmtk_container_remove_element(&c, e_ptr);
++    wlmtk_element_destroy(e_ptr);
++    wlmtk_container_fini(&c);
++    wlr_scene_node_destroy(&scene_ptr->tree.node);
++}
++
+ /* == End of rectangle.c =================================================== */
+diff --git a/src/toolkit/surface.c b/src/toolkit/surface.c
+index 5409666..0d6ad03 100644
+--- a/src/toolkit/surface.c
++++ b/src/toolkit/surface.c
+@@ -153,7 +153,7 @@ static void _wlmtk_surface_handle_element_pointer_motion(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+ 
+-static void _wlmtk_surface_apply_clip(wlmtk_surface_t *surface_ptr);
++static void _wlmtk_surface_element_apply_clip(wlmtk_element_t *element_ptr);
+ static void _wlmtk_surface_commit_size(
+     wlmtk_surface_t *surface_ptr,
+     int width,
+@@ -174,6 +174,7 @@ static const wlmtk_element_vmt_t surface_element_vmt = {
+     .pointer_axis = _wlmtk_surface_element_pointer_axis,
+     .pointer_grab_cancel = _wlmtk_surface_element_pointer_grab_cancel,
+     .keyboard_event = _wlmtk_surface_element_keyboard_event,
++    .apply_clip = _wlmtk_surface_element_apply_clip,
+ };
+ 
+ /* == Exported methods ===================================================== */
+@@ -478,7 +479,6 @@ struct wlr_scene_node *_wlmtk_surface_element_create_scene_node(
+             wlr_scene_tree_ptr, surface_ptr->wlr_surface_ptr);
+     }
+     if (NULL == surface_ptr->wlr_scene_tree_ptr) return NULL;
+-    _wlmtk_surface_apply_clip(surface_ptr);
+ 
+     wlmtk_util_connect_listener_signal(
+         &surface_ptr->wlr_scene_tree_ptr->node.events.destroy,
+@@ -750,21 +750,42 @@ void _wlmtk_surface_handle_surface_commit(
+         width = surface_ptr->wlr_xdg_surface_ptr->geometry.width;
+         height = surface_ptr->wlr_xdg_surface_ptr->geometry.height;
+     }
+-    _wlmtk_surface_apply_clip(surface_ptr);
++    _wlmtk_surface_element_apply_clip(&surface_ptr->super_element);
+     _wlmtk_surface_commit_size(surface_ptr, width, height);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+-/** Crops an XDG surface to its window geometry, if requested. */
+-void _wlmtk_surface_apply_clip(wlmtk_surface_t *surface_ptr)
++/**
++ * Implements @ref wlmtk_element_vmt_t::apply_clip. Crops the surface and its
++ * sub-surfaces to the element's clip and, if requested, to the XDG surface's
++ * window geometry.
++ *
++ * @param element_ptr
++ */
++void _wlmtk_surface_element_apply_clip(wlmtk_element_t *element_ptr)
+ {
+-    if (NULL == surface_ptr->wlr_xdg_surface_ptr ||
+-        NULL == surface_ptr->wlr_scene_tree_ptr) return;
+-    struct wlr_box geo = surface_ptr->wlr_xdg_surface_ptr->geometry;
++    wlmtk_surface_t *surface_ptr = BS_CONTAINER_OF(
++        element_ptr, wlmtk_surface_t, super_element);
++    if (NULL == surface_ptr->wlr_scene_tree_ptr) return;
++
++    // The element's origin is the top left of the window geometry; the scene
++    // clips relative to the surface.
++    struct wlr_box geometry = {};
++    if (NULL != surface_ptr->wlr_xdg_surface_ptr) {
++        geometry = surface_ptr->wlr_xdg_surface_ptr->geometry;
++    }
++    bool crop = surface_ptr->clip_to_geometry && !wlr_box_empty(&geometry);
++    struct wlr_box box = geometry;
++    if (element_ptr->clipped && !wlr_box_empty(&element_ptr->clip)) {
++        box = element_ptr->clip;
++        box.x += geometry.x;
++        box.y += geometry.y;
++        // No overlap with the geometry: The parent hides the surface.
++        if (crop) wlr_box_intersection(&box, &box, &geometry);
++        crop = true;
++    }
+     wlr_scene_subsurface_tree_set_clip(
+-        &surface_ptr->wlr_scene_tree_ptr->node,
+-        surface_ptr->clip_to_geometry && 0 < geo.width && 0 < geo.height ?
+-        &geo : NULL);
++        &surface_ptr->wlr_scene_tree_ptr->node, crop ? &box : NULL);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -772,7 +793,7 @@ void wlmtk_surface_set_clip_to_geometry(wlmtk_surface_t *surface_ptr,
+                                         bool clip)
+ {
+     surface_ptr->clip_to_geometry = clip;
+-    _wlmtk_surface_apply_clip(surface_ptr);
++    _wlmtk_surface_element_apply_clip(&surface_ptr->super_element);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+diff --git a/src/xdg_popup.c b/src/xdg_popup.c
+index 5b2daae..c22aed2 100644
+--- a/src/xdg_popup.c
++++ b/src/xdg_popup.c
+@@ -106,6 +106,7 @@ wlmaker_xdg_popup_t *wlmaker_xdg_popup_create(
+         wlmaker_xdg_popup_destroy(wlmaker_xdg_popup_ptr);
+         return NULL;
+     }
++    wlmaker_xdg_popup_element(wlmaker_xdg_popup_ptr)->ignore_parent_clip = true;
+     wlmtk_element_set_visible(
+         wlmaker_xdg_popup_element(wlmaker_xdg_popup_ptr), true);
+ 

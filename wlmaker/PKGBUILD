@@ -445,13 +445,28 @@
 #         o jogo ou launcher aberto pelo Big Picture da Steam aparece na
 #         frente, e o Big Picture volta ao topo (com o foco) quando o jogo
 #         fecha, também com o jogo em outro monitor
+#   0191-0208  Rolagem contínua no Wayland (wmake-zones 0.6.0): a faixa
+#         rola por pixel e recorta a coluna parcial na área útil (0191,
+#         0194); áreas de trabalho presas a um monitor, janelas que mudam
+#         de área ou de monitor sem sair do mapa (0192, 0193, 0195); áreas
+#         dinâmicas, uma vazia no fim (0196) e o ext-workspace-v1 avisando
+#         as barras e aceitando a troca (0197); barra de abas nas colunas
+#         agrupadas (0198); gestos de três e quatro dedos (0199); visão
+#         geral das áreas com as janelas ao vivo (0200, 0201); fechar à
+#         força acha a janela em qualquer área à vista (0202); eventos de
+#         mudança no socket, sem o dockapp perguntar (0203); o menu de cada
+#         janela destrói os itens das áreas que troca, que ficavam na
+#         memória (0204), e só os troca quando as áreas mudam (0205); a
+#         visão geral atualiza a cena uma vez para todas as janelas (0206)
+#         e só espelha as que aparecem na tela (0207); os atalhos do niri
+#         entram ao lado dos configurados, quando pedidos (0208)
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
 #         lidos de volta; o check() falhava com LANG=pt_BR)
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=15
+pkgrel=16
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -483,7 +498,7 @@ makedepends=(
   cmake
   git
   wayland-protocols
-  'wmake-zones>=0.5.0'  # núcleo das zonas (estático sem LTO, 0104): histórico, foco espacial, modos (0113), Rolagem (0183)
+  'wmake-zones>=0.6.0'  # núcleo das zonas (estático sem LTO, 0104): histórico, foco espacial, modos (0113), Rolagem (0183), faixa contínua (0194)
 )
 checkdepends=(desktop-file-utils gettext)
 optdepends=(
@@ -671,6 +686,24 @@ _patches=(
   0188-lock_mgr-An-output-without-a-lock-surface-yet-is-ski.patch
   0189-xwl_surface-A-transient-dialog-that-becomes-modal-le.patch
   0190-workspace-A-window-activated-over-a-fullscreen-one-i.patch
+  0191-toolkit-Clip-elements-without-resizing-or-hiding-the.patch
+  0192-toolkit-Let-workspaces-be-bound-to-an-output.patch
+  0193-workspaces-Move-windows-without-unmapping-them.patch
+  0194-zones-Scroll-the-columns-as-one-continuous-strip.patch
+  0195-toolkit-Move-the-windows-along-with-the-workspace-s-.patch
+  0196-zones-Add-dynamic-workspaces-to-the-scrolling-mode.patch
+  0197-workspace-manager-Send-changes-to-the-clients-and-le.patch
+  0198-zones-Show-a-tab-bar-above-the-windows-of-a-tabbed-c.patch
+  0199-zones-Swipe-through-the-columns-and-the-workspaces.patch
+  0200-toolkit-Let-the-desktop-hold-an-overview-above-the-w.patch
+  0201-zones-Overview-of-the-workspaces-with-live-windows.patch
+  0202-force_close-Find-the-window-on-any-shown-workspace.patch
+  0203-zones-Tell-subscribers-what-changed-over-the-control.patch
+  0204-tl_menu-Destroy-the-workspace-items-it-replaces.patch
+  0205-tl_menu-Keep-the-workspace-items-when-the-workspaces.patch
+  0206-overview-Update-the-scene-once-for-all-the-mirrors.patch
+  0207-overview-Mirror-only-the-windows-on-the-output.patch
+  0208-zones-Offer-Niri-s-keys-beside-the-configured-ones.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -864,6 +897,24 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             'ce1559e7acb37784ff5e0dc0d709b1a7cad6c280bf85dec5c9d96349a088dc66'
             '8fb147b61121c87cbcf9975e087e5a98fef311b4bd251f95b3162b4034f6bc3d'
             '1df3015d1c8b43e2038684f90ec7ddcf0a5919703ceca9eb396e0cd25809f7db'
+            '68c31c3fb900ccbcd1d64bb467a721aee1b32cc5187233d7220cc9ca6db20566'
+            '7cf97f9f4643360714d717e57fda06220a0ff7a74c5020fea8ad8b581596655f'
+            'a5c6effc9c3b34e8d0213f06e779f43612c09893d0024c4f57524839991e78ae'
+            '60c446437ed936b38e56f838d993f751c17b44c12e1fa47b34976a04e08df456'
+            '6b556250df458bf7b996c49f3c95fd452fe7125d18e7396505d4c1a0aca79eb8'
+            'f057c34e929dacbca526973889105b3e65e0146997852b62048ba05cc807f157'
+            'b721e137405a0cc5a241ea02ea7c8d28bed5fe795a23a6a78bc68e21338b1ee6'
+            '975c80a0c38615c5c5d613ff2f4a14e466e1e837075f6e686bbba0eb2185e8f6'
+            '8ce576107f9a28b8e71ff4e2d3e379247f13f8dd69b80239b1de5b270ec4430e'
+            '48d46065258aa06360b392b97ee5442228789b346397467f3169e01f4f466759'
+            '36a64b877d4d7714cae8ef28bb41950a4609397ca0b0106dc200714120f06beb'
+            '0d4cd185c9cdf3e0e82e8efa1d016eac61d0edb8b52238b85e27a5c98068db07'
+            '8f7e8edd91f679246f75af6c2bb8937157b18d3bdccb6831e334336715cb6d1e'
+            'da80771b51f5876a86fece8ab473c024f6812f73bdb2ffdf367a51c8de5a6f06'
+            '5a6e7c39aeba10321eb5229411bbd63cafacf3496fe2c9de6e7c10233aefbdab'
+            'b7f88ead8fea6acb64f1298ef5e5102ffdfebb4d3db4a72311beea5fc7313bea'
+            '66261ad4ce719baf95026b9962feefeca12dcb05e5cbea6a797f6b84ea0263d8'
+            '405d2448c4907bc2865c0ca1201482a9ca62cae7235bae3660907ece827f5b83'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5')

@@ -1,0 +1,1041 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Thu, 10 Dec 2026 18:02:14 -0300
+Subject: [PATCH] zones: Show a tab bar above the windows of a tabbed column
+
+Click, wheel and drag switch and reorder the tabs. The bar has the title
+bar's style, and goes away in fullscreen or with a single window.
+---
+ include/toolkit/tabbar.h   | 104 ++++++++
+ include/toolkit/toolkit.h  |   1 +
+ include/toolkit/window.h   |  16 ++
+ src/scroll.c               |  81 +++++++
+ src/toolkit/CMakeLists.txt |   2 +
+ src/toolkit/tabbar.c       | 474 +++++++++++++++++++++++++++++++++++++
+ src/toolkit/window.c       |  96 ++++++++
+ tests/toolkit_test.c       |   1 +
+ 8 files changed, 775 insertions(+)
+ create mode 100644 include/toolkit/tabbar.h
+ create mode 100644 src/toolkit/tabbar.c
+
+diff --git a/include/toolkit/tabbar.h b/include/toolkit/tabbar.h
+new file mode 100644
+index 0000000..5fb1c59
+--- /dev/null
++++ b/include/toolkit/tabbar.h
+@@ -0,0 +1,104 @@
++/* ========================================================================= */
++/**
++ * @file tabbar.h
++ *
++ * A row of tabs above a window's title bar, for windows that share a place:
++ * One of them is shown, the others are behind it.
++ *
++ * @copyright
++ * Copyright (c) 2026 Big WindowMaker
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#ifndef __WLMTK_TABBAR_H__
++#define __WLMTK_TABBAR_H__
++
++#include <libbase/libbase.h>
++#include <stdbool.h>
++#include <stddef.h>
++
++#include "element.h"
++#include "style.h"
++
++/** Forward declaration: Tab bar. */
++typedef struct _wlmtk_tabbar_t wlmtk_tabbar_t;
++
++#ifdef __cplusplus
++extern "C" {
++#endif  // __cplusplus
++
++/** The tabs, and what to do with them. */
++typedef struct {
++    /** Titles of the tabs. Are copied. */
++    const char *const         *titles_ptr;
++    /** Number of tabs. */
++    size_t                    count;
++    /** The tab of the window having the bar. */
++    size_t                    current;
++    /** A tab was clicked. The bar may be destroyed by that call. */
++    void (*select)(void *ud_ptr, size_t tab);
++    /** A tab was dragged to another's place. Same here. */
++    void (*move)(void *ud_ptr, size_t tab, size_t to);
++    /** Argument to the calls. */
++    void                      *ud_ptr;
++} wlmtk_tabs_t;
++
++/**
++ * Creates a tab bar.
++ *
++ * @param style_ptr           The title bar's style: The bar is as high, and
++ *                            has the same colors and font.
++ *
++ * @return The tab bar, or NULL on error.
++ */
++wlmtk_tabbar_t *wlmtk_tabbar_create(
++    const struct wlmtk_titlebar_style *style_ptr);
++
++/** Destroys the tab bar. */
++void wlmtk_tabbar_destroy(wlmtk_tabbar_t *tabbar_ptr);
++
++/**
++ * Sets the tabs.
++ *
++ * @param tabbar_ptr
++ * @param tabs_ptr
++ *
++ * @return false on error. The bar has no tabs then.
++ */
++bool wlmtk_tabbar_set_tabs(
++    wlmtk_tabbar_t *tabbar_ptr,
++    const wlmtk_tabs_t *tabs_ptr);
++
++/** Sets the width, and draws the bar if it changes. */
++bool wlmtk_tabbar_set_width(wlmtk_tabbar_t *tabbar_ptr, unsigned width);
++
++/** Sets whether the window is activated: The current tab shows it. */
++void wlmtk_tabbar_set_activated(wlmtk_tabbar_t *tabbar_ptr, bool activated);
++
++/** Sets the style. @return false on error. */
++bool wlmtk_tabbar_set_style(
++    wlmtk_tabbar_t *tabbar_ptr,
++    const struct wlmtk_titlebar_style *style_ptr);
++
++/** @return The superclass element. */
++wlmtk_element_t *wlmtk_tabbar_element(wlmtk_tabbar_t *tabbar_ptr);
++
++/** Unit tests. */
++extern const bs_test_set_t wlmtk_tabbar_test_set;
++
++#ifdef __cplusplus
++}  // extern "C"
++#endif  // __cplusplus
++
++#endif  // __WLMTK_TABBAR_H__
++/* == End of tabbar.h ====================================================== */
+diff --git a/include/toolkit/toolkit.h b/include/toolkit/toolkit.h
+index c418f1c..b9052f0 100644
+--- a/include/toolkit/toolkit.h
++++ b/include/toolkit/toolkit.h
+@@ -50,6 +50,7 @@
+ #include "root.h"
+ #include "style.h"
+ #include "surface.h"
++#include "tabbar.h"
+ #include "test.h"
+ #include "tile.h"
+ #include "titlebar.h"
+diff --git a/include/toolkit/window.h b/include/toolkit/window.h
+index b25eca9..b8eea6c 100644
+--- a/include/toolkit/window.h
++++ b/include/toolkit/window.h
+@@ -39,6 +39,7 @@ typedef struct _wlmtk_window_style_ref_t wlmtk_window_style_ref_t;
+ #include "menu.h"
+ #include "resizebar.h"  // IWYU pragma: keep
+ #include "style.h"
++#include "tabbar.h"
+ #include "util.h"
+ #include "workspace.h"  // IWYU pragma: keep
+ 
+@@ -107,6 +108,9 @@ typedef struct {
+      * `uint32_t*` with the WLR_EDGE_* bitmask.
+      */
+     struct wl_signal          tiled_changed;
++
++    /** Signals that the window's title changed. */
++    struct wl_signal          title_changed;
+ } wlmtk_window_events_t;
+ 
+ /** Style options for the window. */
+@@ -567,6 +571,18 @@ void wlmtk_window_set_server_side_decorated(
+     wlmtk_window_t *window_ptr,
+     bool decorated);
+ 
++/**
++ * Sets the tabs shown above the title bar. They are hidden in fullscreen.
++ *
++ * @param window_ptr
++ * @param tabs_ptr            NULL for no tabs.
++ *
++ * @return Whether the decoration's size changed.
++ */
++bool wlmtk_window_set_tabs(
++    wlmtk_window_t *window_ptr,
++    const wlmtk_tabs_t *tabs_ptr);
++
+ /**
+  * Sets window options (currently: the modifier to move when dragging).
+  *
+diff --git a/src/scroll.c b/src/scroll.c
+index 6a0c2b2..e763264 100644
+--- a/src/scroll.c
++++ b/src/scroll.c
+@@ -208,6 +208,8 @@ struct _scroll_window_t {
+     struct wl_listener        activated_listener;
+     /** Listener for @ref wlmtk_window_events_t::state_changed. */
+     struct wl_listener        state_changed_listener;
++    /** Listener for @ref wlmtk_window_events_t::title_changed. */
++    struct wl_listener        title_changed_listener;
+ };
+ 
+ static scroll_window_t *_window(
+@@ -254,6 +256,9 @@ static void _handle_activated(
+ static void _handle_state_changed(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
++static void _handle_title_changed(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
+ static void _handle_frame(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+@@ -853,6 +858,9 @@ scroll_window_t *_window(
+     wlmtk_util_connect_listener_signal(
+         &wlmtk_window_events(window_ptr)->state_changed,
+         &w->state_changed_listener, _handle_state_changed);
++    wlmtk_util_connect_listener_signal(
++        &wlmtk_window_events(window_ptr)->title_changed,
++        &w->title_changed_listener, _handle_title_changed);
+     return w;
+ }
+ 
+@@ -870,6 +878,7 @@ void _window_destroy(scroll_window_t *w)
+             n, scroll_window_t, dlnode);
+         if (other_ptr->slot_mate_ptr == w) other_ptr->slot_mate_ptr = NULL;
+     }
++    wlmtk_util_disconnect_listener(&w->title_changed_listener);
+     wlmtk_util_disconnect_listener(&w->state_changed_listener);
+     wlmtk_util_disconnect_listener(&w->activated_listener);
+     bs_dllist_remove(&scroll_ptr->windows, &w->dlnode);
+@@ -908,6 +917,7 @@ void _window_take_out(scroll_window_t *w, bool focus_next)
+     w->placed = false;
+     w->covered = false;
+     w->requested_width = 0;
++    wlmtk_window_set_tabs(w->window_ptr, NULL);
+     wlmtk_element_set_clip(wlmtk_window_element(w->window_ptr), NULL);
+     wlmtk_window_set_preferred_wlr_output(w->window_ptr, NULL);
+ 
+@@ -942,6 +952,7 @@ void _window_leave(scroll_window_t *w, bool restore)
+     w->entered = false;
+     w->placed = false;
+     w->requested_width = 0;
++    wlmtk_window_set_tabs(w->window_ptr, NULL);
+     wlmtk_element_set_clip(wlmtk_window_element(w->window_ptr), NULL);
+     wlmtk_window_set_preferred_wlr_output(w->window_ptr, NULL);
+     w->scroll_ptr->owner.left(
+@@ -1291,6 +1302,59 @@ static void _strip_show(
+     }
+ }
+ 
++/** Implements @ref wlmtk_tabs_t::select, for the window having the bar. */
++static void _tab_select(void *ud_ptr, size_t tab)
++{
++    scroll_window_t *w = ud_ptr;
++    strip_t *strip_ptr = w->strip_ptr;
++    int col = wz_scroll_find(&strip_ptr->s, (long)(intptr_t)w, NULL);
++    if (0 > col || (int)tab >= strip_ptr->s.col[col].n) return;
++    wz_scroll_activate(&strip_ptr->s, strip_ptr->s.col[col].id[tab]);
++    strip_ptr->keep_view = false;
++    _strip_activate(strip_ptr);
++    wlmaker_scroll_mark(w->scroll_ptr);
++}
++
++/** Implements @ref wlmtk_tabs_t::move: The tab shown stays the same. */
++static void _tab_move(void *ud_ptr, size_t tab, size_t to)
++{
++    scroll_window_t *w = ud_ptr;
++    wz_scroll *s = &w->strip_ptr->s;
++    int col = wz_scroll_find(s, (long)(intptr_t)w, NULL);
++    if (0 > col || (int)tab >= s->col[col].n ||
++        (int)to >= s->col[col].n) return;
++    long active_id = wz_scroll_active_id(s);
++    wz_scroll_put(s, s->col[col].id[tab], col, (int)(to > tab ? to + 1 : to));
++    wz_scroll_activate(s, (long)(intptr_t)w);
++    wz_scroll_activate(s, active_id);
++    wlmaker_scroll_mark(w->scroll_ptr);
++}
++
++/** Has the windows of the column show its tabs, if it has any. */
++static void _column_set_tabs(const wz_scroll_col *col_ptr)
++{
++    const char *titles[WZ_SCROLL_MAX_ROWS];
++    for (int r = 0; r < col_ptr->n; ++r) {
++        titles[r] = wlmtk_window_get_title(
++            ((scroll_window_t*)(intptr_t)col_ptr->id[r])->window_ptr);
++    }
++    wlmtk_tabs_t tabs = {
++        .titles_ptr = titles,
++        .count = (size_t)col_ptr->n,
++        .select = _tab_select,
++        .move = _tab_move
++    };
++    for (int r = 0; r < col_ptr->n; ++r) {
++        scroll_window_t *w = (scroll_window_t*)(intptr_t)col_ptr->id[r];
++        tabs.current = (size_t)r;
++        tabs.ud_ptr = w;
++        // With another decoration, the content needs another size.
++        if (wlmtk_window_set_tabs(
++                w->window_ptr, col_ptr->tabbed && 1 < col_ptr->n ?
++                &tabs : NULL)) w->requested_width = 0;
++    }
++}
++
+ /** Has all windows of the strip in their place. */
+ void _strip_settle(strip_t *strip_ptr)
+ {
+@@ -1330,6 +1394,9 @@ void _strip_arrange(strip_t *strip_ptr, bool animate)
+         scroll_ptr->items_ptr = items_ptr;
+         scroll_ptr->items_size = 2 * n;
+     }
++    for (int c = 0; c < strip_ptr->s.ncol; ++c) {
++        _column_set_tabs(&strip_ptr->s.col[c]);
++    }
+     wz_view_ctx ctx = _strip_ctx(strip_ptr, o);
+     _strip_fit(strip_ptr, &ctx);
+     wz_view_place(&strip_ptr->s, &ctx, strip_ptr->view,
+@@ -1908,6 +1975,20 @@ void _handle_state_changed(
+     wlmaker_scroll_mark(scroll_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Handles @ref wlmtk_window_events_t::title_changed: For the tabs. */
++void _handle_title_changed(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    scroll_window_t *w = BS_CONTAINER_OF(
++        listener_ptr, scroll_window_t, title_changed_listener);
++    if (!w->scroll_ptr->active || NULL == w->strip_ptr) return;
++    const wz_scroll *s = &w->strip_ptr->s;
++    int col = wz_scroll_find(s, (long)(intptr_t)w, NULL);
++    if (0 <= col && s->col[col].tabbed) wlmaker_scroll_mark(w->scroll_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** Handles the output's `frame`: The next step of the animation. */
+ void _handle_frame(struct wl_listener *listener_ptr, __UNUSED__ void *data_ptr)
+diff --git a/src/toolkit/CMakeLists.txt b/src/toolkit/CMakeLists.txt
+index e438a8d..89ae6f8 100644
+--- a/src/toolkit/CMakeLists.txt
++++ b/src/toolkit/CMakeLists.txt
+@@ -40,6 +40,7 @@ set(public_header_files
+   root.h
+   style.h
+   surface.h
++  tabbar.h
+   test.h
+   tile.h
+   titlebar.h
+@@ -78,6 +79,7 @@ target_sources(wlmtoolkit_lib PRIVATE
+   root.c
+   style.c
+   surface.c
++  tabbar.c
+   test.c
+   tile.c
+   titlebar.c
+diff --git a/src/toolkit/tabbar.c b/src/toolkit/tabbar.c
+new file mode 100644
+index 0000000..0405810
+--- /dev/null
++++ b/src/toolkit/tabbar.c
+@@ -0,0 +1,474 @@
++/* ========================================================================= */
++/**
++ * @file tabbar.c
++ *
++ * @copyright
++ * Copyright (c) 2026 Big WindowMaker
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#include "tabbar.h"
++
++#include <cairo.h>
++#include <linux/input-event-codes.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wayland-server-protocol.h>
++#define WLR_USE_UNSTABLE
++#include <wlr/interfaces/wlr_buffer.h>
++#include <wlr/types/wlr_pointer.h>
++#undef WLR_USE_UNSTABLE
++
++#include "buffer.h"
++#include "gfxbuf.h"
++#include "input.h"
++#include "primitives.h"
++#include "util.h"
++
++/* == Declarations ========================================================= */
++
++/** State of the tab bar. */
++struct _wlmtk_tabbar_t {
++    /** Superclass: Buffer. */
++    wlmtk_buffer_t            super_buffer;
++
++    /** The tabs. `titles_ptr` is not used. */
++    wlmtk_tabs_t              tabs;
++    /** Our copy of the titles: One block, each title ends with a NUL. */
++    char                      *titles_ptr;
++    /** Size of that block. */
++    size_t                    titles_size;
++
++    /** Style: The title bar's. */
++    const struct wlmtk_titlebar_style *style_ptr;
++    /** Width of the bar. */
++    unsigned                  width;
++    /** Whether the window is activated. */
++    bool                      activated;
++
++    /** Whether the left button is down, since pressed on a tab. */
++    bool                      pressed;
++    /** The tab being dragged. */
++    size_t                    pressed_tab;
++
++    /** Listener for @ref wlmtk_element_events_t::pointer_motion. */
++    struct wl_listener        pointer_motion_listener;
++    /** Listener for @ref wlmtk_element_events_t::pointer_leave. */
++    struct wl_listener        pointer_leave_listener;
++};
++
++static void _wlmtk_tabbar_element_destroy(wlmtk_element_t *element_ptr);
++static bool _wlmtk_tabbar_element_pointer_button(
++    wlmtk_element_t *element_ptr,
++    const wlmtk_button_event_t *button_event_ptr);
++static bool _wlmtk_tabbar_element_pointer_axis(
++    wlmtk_element_t *element_ptr,
++    struct wlr_pointer_axis_event *wlr_pointer_axis_event_ptr);
++static void _wlmtk_tabbar_handle_pointer_motion(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmtk_tabbar_handle_pointer_leave(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++
++static int _wlmtk_tabbar_tab_x(const wlmtk_tabbar_t *tabbar_ptr, size_t tab);
++static size_t _wlmtk_tabbar_tab_at(const wlmtk_tabbar_t *tabbar_ptr, double x);
++static bool _wlmtk_tabbar_redraw(wlmtk_tabbar_t *tabbar_ptr);
++
++/* == Data ================================================================= */
++
++/** Extension to the superclass element's virtual method table. */
++static const wlmtk_element_vmt_t _wlmtk_tabbar_element_vmt = {
++    .destroy = _wlmtk_tabbar_element_destroy,
++    .pointer_button = _wlmtk_tabbar_element_pointer_button,
++    .pointer_axis = _wlmtk_tabbar_element_pointer_axis,
++};
++
++/* == Exported methods ===================================================== */
++
++/* ------------------------------------------------------------------------- */
++wlmtk_tabbar_t *wlmtk_tabbar_create(
++    const struct wlmtk_titlebar_style *style_ptr)
++{
++    wlmtk_tabbar_t *tabbar_ptr = logged_calloc(1, sizeof(wlmtk_tabbar_t));
++    if (NULL == tabbar_ptr) return NULL;
++    tabbar_ptr->style_ptr = style_ptr;
++
++    if (!wlmtk_buffer_init(&tabbar_ptr->super_buffer)) {
++        free(tabbar_ptr);
++        return NULL;
++    }
++    wlmtk_element_t *element_ptr = wlmtk_tabbar_element(tabbar_ptr);
++    wlmtk_element_extend(element_ptr, &_wlmtk_tabbar_element_vmt);
++    wlmtk_util_connect_listener_signal(
++        &element_ptr->events.pointer_motion,
++        &tabbar_ptr->pointer_motion_listener,
++        _wlmtk_tabbar_handle_pointer_motion);
++    wlmtk_util_connect_listener_signal(
++        &element_ptr->events.pointer_leave,
++        &tabbar_ptr->pointer_leave_listener,
++        _wlmtk_tabbar_handle_pointer_leave);
++    return tabbar_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmtk_tabbar_destroy(wlmtk_tabbar_t *tabbar_ptr)
++{
++    wlmtk_util_disconnect_listener(&tabbar_ptr->pointer_leave_listener);
++    wlmtk_util_disconnect_listener(&tabbar_ptr->pointer_motion_listener);
++    wlmtk_buffer_fini(&tabbar_ptr->super_buffer);
++    free(tabbar_ptr->titles_ptr);
++    free(tabbar_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++bool wlmtk_tabbar_set_tabs(
++    wlmtk_tabbar_t *tabbar_ptr,
++    const wlmtk_tabs_t *tabs_ptr)
++{
++    size_t size = 0;
++    for (size_t i = 0; i < tabs_ptr->count; ++i) {
++        size += strlen(tabs_ptr->titles_ptr[i]) + 1;
++    }
++    char *titles_ptr = logged_malloc(size);
++    if (NULL == titles_ptr) {
++        tabbar_ptr->tabs = (wlmtk_tabs_t){};
++        return false;
++    }
++    char *to_ptr = titles_ptr;
++    for (size_t i = 0; i < tabs_ptr->count; ++i) {
++        to_ptr = stpcpy(to_ptr, tabs_ptr->titles_ptr[i]) + 1;
++    }
++
++    bool same = tabs_ptr->count == tabbar_ptr->tabs.count &&
++        tabs_ptr->current == tabbar_ptr->tabs.current &&
++        size == tabbar_ptr->titles_size &&
++        0 == memcmp(titles_ptr, tabbar_ptr->titles_ptr, size);
++    free(tabbar_ptr->titles_ptr);
++    tabbar_ptr->titles_ptr = titles_ptr;
++    tabbar_ptr->titles_size = size;
++    tabbar_ptr->tabs = *tabs_ptr;
++    tabbar_ptr->tabs.titles_ptr = NULL;
++    return same || _wlmtk_tabbar_redraw(tabbar_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++bool wlmtk_tabbar_set_width(wlmtk_tabbar_t *tabbar_ptr, unsigned width)
++{
++    if (tabbar_ptr->width == width) return true;
++    tabbar_ptr->width = width;
++    return _wlmtk_tabbar_redraw(tabbar_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmtk_tabbar_set_activated(wlmtk_tabbar_t *tabbar_ptr, bool activated)
++{
++    if (tabbar_ptr->activated == activated) return;
++    tabbar_ptr->activated = activated;
++    _wlmtk_tabbar_redraw(tabbar_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++bool wlmtk_tabbar_set_style(
++    wlmtk_tabbar_t *tabbar_ptr,
++    const struct wlmtk_titlebar_style *style_ptr)
++{
++    tabbar_ptr->style_ptr = style_ptr;
++    return _wlmtk_tabbar_redraw(tabbar_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++wlmtk_element_t *wlmtk_tabbar_element(wlmtk_tabbar_t *tabbar_ptr)
++{
++    return &tabbar_ptr->super_buffer.super_element;
++}
++
++/* == Local (static) methods =============================================== */
++
++/* ------------------------------------------------------------------------- */
++/** Virtual dtor, wraps to ours. */
++void _wlmtk_tabbar_element_destroy(wlmtk_element_t *element_ptr)
++{
++    wlmtk_tabbar_destroy(BS_CONTAINER_OF(
++        element_ptr, wlmtk_tabbar_t, super_buffer.super_element));
++}
++
++/* ------------------------------------------------------------------------- */
++/** A click selects the tab, and a tab can be dragged to another place. */
++bool _wlmtk_tabbar_element_pointer_button(
++    wlmtk_element_t *element_ptr,
++    const wlmtk_button_event_t *button_event_ptr)
++{
++    wlmtk_tabbar_t *tabbar_ptr = BS_CONTAINER_OF(
++        element_ptr, wlmtk_tabbar_t, super_buffer.super_element);
++    if (BTN_LEFT != button_event_ptr->button ||
++        0 == tabbar_ptr->tabs.count) return true;
++
++    size_t tab = _wlmtk_tabbar_tab_at(
++        tabbar_ptr, element_ptr->last_pointer_motion_event.x);
++    switch (button_event_ptr->type) {
++    case WLMTK_BUTTON_DOWN:
++        tabbar_ptr->pressed = true;
++        tabbar_ptr->pressed_tab = tab;
++        break;
++    case WLMTK_BUTTON_UP:
++        tabbar_ptr->pressed = false;
++        break;
++    case WLMTK_BUTTON_CLICK:
++        if (tab != tabbar_ptr->tabs.current) {
++            tabbar_ptr->tabs.select(tabbar_ptr->tabs.ud_ptr, tab);
++        }
++        break;
++    default:
++        break;
++    }
++    return true;
++}
++
++/* ------------------------------------------------------------------------- */
++/** The scroll wheel goes to the tab beside. */
++bool _wlmtk_tabbar_element_pointer_axis(
++    wlmtk_element_t *element_ptr,
++    struct wlr_pointer_axis_event *wlr_pointer_axis_event_ptr)
++{
++    wlmtk_tabbar_t *tabbar_ptr = BS_CONTAINER_OF(
++        element_ptr, wlmtk_tabbar_t, super_buffer.super_element);
++    if (WL_POINTER_AXIS_SOURCE_WHEEL != wlr_pointer_axis_event_ptr->source) {
++        return false;
++    }
++    const wlmtk_tabs_t *tabs_ptr = &tabbar_ptr->tabs;
++    if (0 < wlr_pointer_axis_event_ptr->delta &&
++        tabs_ptr->current + 1 < tabs_ptr->count) {
++        tabs_ptr->select(tabs_ptr->ud_ptr, tabs_ptr->current + 1);
++    } else if (0 > wlr_pointer_axis_event_ptr->delta && 0 < tabs_ptr->current) {
++        tabs_ptr->select(tabs_ptr->ud_ptr, tabs_ptr->current - 1);
++    }
++    return true;
++}
++
++/* ------------------------------------------------------------------------- */
++/** With the button down, the tab goes where the pointer is. */
++void _wlmtk_tabbar_handle_pointer_motion(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmtk_tabbar_t *tabbar_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmtk_tabbar_t, pointer_motion_listener);
++    const wlmtk_pointer_motion_event_t *event_ptr = data_ptr;
++    if (!tabbar_ptr->pressed || 0 == tabbar_ptr->tabs.count) return;
++    size_t from = tabbar_ptr->pressed_tab;
++    size_t to = _wlmtk_tabbar_tab_at(tabbar_ptr, event_ptr->x);
++    if (to == from || from >= tabbar_ptr->tabs.count) return;
++    tabbar_ptr->pressed_tab = to;
++    tabbar_ptr->tabs.move(tabbar_ptr->tabs.ud_ptr, from, to);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Outside the bar, a drag ends. */
++void _wlmtk_tabbar_handle_pointer_leave(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    wlmtk_tabbar_t *tabbar_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmtk_tabbar_t, pointer_leave_listener);
++    tabbar_ptr->pressed = false;
++}
++
++/* ------------------------------------------------------------------------- */
++/** @return Where the tab begins. For the count of tabs: Where they all end. */
++int _wlmtk_tabbar_tab_x(const wlmtk_tabbar_t *tabbar_ptr, size_t tab)
++{
++    return (int)(tab * tabbar_ptr->width / tabbar_ptr->tabs.count);
++}
++
++/* ------------------------------------------------------------------------- */
++/** @return The tab at `x`, the nearest one if outside. */
++size_t _wlmtk_tabbar_tab_at(const wlmtk_tabbar_t *tabbar_ptr, double x)
++{
++    size_t tab = 0;
++    while (tab + 1 < tabbar_ptr->tabs.count &&
++           _wlmtk_tabbar_tab_x(tabbar_ptr, tab + 1) <= x) ++tab;
++    return tab;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Draws the bar, once it has tabs and a width. */
++bool _wlmtk_tabbar_redraw(wlmtk_tabbar_t *tabbar_ptr)
++{
++    const struct wlmtk_titlebar_style *style_ptr = tabbar_ptr->style_ptr;
++    if (0 == tabbar_ptr->width || 0 == tabbar_ptr->tabs.count) return true;
++
++    struct wlr_buffer *wlr_buffer_ptr = bs_gfxbuf_create_wlr_buffer(
++        tabbar_ptr->width, style_ptr->height);
++    if (NULL == wlr_buffer_ptr) return false;
++    cairo_t *cairo_ptr = cairo_create_from_wlr_buffer(wlr_buffer_ptr);
++    if (NULL == cairo_ptr) {
++        wlr_buffer_drop(wlr_buffer_ptr);
++        return false;
++    }
++
++    const char *title_ptr = tabbar_ptr->titles_ptr;
++    for (size_t i = 0; i < tabbar_ptr->tabs.count; ++i) {
++        int x = _wlmtk_tabbar_tab_x(tabbar_ptr, i);
++        int width = _wlmtk_tabbar_tab_x(tabbar_ptr, i + 1) - x;
++        bool current = i == tabbar_ptr->tabs.current;
++        bool activated = current && tabbar_ptr->activated;
++
++        cairo_save(cairo_ptr);
++        cairo_translate(cairo_ptr, x, 0);
++        cairo_rectangle(cairo_ptr, 0, 0, width, style_ptr->height);
++        cairo_clip(cairo_ptr);
++        wlmaker_primitives_cairo_fill_at(
++            cairo_ptr, 0, 0, width, style_ptr->height,
++            activated ? &style_ptr->focussed_fill : &style_ptr->blurred_fill);
++        if (!current) {
++            // Behind the current one: A little darker, and not raised.
++            cairo_set_source_rgba(cairo_ptr, 0, 0, 0, 0.1);
++            cairo_paint(cairo_ptr);
++        }
++        wlmaker_primitives_draw_bezel_at(
++            cairo_ptr, 0, 0, width, style_ptr->height,
++            style_ptr->bezel_width, current);
++        wlmaker_primitives_draw_justified_window_title(
++            cairo_ptr, &style_ptr->font, title_ptr,
++            activated ?
++            style_ptr->focussed_text_color : style_ptr->blurred_text_color,
++            width, style_ptr->justify);
++        cairo_restore(cairo_ptr);
++        title_ptr += strlen(title_ptr) + 1;
++    }
++    cairo_destroy(cairo_ptr);
++
++    wlmtk_buffer_set(&tabbar_ptr->super_buffer, wlr_buffer_ptr);
++    wlr_buffer_drop(wlr_buffer_ptr);
++    return true;
++}
++
++/* == Unit tests =========================================================== */
++
++static void test_tabs(bs_test_t *test_ptr);
++
++/** Test cases. */
++static const bs_test_case_t _wlmtk_tabbar_test_cases[] = {
++    { true, "tabs", test_tabs },
++    BS_TEST_CASE_SENTINEL()
++};
++
++const bs_test_set_t wlmtk_tabbar_test_set = BS_TEST_SET(
++    true, "tabbar", _wlmtk_tabbar_test_cases);
++
++/** What the callbacks were given. */
++struct _wlmtk_tabbar_test_calls {
++    /** Number of calls to `select`. */
++    int                       selects;
++    /** Number of calls to `move`. */
++    int                       moves;
++    /** The tab. */
++    size_t                    tab;
++    /** Where it was dragged to. */
++    size_t                    to;
++};
++
++/* ------------------------------------------------------------------------- */
++/** Implements @ref wlmtk_tabs_t::select. */
++static void _wlmtk_tabbar_test_select(void *ud_ptr, size_t tab)
++{
++    struct _wlmtk_tabbar_test_calls *calls_ptr = ud_ptr;
++    calls_ptr->selects++;
++    calls_ptr->tab = tab;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements @ref wlmtk_tabs_t::move. */
++static void _wlmtk_tabbar_test_move(void *ud_ptr, size_t tab, size_t to)
++{
++    struct _wlmtk_tabbar_test_calls *calls_ptr = ud_ptr;
++    calls_ptr->moves++;
++    calls_ptr->tab = tab;
++    calls_ptr->to = to;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Clicks, wheel and drags on the tabs. */
++void test_tabs(bs_test_t *test_ptr)
++{
++    static const struct wlmtk_titlebar_style style = {
++        .height = 22, .bezel_width = 1, .font = { .face = "sans", .size = 12 }
++    };
++    static const char *const titles[] = { "one", "two", "three" };
++    struct _wlmtk_tabbar_test_calls calls = {};
++    wlmtk_tabs_t tabs = {
++        .titles_ptr = titles, .count = 3, .current = 1,
++        .select = _wlmtk_tabbar_test_select, .move = _wlmtk_tabbar_test_move,
++        .ud_ptr = &calls
++    };
++    wlmtk_tabbar_t *t = wlmtk_tabbar_create(&style);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, t);
++    wlmtk_element_t *e = wlmtk_tabbar_element(t);
++    wlmtk_element_set_visible(e, true);
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_tabbar_set_tabs(t, &tabs));
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_tabbar_set_width(t, 100));
++    struct wlr_box box = wlmtk_element_get_dimensions_box(e);
++    BS_TEST_VERIFY_EQ(test_ptr, 100, box.width);
++    BS_TEST_VERIFY_EQ(test_ptr, 22, box.height);
++
++    // The same tabs once more: Not drawn again.
++    struct wlr_buffer *wlr_buffer_ptr = t->super_buffer.wlr_buffer_ptr;
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_tabbar_set_tabs(t, &tabs));
++    BS_TEST_VERIFY_EQ(test_ptr, wlr_buffer_ptr, t->super_buffer.wlr_buffer_ptr);
++
++    // A click on the current tab, then one on the last.
++    wlmtk_button_event_t b = { .button = BTN_LEFT };
++    for (int x = 50; x < 100; x += 49) {
++        wlmtk_pointer_motion_event_t m = { .x = x, .y = 5 };
++        wlmtk_element_pointer_motion(e, &m);
++        b.type = WLMTK_BUTTON_DOWN;
++        BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_element_pointer_button(e, &b));
++        b.type = WLMTK_BUTTON_UP;
++        wlmtk_element_pointer_button(e, &b);
++        b.type = WLMTK_BUTTON_CLICK;
++        wlmtk_element_pointer_button(e, &b);
++    }
++    BS_TEST_VERIFY_EQ(test_ptr, 1, calls.selects);
++    BS_TEST_VERIFY_EQ(test_ptr, 2, calls.tab);
++
++    // The wheel goes by one, from the current tab.
++    struct wlr_pointer_axis_event a = {
++        .source = WL_POINTER_AXIS_SOURCE_WHEEL, .delta = -15
++    };
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_element_pointer_axis(e, &a));
++    BS_TEST_VERIFY_EQ(test_ptr, 2, calls.selects);
++    BS_TEST_VERIFY_EQ(test_ptr, 0, calls.tab);
++
++    // Dragging the last one to the front. Without the button: Nothing.
++    b.type = WLMTK_BUTTON_DOWN;
++    wlmtk_element_pointer_button(e, &b);
++    wlmtk_pointer_motion_event_t m = { .x = 90, .y = 5 };
++    wlmtk_element_pointer_motion(e, &m);
++    BS_TEST_VERIFY_EQ(test_ptr, 0, calls.moves);
++    m.x = 3;
++    wlmtk_element_pointer_motion(e, &m);
++    BS_TEST_VERIFY_EQ(test_ptr, 1, calls.moves);
++    BS_TEST_VERIFY_EQ(test_ptr, 2, calls.tab);
++    BS_TEST_VERIFY_EQ(test_ptr, 0, calls.to);
++    b.type = WLMTK_BUTTON_UP;
++    wlmtk_element_pointer_button(e, &b);
++    m.x = 90;
++    wlmtk_element_pointer_motion(e, &m);
++    BS_TEST_VERIFY_EQ(test_ptr, 1, calls.moves);
++
++    wlmtk_element_destroy(e);
++}
++
++/* == End of tabbar.c ====================================================== */
+diff --git a/src/toolkit/window.c b/src/toolkit/window.c
+index aeeff17..f1fd4dc 100644
+--- a/src/toolkit/window.c
++++ b/src/toolkit/window.c
+@@ -46,6 +46,7 @@
+ #include "resizebar.h"
+ #include "test.h"  // IWYU pragma: keep
+ #include "tile.h"
++#include "tabbar.h"
+ #include "titlebar.h"
+ 
+ /* == Declarations ========================================================= */
+@@ -94,6 +95,8 @@ struct _wlmtk_window_t {
+     wlmtk_titlebar_t          *titlebar_ptr;
+     /** The resize-bar, when server-side decorated. */
+     wlmtk_resizebar_t         *resizebar_ptr;
++    /** The tabs, above the titlebar. NULL if none. */
++    wlmtk_tabbar_t            *tabbar_ptr;
+ 
+     /** The window's title. */
+     char                      *title_ptr;
+@@ -260,6 +263,7 @@ wlmtk_window_t *wlmtk_window_create(
+     wl_signal_init(&window_ptr->events.state_changed);
+     wl_signal_init(&window_ptr->events.position_changed);
+     wl_signal_init(&window_ptr->events.tiled_changed);
++    wl_signal_init(&window_ptr->events.title_changed);
+     wl_signal_init(&window_ptr->events.request_close);
+     wl_signal_init(&window_ptr->events.set_activated);
+     wl_signal_init(&window_ptr->events.request_size);
+@@ -333,6 +337,7 @@ void wlmtk_window_destroy(wlmtk_window_t *window_ptr)
+ {
+     wlmtk_util_disconnect_listener(&window_ptr->pointer_enter_listener);
+     wlmtk_window_set_server_side_decorated(window_ptr, false);
++    wlmtk_window_set_tabs(window_ptr, NULL);
+ 
+     if (NULL != window_ptr->window_menu_ptr) {
+         wlmtk_util_disconnect_listener(
+@@ -590,6 +595,7 @@ bool wlmtk_window_set_title(
+         wlmtk_titlebar_set_title(window_ptr->titlebar_ptr,
+                                  window_ptr->title_ptr);
+     }
++    wl_signal_emit(&window_ptr->events.title_changed, window_ptr);
+     return true;
+ }
+ 
+@@ -661,6 +667,9 @@ void wlmtk_window_set_activated(
+     if (NULL != window_ptr->titlebar_ptr) {
+         wlmtk_titlebar_set_activated(window_ptr->titlebar_ptr, activated);
+     }
++    if (NULL != window_ptr->tabbar_ptr) {
++        wlmtk_tabbar_set_activated(window_ptr->tabbar_ptr, activated);
++    }
+ 
+     if (!activated) {
+         wlmtk_window_menu_set_enabled(window_ptr, false);
+@@ -986,6 +995,37 @@ void wlmtk_window_set_server_side_decorated(
+     _wlmtk_window_apply_decoration(window_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++bool wlmtk_window_set_tabs(
++    wlmtk_window_t *window_ptr,
++    const wlmtk_tabs_t *tabs_ptr)
++{
++    if (NULL != tabs_ptr && NULL != window_ptr->tabbar_ptr) {
++        wlmtk_tabbar_set_tabs(window_ptr->tabbar_ptr, tabs_ptr);
++        return false;
++    }
++
++    if (NULL != window_ptr->tabbar_ptr) {
++        wlmtk_box_remove_element(
++            &window_ptr->box, wlmtk_tabbar_element(window_ptr->tabbar_ptr));
++        wlmtk_tabbar_destroy(window_ptr->tabbar_ptr);
++        window_ptr->tabbar_ptr = NULL;
++    } else if (NULL != tabs_ptr) {
++        window_ptr->tabbar_ptr = wlmtk_tabbar_create(
++            &window_ptr->style_ptr->titlebar);
++        if (NULL == window_ptr->tabbar_ptr) return false;
++        wlmtk_tabbar_set_activated(
++            window_ptr->tabbar_ptr, window_ptr->activated);
++        wlmtk_tabbar_set_tabs(window_ptr->tabbar_ptr, tabs_ptr);
++        wlmtk_box_add_element_front(
++            &window_ptr->box, wlmtk_tabbar_element(window_ptr->tabbar_ptr));
++    } else {
++        return false;
++    }
++    _wlmtk_window_apply_decoration(window_ptr);
++    return !window_ptr->fullscreen;
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmtk_window_set_options(
+     wlmtk_window_t *window_ptr,
+@@ -1063,6 +1103,10 @@ bool wlmtk_window_set_style(
+         rv &= wlmtk_titlebar_set_style(window_ptr->titlebar_ptr,
+                                        &window_ptr->style_ptr->titlebar);
+     }
++    if (NULL != window_ptr->tabbar_ptr) {
++        rv &= wlmtk_tabbar_set_style(window_ptr->tabbar_ptr,
++                                     &window_ptr->style_ptr->titlebar);
++    }
+ 
+     if (NULL != window_ptr->window_menu_ptr) {
+         rv &= wlmtk_menu_set_style(window_ptr->window_menu_ptr,
+@@ -1338,6 +1382,12 @@ void _wlmtk_window_apply_decoration(wlmtk_window_t *window_ptr)
+         _wlmtk_window_destroy_resizebar(window_ptr);
+     }
+ 
++    if (NULL != window_ptr->tabbar_ptr) {
++        wlmtk_element_set_visible(
++            wlmtk_tabbar_element(window_ptr->tabbar_ptr),
++            !window_ptr->fullscreen);
++    }
++
+     wlmtk_bordered_set_style(&window_ptr->bordered, &bstyle);
+ 
+     _wlmtk_window_set_decoration_width(window_ptr);
+@@ -1372,6 +1422,12 @@ void _wlmtk_window_create_titlebar(wlmtk_window_t *window_ptr)
+     wlmtk_box_add_element_front(
+         &window_ptr->box,
+         wlmtk_titlebar_element(window_ptr->titlebar_ptr));
++    if (NULL != window_ptr->tabbar_ptr) {
++        // The tabs stay on top.
++        wlmtk_container_raise_element_to_top(
++            &window_ptr->box.element_container,
++            wlmtk_tabbar_element(window_ptr->tabbar_ptr));
++    }
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -1439,6 +1495,9 @@ void _wlmtk_window_set_decoration_width(wlmtk_window_t *window_ptr)
+     if (NULL != window_ptr->resizebar_ptr) {
+         wlmtk_resizebar_set_width(window_ptr->resizebar_ptr, box.width);
+     }
++    if (NULL != window_ptr->tabbar_ptr) {
++        wlmtk_tabbar_set_width(window_ptr->tabbar_ptr, box.width);
++    }
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -1555,6 +1614,7 @@ void _wlmtk_window_handle_pointer_enter(
+ 
+ static void test_create_destroy(bs_test_t *test_ptr);
+ static void test_decoration(bs_test_t *test_ptr);
++static void test_tabs(bs_test_t *test_ptr);
+ static void test_events(bs_test_t *test_ptr);
+ static void test_set_activated(bs_test_t *test_ptr);
+ static void test_resize(bs_test_t *test_ptr);
+@@ -1575,6 +1635,7 @@ static void test_style_decode(bs_test_t *test_ptr);
+ static const bs_test_case_t _wlmtk_window_test_cases[] = {
+     { 1, "create_destroy", test_create_destroy },
+     { 1, "decoration", test_decoration },
++    { 1, "tabs", test_tabs },
+     { 1, "events", test_events },
+     { 1, "set_activated", test_set_activated },
+     { 1, "resize", test_resize },
+@@ -1776,6 +1837,41 @@ void test_decoration(bs_test_t *test_ptr)
+     wlmtk_element_destroy(&fe->element);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Tabs are above the titlebar, also if that one comes later. */
++void test_tabs(bs_test_t *test_ptr)
++{
++    wlmtk_fake_element_t *fe = wlmtk_fake_element_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, fe);
++    wlmtk_fake_element_set_dimensions(fe, 42, 20);
++    wlmtk_window_t *w = wlmtk_test_window_create(&fe->element);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, w);
++
++    // Without other decoration: As high as a titlebar, and the margin.
++    static const char *const titles[] = { "a", "b" };
++    wlmtk_tabs_t tabs = { .titles_ptr = titles, .count = 2 };
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_window_set_tabs(w, &tabs));
++    WLMTK_TEST_VERIFY_WLRBOX_EQ(
++        test_ptr, 0, 0, 42, 31, wlmtk_window_get_bounding_box(w));
++    BS_TEST_VERIFY_FALSE(test_ptr, wlmtk_window_set_tabs(w, &tabs));
++
++    wlmtk_window_set_server_side_decorated(w, true);
++    int tx, ty, x, y;
++    wlmtk_element_get_position(wlmtk_titlebar_element(w->titlebar_ptr), &x, &y);
++    wlmtk_element_get_position(wlmtk_tabbar_element(w->tabbar_ptr), &tx, &ty);
++    BS_TEST_VERIFY_TRUE(test_ptr, ty < y);
++    WLMTK_TEST_VERIFY_WLRBOX_EQ(
++        test_ptr, 0, 0, 46, 46, wlmtk_window_get_bounding_box(w));
++
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_window_set_tabs(w, NULL));
++    BS_TEST_VERIFY_FALSE(test_ptr, wlmtk_window_set_tabs(w, NULL));
++    WLMTK_TEST_VERIFY_WLRBOX_EQ(
++        test_ptr, 0, 0, 46, 35, wlmtk_window_get_bounding_box(w));
++
++    wlmtk_window_destroy(w);
++    wlmtk_element_destroy(&fe->element);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** Tests that desired events are firing. */
+ void test_events(bs_test_t *test_ptr)
+diff --git a/tests/toolkit_test.c b/tests/toolkit_test.c
+index 4fa21e5..5db141f 100644
+--- a/tests/toolkit_test.c
++++ b/tests/toolkit_test.c
+@@ -50,6 +50,7 @@ const bs_test_set_t *toolkit_test_sets[] = {
+     &wlmtk_style_test_set,
+     &wlmtk_surface_test_set,
+     &wlmtk_tile_test_set,
++    &wlmtk_tabbar_test_set,
+     &wlmtk_titlebar_test_set,
+     &wlmtk_titlebar_button_test_set,
+     &wlmtk_titlebar_title_test_set,
