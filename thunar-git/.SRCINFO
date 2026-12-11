@@ -1,6 +1,6 @@
 pkgbase = thunar-git
 	pkgdesc = File manager for Xfce (master branch, pinned commit)
-	pkgver = 4.21.7+r154+gda505b320
+	pkgver = 4.21.7+r173+gb000cbe01
 	pkgrel = 1
 	url = https://docs.xfce.org/xfce/thunar/start
 	arch = x86_64
@@ -35,7 +35,7 @@ pkgbase = thunar-git
 	provides = thunar=4.21.7
 	conflicts = thunar
 	replaces = thunar
-	source = thunar::git+https://gitlab.xfce.org/xfce/thunar.git#commit=da505b32049d9e15bfb3ffeeff3a0ae8232d600d
-	sha256sums = SKIP
+	source = thunar::git+https://gitlab.xfce.org/xfce/thunar.git#commit=b000cbe01a71a4749fadec9aadc7e8a36d1bce62
+	sha256sums = e0959be1ea8e86f5ace680a926eb111cc014f189e4d965f1e044becaee0570bb
 
 pkgname = thunar-git
