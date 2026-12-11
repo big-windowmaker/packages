@@ -1,0 +1,71 @@
+wmfsm: reads the mounts with getmntent and lists only disks
+
+fscanf("%s") copied each field of /etc/mtab into 255- and 512-byte
+stack buffers. The overlay mounts of a container runtime (containerd,
+docker) carry options of several KiB (lowerdir=...): wmfsm overwrote
+its stack and crashed at start. On Linux the list now comes from
+getmntent(3), which takes fields of any length, and holds disks and
+network shares only, the first mount of each: /dev, efivars, cgroup and
+the other kernel filesystems filled the nine lines before.
+
+--- a/wmfsm/wmfsm/wmfsm.c
++++ b/wmfsm/wmfsm/wmfsm.c
+@@ -95,6 +95,9 @@
+ 
+ #define _GNU_SOURCE
+ #include <getopt.h>
++#if defined(__linux__)
++#include <mntent.h>
++#endif
+ /*
+  *  Delay between refreshes (in microseconds), uses the 10*DELAY_10
+  *   coz irix has max of 100000L :(.
+@@ -510,7 +513,36 @@
+ 		}
+ 		else
+ 			mp[numberfs] = strdup(sfs[numberfs].f_mntonname);
+-#else /* __OpenBSD__ || __FreeBSD__ */
++#elif defined(__linux__)
++	/* getmntent: mount options of any length (overlay mounts of container
++	 * runtimes list long lowerdir paths that overflowed fscanf's buffers).
++	 * Only disks and network shares, the first mount of each: the kernel's
++	 * own filesystems, overlays and the subvolumes of one btrfs (the same
++	 * usage again) would fill the nine lines. */
++	FILE *fp = setmntent("/proc/self/mounts", "r");
++	struct mntent *ent;
++	char *source[100];
++
++	if (!fp) {
++		fprintf(stderr, "%s:Can't open /proc/self/mounts for reading\n", myName);
++		exit(1);
++	}
++	numberfs = 0;
++	while (numberfs < 100 && (ent = getmntent(fp))) {
++		if (strncmp(ent->mnt_fsname, "/dev/", 5) && strncmp(ent->mnt_fsname, "//", 2) &&
++		    !strchr(ent->mnt_fsname, ':'))
++			continue;
++		for (i = 0; i < numberfs && strcmp(source[i], ent->mnt_fsname); i++)
++			;
++		if (i < numberfs)
++			continue;
++		source[numberfs] = strdup(ent->mnt_fsname);
++		mp[numberfs++] = strdup(ent->mnt_dir);
++	}
++	endmntent(fp);
++	for (i = 0; i < numberfs; i++)
++		free(source[i]);
++#else /* __OpenBSD__ || __FreeBSD__ || linux */
+ 
+ 	FILE *fp;
+ 	char mountPoint[255], dummy[255], fstype[255], options[512];
+@@ -554,9 +586,9 @@
+ 			mp[numberfs++] = strdup(mountPoint);
+ 		}
+ 	}
++	fclose (fp);
+ #endif /* __OpenBSD__ || __FreeBSD__ */
+ 
+-	fclose (fp);
+ 	excludeFileSystems();
+ }
+ 
