@@ -5,8 +5,8 @@
 
 _pkgname=thunar
 pkgname=thunar-git
-_commit=da505b32049d9e15bfb3ffeeff3a0ae8232d600d
-pkgver=4.21.7+r154+gda505b320
+_commit=b000cbe01a71a4749fadec9aadc7e8a36d1bce62
+pkgver=4.21.7+r173+gb000cbe01
 pkgrel=1
 pkgdesc='File manager for Xfce (master branch, pinned commit)'
 arch=('x86_64')
@@ -27,7 +27,7 @@ provides=("${_pkgname}=${pkgver%%+*}")
 conflicts=("${_pkgname}")
 replaces=("${_pkgname}")
 source=("${_pkgname}::git+https://gitlab.xfce.org/xfce/${_pkgname}.git#commit=${_commit}")
-sha256sums=('SKIP')
+sha256sums=('e0959be1ea8e86f5ace680a926eb111cc014f189e4d965f1e044becaee0570bb')
 
 pkgver() {
   cd "${_pkgname}"

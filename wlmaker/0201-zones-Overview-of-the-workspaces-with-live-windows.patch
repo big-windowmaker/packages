@@ -1,0 +1,3340 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Thu, 10 Dec 2026 19:05:41 -0300
+Subject: [PATCH] zones: Overview of the workspaces, with live windows
+
+Rows of workspaces per output, each window shown through mirrors of its scene buffers: no copies, and clients keep drawing. Windows and columns move between workspaces by dragging, a drop between rows adds a workspace. Opens by command, four-finger swipe or the hot corner; idle while nothing changes.
+---
+ src/CMakeLists.txt       |    2 +
+ src/dynamic_workspaces.c |   71 +-
+ src/dynamic_workspaces.h |   27 +
+ src/mirror.c             |  511 ++++++++++++
+ src/mirror.h             |   90 +++
+ src/overview.c           | 1582 ++++++++++++++++++++++++++++++++++++++
+ src/overview.h           |  104 +++
+ src/scroll.c             |  305 ++++++--
+ src/scroll.h             |   67 +-
+ src/swipe.c              |   59 +-
+ src/swipe.h              |    7 +-
+ src/zones.c              |   39 +-
+ 12 files changed, 2786 insertions(+), 78 deletions(-)
+ create mode 100644 src/mirror.c
+ create mode 100644 src/mirror.h
+ create mode 100644 src/overview.c
+ create mode 100644 src/overview.h
+
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 8807b63..01b1fae 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -119,6 +119,8 @@ target_sources(wlmaker_lib PRIVATE
+   locate_pointer.c
+   lock_mgr.c
+   menu_scroll.c
++  mirror.c
++  overview.c
+   root_menu.c
+   scroll.c
+   server.c
+diff --git a/src/dynamic_workspaces.c b/src/dynamic_workspaces.c
+index bd1d2a1..316f142 100644
+--- a/src/dynamic_workspaces.c
++++ b/src/dynamic_workspaces.c
+@@ -55,6 +55,8 @@ struct _wlmaker_dynamic_workspaces_t {
+     wlmaker_scroll_t          *scroll_ptr;
+     /** Whether the workspaces are dynamic. */
+     bool                      active;
++    /** The overview shows the windows: They are not clipped while moving. */
++    bool                      overview;
+ 
+     /** What is known of each workspace: @ref entry_t::dlnode. */
+     bs_dllist_t               entries;
+@@ -340,6 +342,20 @@ static void _remove(
+         dw_ptr->server_ptr->workspace_manager_ptr, workspace_ptr);
+ }
+ 
++/** Names the workspaces of the output by their numbers, unless named. */
++static void _renumber(
++    wlmaker_dynamic_workspaces_t *dw_ptr,
++    struct wlr_output *wlr_output_ptr)
++{
++    group_t group = _group(dw_ptr, wlr_output_ptr);
++    for (int i = 0; i < group.size; ++i) {
++        entry_t *entry_ptr = _entry(dw_ptr, group.workspaces[i]);
++        if (NULL == entry_ptr || !entry_ptr->named) {
++            _name_by_number(dw_ptr, group.workspaces[i]);
++        }
++    }
++}
++
+ /** Returns the output's workspace of a number, adding those missing. */
+ static wlmtk_workspace_t *_workspace_numbered(
+     wlmaker_dynamic_workspaces_t *dw_ptr,
+@@ -401,7 +417,8 @@ static void _view_show(view_t *view_ptr)
+         view_ptr->dw_ptr->server_ptr->wlr_output_layout_ptr,
+         view_ptr->wlr_output_ptr, &box);
+     group_t group = _group(view_ptr->dw_ptr, view_ptr->wlr_output_ptr);
+-    bool moving = view_ptr->held || 0 != view_ptr->start_nsec;
++    bool moving = (view_ptr->held || 0 != view_ptr->start_nsec) &&
++        !view_ptr->dw_ptr->overview;
+ 
+     for (int i = 0; i < group.size; ++i) {
+         wlmtk_workspace_t *workspace_ptr = group.workspaces[i];
+@@ -898,14 +915,7 @@ void wlmaker_dynamic_workspaces_refresh(wlmaker_dynamic_workspaces_t *dw_ptr)
+             _append(dw_ptr, lo_ptr->output);
+             changed = true;
+         }
+-        if (!changed) continue;
+-        group = _group(dw_ptr, lo_ptr->output);
+-        for (int i = 0; i < group.size; ++i) {
+-            entry_t *entry_ptr = _entry(dw_ptr, group.workspaces[i]);
+-            if (NULL == entry_ptr || !entry_ptr->named) {
+-                _name_by_number(dw_ptr, group.workspaces[i]);
+-            }
+-        }
++        if (changed) _renumber(dw_ptr, lo_ptr->output);
+     }
+ }
+ 
+@@ -956,13 +966,26 @@ wlmtk_workspace_t *wlmaker_dynamic_workspaces_insert(
+     if (NULL == o) return NULL;
+     wlmtk_workspace_t *current_ptr = wlmtk_desktop_get_current_workspace(
+         dw_ptr->server_ptr->desktop_ptr);
++    return wlmaker_dynamic_workspaces_insert_before(
++        dw_ptr, o,
++        below ? wlmtk_desktop_neighbor_workspace(current_ptr, true) :
++        current_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++wlmtk_workspace_t *wlmaker_dynamic_workspaces_insert_before(
++    wlmaker_dynamic_workspaces_t *dw_ptr,
++    struct wlr_output *wlr_output_ptr,
++    wlmtk_workspace_t *before_ptr)
++{
++    if (!dw_ptr->active) return NULL;
+     _settle_all(dw_ptr);
+-    wlmtk_workspace_t *workspace_ptr = _append(dw_ptr, o);
++    wlmtk_workspace_t *workspace_ptr = _append(dw_ptr, wlr_output_ptr);
+     if (NULL == workspace_ptr) return NULL;
+     wlmtk_desktop_move_workspace(
+-        dw_ptr->server_ptr->desktop_ptr, workspace_ptr,
+-        below ? wlmtk_desktop_neighbor_workspace(current_ptr, true) :
+-        current_ptr);
++        dw_ptr->server_ptr->desktop_ptr, workspace_ptr, before_ptr);
++    _renumber(dw_ptr, wlr_output_ptr);
++    _sync_views(dw_ptr);
+     return workspace_ptr;
+ }
+ 
+@@ -1063,6 +1086,28 @@ bool wlmaker_dynamic_workspaces_is_named(
+     return _is_name(name_ptr, number);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++double wlmaker_dynamic_workspaces_position(
++    wlmaker_dynamic_workspaces_t *dw_ptr,
++    struct wlr_output *wlr_output_ptr)
++{
++    view_t *view_ptr = dw_ptr->active ? _view(dw_ptr, wlr_output_ptr) : NULL;
++    return NULL != view_ptr ? view_ptr->position : -1;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_dynamic_workspaces_set_overview(
++    wlmaker_dynamic_workspaces_t *dw_ptr,
++    bool overview)
++{
++    dw_ptr->overview = overview;
++    for (bs_dllist_node_t *n = dw_ptr->views.head_ptr;
++         NULL != n;
++         n = n->next_ptr) {
++        _view_show(BS_CONTAINER_OF(n, view_t, dlnode));
++    }
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmaker_dynamic_workspaces_drag(
+     wlmaker_dynamic_workspaces_t *dw_ptr,
+diff --git a/src/dynamic_workspaces.h b/src/dynamic_workspaces.h
+index 272263d..41d8b91 100644
+--- a/src/dynamic_workspaces.h
++++ b/src/dynamic_workspaces.h
+@@ -96,6 +96,20 @@ wlmtk_workspace_t *wlmaker_dynamic_workspaces_insert(
+     wlmaker_dynamic_workspaces_t *dw_ptr,
+     bool below);
+ 
++/**
++ * Adds an empty workspace to the output.
++ *
++ * @param dw_ptr
++ * @param wlr_output_ptr
++ * @param before_ptr          The workspace it goes before. NULL: At the end.
++ *
++ * @return The workspace, or NULL on error or if not active.
++ */
++wlmtk_workspace_t *wlmaker_dynamic_workspaces_insert_before(
++    wlmaker_dynamic_workspaces_t *dw_ptr,
++    struct wlr_output *wlr_output_ptr,
++    wlmtk_workspace_t *before_ptr);
++
+ /**
+  * Moves the current workspace among those of its output.
+  *
+@@ -131,6 +145,19 @@ bool wlmaker_dynamic_workspaces_is_named(
+     wlmaker_dynamic_workspaces_t *dw_ptr,
+     wlmtk_workspace_t *workspace_ptr);
+ 
++/**
++ * @return What is shown at the top of the output, in workspaces from its
++ *     first one: Fractions while they move. -1 if they are not dynamic.
++ */
++double wlmaker_dynamic_workspaces_position(
++    wlmaker_dynamic_workspaces_t *dw_ptr,
++    struct wlr_output *wlr_output_ptr);
++
++/** While the overview shows the windows, they are not clipped as they move. */
++void wlmaker_dynamic_workspaces_set_overview(
++    wlmaker_dynamic_workspaces_t *dw_ptr,
++    bool overview);
++
+ /**
+  * The workspaces of the output follow a gesture.
+  *
+diff --git a/src/mirror.c b/src/mirror.c
+new file mode 100644
+index 0000000..559a12a
+--- /dev/null
++++ b/src/mirror.c
+@@ -0,0 +1,511 @@
++/* ========================================================================= */
++/**
++ * @file mirror.c
++ *
++ * @copyright
++ * Copyright (c) 2026 Big WindowMaker
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "mirror.h"
++
++#include <libbase/libbase.h>
++#include <math.h>
++#include <stdbool.h>
++#include <stdlib.h>
++#include <wayland-server-core.h>
++
++#define WLR_USE_UNSTABLE
++#include <wlr/types/wlr_buffer.h>
++#include <wlr/types/wlr_compositor.h>
++#include <wlr/types/wlr_output.h>
++#include <wlr/types/wlr_scene.h>
++#include <wlr/util/box.h>
++#include <wlr/util/transform.h>
++#undef WLR_USE_UNSTABLE
++
++#include "toolkit/toolkit.h"
++
++/* == Declarations ========================================================= */
++
++/** Mirrors a rectangle or a buffer of the source. */
++typedef struct {
++    /** Back-link. */
++    wlmaker_mirror_t          *mirror_ptr;
++    /** The rectangle of the mirror. NULL if this is a buffer. */
++    struct wlr_scene_rect     *rect_ptr;
++    /** The buffer of the mirror. NULL if this is a rectangle. */
++    struct wlr_scene_buffer   *buffer_ptr;
++
++    /** The mirrored buffer node. NULL if none. */
++    struct wlr_scene_buffer   *source_ptr;
++    /** The surface it shows. NULL if none. */
++    struct wlr_surface        *surface_ptr;
++    /** What it had last. Locked: No other buffer gets the same address. */
++    struct wlr_buffer         *content_ptr;
++    /** Listener for `destroy` of @ref leaf_t::source_ptr. */
++    struct wl_listener        source_destroy_listener;
++    /** Listener for `commit` of @ref leaf_t::surface_ptr. */
++    struct wl_listener        commit_listener;
++    /** Listener for `frame_done` of @ref leaf_t::buffer_ptr. */
++    struct wl_listener        frame_done_listener;
++} leaf_t;
++
++/** State of the mirror. */
++struct _wlmaker_mirror_t {
++    /** Holds the leaves' nodes. NULL if destroyed along with the parent. */
++    struct wlr_scene_tree     *tree_ptr;
++    /** Listener for `destroy` of @ref _wlmaker_mirror_t::tree_ptr. */
++    struct wl_listener        tree_destroy_listener;
++    /** See @ref wlmaker_mirror_create. */
++    void (*changed)(void *ud_ptr);
++    /** Argument to @ref _wlmaker_mirror_t::changed. */
++    void                      *ud_ptr;
++    /** The leaves, from the bottom. */
++    leaf_t                    **leaves_ptr;
++    /** Number of leaves. */
++    size_t                    size;
++    /** Number of elements at @ref _wlmaker_mirror_t::leaves_ptr. */
++    size_t                    allocated;
++};
++
++/** Where an update is. */
++typedef struct {
++    /** The mirror. */
++    wlmaker_mirror_t          *mirror_ptr;
++    /** See @ref wlmaker_mirror_update. */
++    double                    x;
++    /** See @ref wlmaker_mirror_update. */
++    double                    y;
++    /** See @ref wlmaker_mirror_update. */
++    double                    scale_x;
++    /** See @ref wlmaker_mirror_update. */
++    double                    scale_y;
++    /** See @ref wlmaker_mirror_update. */
++    const struct wlr_box      *clip_ptr;
++    /** The next leaf. */
++    size_t                    next;
++} update_t;
++
++static void _walk(
++    update_t *update_ptr,
++    const struct wlr_scene_tree *tree_ptr,
++    int x,
++    int y);
++static leaf_t *_leaf(
++    wlmaker_mirror_t *mirror_ptr,
++    size_t i,
++    bool is_rect);
++static void _leaf_destroy(leaf_t *leaf_ptr);
++static void _leaf_set_source(
++    leaf_t *leaf_ptr,
++    struct wlr_scene_buffer *source_ptr);
++static void _truncate(wlmaker_mirror_t *mirror_ptr, size_t size);
++
++static void _handle_tree_destroy(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _handle_source_destroy(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _handle_commit(struct wl_listener *listener_ptr, void *data_ptr);
++static void _handle_frame_done(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++
++/* == Exported methods ===================================================== */
++
++/* ------------------------------------------------------------------------- */
++wlmaker_mirror_t *wlmaker_mirror_create(
++    struct wlr_scene_tree *parent_ptr,
++    void (*changed)(void *ud_ptr),
++    void *ud_ptr)
++{
++    wlmaker_mirror_t *mirror_ptr = logged_calloc(1, sizeof(*mirror_ptr));
++    if (NULL == mirror_ptr) return NULL;
++    mirror_ptr->changed = changed;
++    mirror_ptr->ud_ptr = ud_ptr;
++    mirror_ptr->tree_ptr = wlr_scene_tree_create(parent_ptr);
++    if (NULL == mirror_ptr->tree_ptr) {
++        free(mirror_ptr);
++        return NULL;
++    }
++    wlmtk_util_connect_listener_signal(
++        &mirror_ptr->tree_ptr->node.events.destroy,
++        &mirror_ptr->tree_destroy_listener,
++        _handle_tree_destroy);
++    return mirror_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_mirror_destroy(wlmaker_mirror_t *mirror_ptr)
++{
++    if (NULL == mirror_ptr) return;
++    if (NULL != mirror_ptr->tree_ptr) {
++        wlr_scene_node_destroy(&mirror_ptr->tree_ptr->node);
++    }
++    free(mirror_ptr->leaves_ptr);
++    free(mirror_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++struct wlr_scene_node *wlmaker_mirror_node(wlmaker_mirror_t *mirror_ptr)
++{
++    return NULL != mirror_ptr->tree_ptr ? &mirror_ptr->tree_ptr->node : NULL;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_mirror_update(
++    wlmaker_mirror_t *mirror_ptr,
++    const struct wlr_scene_node *source_ptr,
++    double x,
++    double y,
++    double scale_x,
++    double scale_y,
++    const struct wlr_box *clip_ptr)
++{
++    if (NULL == mirror_ptr->tree_ptr) return;
++    update_t update = {
++        .mirror_ptr = mirror_ptr,
++        .x = x,
++        .y = y,
++        .scale_x = scale_x,
++        .scale_y = scale_y,
++        .clip_ptr = clip_ptr
++    };
++    if (NULL != source_ptr && WLR_SCENE_NODE_TREE == source_ptr->type) {
++        _walk(&update,
++              BS_CONTAINER_OF(source_ptr, const struct wlr_scene_tree, node),
++              0, 0);
++    }
++    _truncate(mirror_ptr, update.next);
++}
++
++/* == Local (static) methods =============================================== */
++
++/* ------------------------------------------------------------------------- */
++/** Returns the box a part of the source is shown at. */
++static struct wlr_box _scaled(
++    const update_t *update_ptr,
++    int x,
++    int y,
++    int width,
++    int height)
++{
++    struct wlr_box box = {
++        .x = (int)lround(update_ptr->x + x * update_ptr->scale_x),
++        .y = (int)lround(update_ptr->y + y * update_ptr->scale_y)
++    };
++    box.width = (int)lround(
++        update_ptr->x + (x + width) * update_ptr->scale_x) - box.x;
++    box.height = (int)lround(
++        update_ptr->y + (y + height) * update_ptr->scale_y) - box.y;
++    return box;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Updates the leaf mirroring a rectangle. */
++static void _update_rect(
++    const update_t *update_ptr,
++    leaf_t *leaf_ptr,
++    const struct wlr_scene_rect *source_ptr,
++    int x,
++    int y)
++{
++    struct wlr_box box = _scaled(
++        update_ptr, x, y, source_ptr->width, source_ptr->height);
++    bool shown = wlr_box_intersection(&box, &box, update_ptr->clip_ptr);
++    wlr_scene_node_set_enabled(&leaf_ptr->rect_ptr->node, shown);
++    if (!shown) return;
++    wlr_scene_node_set_position(&leaf_ptr->rect_ptr->node, box.x, box.y);
++    wlr_scene_rect_set_size(leaf_ptr->rect_ptr, box.width, box.height);
++    wlr_scene_rect_set_color(leaf_ptr->rect_ptr, source_ptr->color);
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Returns the part of the source's buffer that is shown.
++ *
++ * @param source_ptr
++ * @param box_ptr             Where all of it would be.
++ * @param shown_ptr           The part of this that is shown.
++ */
++static struct wlr_fbox _source_box(
++    const struct wlr_scene_buffer *source_ptr,
++    const struct wlr_box *box_ptr,
++    const struct wlr_box *shown_ptr)
++{
++    struct wlr_fbox src = source_ptr->src_box;
++    int width = source_ptr->buffer->width;
++    int height = source_ptr->buffer->height;
++    if (wlr_fbox_empty(&src)) {
++        src = (struct wlr_fbox){ .width = width, .height = height };
++    }
++    if (wlr_box_equal(box_ptr, shown_ptr)) return src;
++
++    // The box is in the buffer's coordinates, before its transform.
++    wlr_fbox_transform(&src, &src, source_ptr->transform, width, height);
++    double rx = src.width / box_ptr->width;
++    double ry = src.height / box_ptr->height;
++    src.x += (shown_ptr->x - box_ptr->x) * rx;
++    src.y += (shown_ptr->y - box_ptr->y) * ry;
++    src.width = shown_ptr->width * rx;
++    src.height = shown_ptr->height * ry;
++    wlr_output_transform_coords(source_ptr->transform, &width, &height);
++    wlr_fbox_transform(
++        &src, &src, wlr_output_transform_invert(source_ptr->transform),
++        width, height);
++    return src;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Updates the leaf mirroring a buffer. */
++static void _update_buffer(
++    const update_t *update_ptr,
++    leaf_t *leaf_ptr,
++    struct wlr_scene_buffer *source_ptr,
++    int x,
++    int y)
++{
++    _leaf_set_source(leaf_ptr, source_ptr);
++    struct wlr_scene_buffer *buffer_ptr = leaf_ptr->buffer_ptr;
++    int width = source_ptr->dst_width, height = source_ptr->dst_height;
++    if (NULL != source_ptr->buffer && 0 == width && 0 == height) {
++        width = source_ptr->buffer->width;
++        height = source_ptr->buffer->height;
++        wlr_output_transform_coords(source_ptr->transform, &width, &height);
++    }
++    struct wlr_box shown, box = _scaled(update_ptr, x, y, width, height);
++    bool enabled = NULL != source_ptr->buffer &&
++        wlr_box_intersection(&shown, &box, update_ptr->clip_ptr);
++    wlr_scene_node_set_enabled(&buffer_ptr->node, enabled);
++    if (!enabled) return;
++
++    struct wlr_fbox src = _source_box(source_ptr, &box, &shown);
++    wlr_scene_node_set_position(&buffer_ptr->node, shown.x, shown.y);
++    wlr_scene_buffer_set_transform(buffer_ptr, source_ptr->transform);
++    wlr_scene_buffer_set_dest_size(buffer_ptr, shown.width, shown.height);
++    wlr_scene_buffer_set_source_box(buffer_ptr, &src);
++    wlr_scene_buffer_set_opacity(buffer_ptr, source_ptr->opacity);
++    wlr_scene_buffer_set_transfer_function(
++        buffer_ptr, source_ptr->transfer_function);
++    wlr_scene_buffer_set_primaries(buffer_ptr, source_ptr->primaries);
++    wlr_scene_buffer_set_color_encoding(
++        buffer_ptr, source_ptr->color_encoding);
++    wlr_scene_buffer_set_color_range(buffer_ptr, source_ptr->color_range);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Updates the leaves for all that is below `tree_ptr`, which is at (x, y). */
++void _walk(
++    update_t *update_ptr,
++    const struct wlr_scene_tree *tree_ptr,
++    int x,
++    int y)
++{
++    struct wlr_scene_node *node_ptr;
++    wl_list_for_each(node_ptr, &tree_ptr->children, link) {
++        if (!node_ptr->enabled) continue;
++        int nx = x + node_ptr->x, ny = y + node_ptr->y;
++        if (WLR_SCENE_NODE_TREE == node_ptr->type) {
++            _walk(update_ptr,
++                  BS_CONTAINER_OF(node_ptr, struct wlr_scene_tree, node),
++                  nx, ny);
++            continue;
++        }
++        bool is_rect = WLR_SCENE_NODE_RECT == node_ptr->type;
++        leaf_t *leaf_ptr = _leaf(
++            update_ptr->mirror_ptr, update_ptr->next, is_rect);
++        if (NULL == leaf_ptr) return;
++        ++update_ptr->next;
++        if (is_rect) {
++            _update_rect(update_ptr, leaf_ptr,
++                         wlr_scene_rect_from_node(node_ptr), nx, ny);
++        } else {
++            _update_buffer(update_ptr, leaf_ptr,
++                           wlr_scene_buffer_from_node(node_ptr), nx, ny);
++        }
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/** Returns the leaf at `i`, adding it if needed. NULL if out of memory. */
++leaf_t *_leaf(wlmaker_mirror_t *mirror_ptr, size_t i, bool is_rect)
++{
++    if (i < mirror_ptr->size) {
++        leaf_t *leaf_ptr = mirror_ptr->leaves_ptr[i];
++        if (is_rect == (NULL != leaf_ptr->rect_ptr)) return leaf_ptr;
++        // The nodes are stacked in the order they were created.
++        _truncate(mirror_ptr, i);
++    }
++
++    if (i >= mirror_ptr->allocated) {
++        size_t allocated = 2 * mirror_ptr->allocated + 8;
++        leaf_t **leaves_ptr = realloc(
++            mirror_ptr->leaves_ptr, allocated * sizeof(*leaves_ptr));
++        if (NULL == leaves_ptr) return NULL;
++        mirror_ptr->leaves_ptr = leaves_ptr;
++        mirror_ptr->allocated = allocated;
++    }
++    leaf_t *leaf_ptr = logged_calloc(1, sizeof(*leaf_ptr));
++    if (NULL == leaf_ptr) return NULL;
++    leaf_ptr->mirror_ptr = mirror_ptr;
++    if (is_rect) {
++        static const float black[4] = { 0, 0, 0, 1 };
++        leaf_ptr->rect_ptr = wlr_scene_rect_create(
++            mirror_ptr->tree_ptr, 0, 0, black);
++    } else {
++        leaf_ptr->buffer_ptr = wlr_scene_buffer_create(
++            mirror_ptr->tree_ptr, NULL);
++    }
++    if (NULL == leaf_ptr->rect_ptr && NULL == leaf_ptr->buffer_ptr) {
++        free(leaf_ptr);
++        return NULL;
++    }
++    if (!is_rect) {
++        wlmtk_util_connect_listener_signal(
++            &leaf_ptr->buffer_ptr->events.frame_done,
++            &leaf_ptr->frame_done_listener,
++            _handle_frame_done);
++    }
++    mirror_ptr->leaves_ptr[i] = leaf_ptr;
++    mirror_ptr->size = i + 1;
++    return leaf_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Destroys a leaf. */
++void _leaf_destroy(leaf_t *leaf_ptr)
++{
++    _leaf_set_source(leaf_ptr, NULL);
++    if (NULL != leaf_ptr->buffer_ptr) {
++        wlmtk_util_disconnect_listener(&leaf_ptr->frame_done_listener);
++        wlr_scene_node_destroy(&leaf_ptr->buffer_ptr->node);
++    } else {
++        wlr_scene_node_destroy(&leaf_ptr->rect_ptr->node);
++    }
++    free(leaf_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Has the leaf mirror a buffer node, and its present buffer. NULL: None. */
++void _leaf_set_source(leaf_t *leaf_ptr, struct wlr_scene_buffer *source_ptr)
++{
++    if (leaf_ptr->source_ptr != source_ptr) {
++        if (NULL != leaf_ptr->surface_ptr) {
++            wlmtk_util_disconnect_listener(&leaf_ptr->commit_listener);
++            leaf_ptr->surface_ptr = NULL;
++        }
++        if (NULL != leaf_ptr->source_ptr) {
++            wlmtk_util_disconnect_listener(
++                &leaf_ptr->source_destroy_listener);
++        }
++        leaf_ptr->source_ptr = source_ptr;
++        struct wlr_scene_surface *scene_surface_ptr = NULL;
++        if (NULL != source_ptr) {
++            wlmtk_util_connect_listener_signal(
++                &source_ptr->node.events.destroy,
++                &leaf_ptr->source_destroy_listener,
++                _handle_source_destroy);
++            scene_surface_ptr = wlr_scene_surface_try_from_buffer(source_ptr);
++        }
++        if (NULL != scene_surface_ptr) {
++            leaf_ptr->surface_ptr = scene_surface_ptr->surface;
++            wlmtk_util_connect_listener_signal(
++                &leaf_ptr->surface_ptr->events.commit,
++                &leaf_ptr->commit_listener,
++                _handle_commit);
++        }
++    }
++
++    struct wlr_buffer *content_ptr =
++        NULL != source_ptr ? source_ptr->buffer : NULL;
++    if (leaf_ptr->content_ptr == content_ptr) return;
++    if (NULL != content_ptr) wlr_buffer_lock(content_ptr);
++    if (NULL != leaf_ptr->content_ptr) {
++        wlr_buffer_unlock(leaf_ptr->content_ptr);
++    }
++    leaf_ptr->content_ptr = content_ptr;
++    if (NULL != leaf_ptr->buffer_ptr) {
++        wlr_scene_buffer_set_buffer(leaf_ptr->buffer_ptr, content_ptr);
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/** Destroys the leaves from the one at `size`. */
++void _truncate(wlmaker_mirror_t *mirror_ptr, size_t size)
++{
++    while (mirror_ptr->size > size) {
++        _leaf_destroy(mirror_ptr->leaves_ptr[--mirror_ptr->size]);
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/** Handles `destroy` of the mirror's tree: Its leaves go first. */
++void _handle_tree_destroy(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    wlmaker_mirror_t *mirror_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmaker_mirror_t, tree_destroy_listener);
++    wlmtk_util_disconnect_listener(&mirror_ptr->tree_destroy_listener);
++    _truncate(mirror_ptr, 0);
++    mirror_ptr->tree_ptr = NULL;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Handles `destroy` of the source: The leaf keeps what it last had. */
++void _handle_source_destroy(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    leaf_t *leaf_ptr = BS_CONTAINER_OF(
++        listener_ptr, leaf_t, source_destroy_listener);
++    wlmtk_util_disconnect_listener(&leaf_ptr->source_destroy_listener);
++    if (NULL != leaf_ptr->surface_ptr) {
++        wlmtk_util_disconnect_listener(&leaf_ptr->commit_listener);
++        leaf_ptr->surface_ptr = NULL;
++    }
++    leaf_ptr->source_ptr = NULL;
++    leaf_ptr->mirror_ptr->changed(leaf_ptr->mirror_ptr->ud_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Handles `commit` of the surface: The client may draw into the same buffer. */
++void _handle_commit(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    leaf_t *leaf_ptr = BS_CONTAINER_OF(listener_ptr, leaf_t, commit_listener);
++    struct wlr_buffer *content_ptr = leaf_ptr->source_ptr->buffer;
++    if (NULL != content_ptr && leaf_ptr->content_ptr == content_ptr) {
++        wlr_scene_buffer_set_buffer_with_damage(
++            leaf_ptr->buffer_ptr, content_ptr,
++            &leaf_ptr->surface_ptr->buffer_damage);
++    }
++    leaf_ptr->mirror_ptr->changed(leaf_ptr->mirror_ptr->ud_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Handles `frame_done` of the mirror: The client may draw its next frame. */
++void _handle_frame_done(struct wl_listener *listener_ptr, void *data_ptr)
++{
++    leaf_t *leaf_ptr = BS_CONTAINER_OF(
++        listener_ptr, leaf_t, frame_done_listener);
++    if (NULL == leaf_ptr->source_ptr) return;
++    wlr_scene_buffer_send_frame_done(leaf_ptr->source_ptr, data_ptr);
++}
++
++/* == End of mirror.c ====================================================== */
++
+diff --git a/src/mirror.h b/src/mirror.h
+new file mode 100644
+index 0000000..98be795
+--- /dev/null
++++ b/src/mirror.h
+@@ -0,0 +1,90 @@
++/* ========================================================================= */
++/**
++ * @file mirror.h
++ *
++ * Shows a part of the scene graph a second time, scaled and clipped, from the
++ * same buffers. The original may be disabled, as is the case for the windows
++ * while the overview is open: Its clients are told to draw through the mirror.
++ *
++ * @copyright
++ * Copyright (c) 2026 Big WindowMaker
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#ifndef __WLMAKER_MIRROR_H__
++#define __WLMAKER_MIRROR_H__
++
++struct wlr_box;
++struct wlr_scene_node;
++struct wlr_scene_tree;
++
++#ifdef __cplusplus
++extern "C" {
++#endif  // __cplusplus
++
++/** Forward declaration: A mirror. */
++typedef struct _wlmaker_mirror_t wlmaker_mirror_t;
++
++/**
++ * Creates a mirror, showing nothing.
++ *
++ * @param parent_ptr
++ * @param changed             Called when a client changed what is mirrored:
++ *                            @ref wlmaker_mirror_update is due.
++ * @param ud_ptr              Argument to `changed`.
++ *
++ * @return NULL on error.
++ */
++wlmaker_mirror_t *wlmaker_mirror_create(
++    struct wlr_scene_tree *parent_ptr,
++    void (*changed)(void *ud_ptr),
++    void *ud_ptr);
++
++/** Destroys the mirror. */
++void wlmaker_mirror_destroy(wlmaker_mirror_t *mirror_ptr);
++
++/**
++ * @return The mirror's own node, to stack it. NULL if its parent is gone: The
++ *     mirror is of no use then, and is to be destroyed.
++ */
++struct wlr_scene_node *wlmaker_mirror_node(wlmaker_mirror_t *mirror_ptr);
++
++/**
++ * Has the mirror show the present state of a node and what is below it.
++ *
++ * @param mirror_ptr
++ * @param source_ptr          Its own position, and whether it is enabled, do
++ *                            not matter.
++ * @param x                   Where the origin of the node is shown, relative
++ *                            to the mirror's parent.
++ * @param y
++ * @param scale_x
++ * @param scale_y
++ * @param clip_ptr            Nothing is shown outside. Relative to the
++ *                            mirror's parent.
++ */
++void wlmaker_mirror_update(
++    wlmaker_mirror_t *mirror_ptr,
++    const struct wlr_scene_node *source_ptr,
++    double x,
++    double y,
++    double scale_x,
++    double scale_y,
++    const struct wlr_box *clip_ptr);
++
++#ifdef __cplusplus
++}  // extern "C"
++#endif  // __cplusplus
++
++#endif  // __WLMAKER_MIRROR_H__
++/* == End of mirror.h ====================================================== */
+diff --git a/src/overview.c b/src/overview.c
+new file mode 100644
+index 0000000..a3c22a8
+--- /dev/null
++++ b/src/overview.c
+@@ -0,0 +1,1582 @@
++/* ========================================================================= */
++/**
++ * @file overview.c
++ *
++ * @copyright
++ * Copyright (c) 2026 Big WindowMaker
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#ifdef WLMAKER_HAVE_ZONES
++
++#include "overview.h"
++
++#include <libbase/libbase.h>
++#include <linux/input-event-codes.h>
++#include <math.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <xkbcommon/xkbcommon.h>
++
++#define WLR_USE_UNSTABLE
++#include <wlr/types/wlr_cursor.h>
++#include <wlr/types/wlr_keyboard.h>
++#include <wlr/types/wlr_output.h>
++#include <wlr/types/wlr_output_layout.h>
++#include <wlr/types/wlr_pointer.h>
++#include <wlr/types/wlr_scene.h>
++#include <wlr/types/wlr_seat.h>
++#include <wlr/util/box.h>
++#undef WLR_USE_UNSTABLE
++
++#include "config.h"
++#include "input/manager.h"
++#include "mirror.h"
++#include "toolkit/toolkit.h"
++
++/* == Declarations ========================================================= */
++
++/** Space between two workspaces, in pixels, once open. */
++#define GAP_PX 24
++/** Width of the borders, in pixels. */
++#define BORDER_PX 3
++/** Motion before a press becomes a drag, in pixels. */
++#define DRAG_PX 8
++/** Wheel motion of a touchpad for one step, in pixels. */
++#define AXIS_STEP_PX 40.0
++/** More workspaces per output than the workspace manager has. */
++#define WORKSPACES_MAX 100
++
++/** A window, and the mirror showing it. */
++typedef struct {
++    /** The window. */
++    wlmtk_window_t            *window_ptr;
++    /** Its mirror. */
++    wlmaker_mirror_t          *mirror_ptr;
++    /** Whether the last update showed it. */
++    bool                      seen;
++} shown_t;
++
++/** A workspace on an output, as shown. */
++typedef struct {
++    /** The workspace. */
++    wlmtk_workspace_t         *workspace_ptr;
++    /** The output. */
++    struct wlr_output         *wlr_output_ptr;
++    /** Its usable area, layout coordinates. */
++    struct wlr_box            area;
++    /** Where the area of the workspace is shown. */
++    struct wlr_box            card;
++    /** What of the workspace is shown: Its columns beside the card, too. */
++    struct wlr_box            clip;
++    /** Zoom, from the area to the card. */
++    double                    zoom;
++} row_t;
++
++/** Where a window is shown, to find it under the pointer. */
++typedef struct {
++    /** The window. */
++    wlmtk_window_t            *window_ptr;
++    /** Index of its row. */
++    size_t                    row;
++    /** Where it is shown, as far as visible. */
++    struct wlr_box            box;
++} hit_t;
++
++/** Rectangles of a kind, reused from one update to the next. */
++typedef struct {
++    /** Tree holding them. */
++    struct wlr_scene_tree     *tree_ptr;
++    /** The rectangles. */
++    struct wlr_scene_rect     **rects_ptr;
++    /** Number of rectangles. */
++    size_t                    size;
++    /** Number of elements at @ref rects_t::rects_ptr. */
++    size_t                    allocated;
++    /** Number of those used by this update. */
++    size_t                    used;
++} rects_t;
++
++/** An output, while the overview is shown: Its frames drive the updates. */
++typedef struct {
++    /** Element of @ref _wlmaker_overview_t::outputs. */
++    bs_dllist_node_t          dlnode;
++    /** Back-link. */
++    wlmaker_overview_t        *overview_ptr;
++    /** The output. */
++    struct wlr_output         *wlr_output_ptr;
++    /** Listener for `wlr_output::events.frame`. */
++    struct wl_listener        frame_listener;
++} output_t;
++
++/** What a held button does. */
++typedef enum {
++    /** No button is held, or it does nothing. */
++    PRESS_NONE,
++    /** Pressed, and not moved yet. */
++    PRESS_CLICK,
++    /** Drags a window, or its column. */
++    PRESS_DRAG,
++    /** Scrolls the strip of a workspace. */
++    PRESS_STRIP,
++} press_t;
++
++/** State of the overview. */
++struct _wlmaker_overview_t {
++    /** Superclass: Element, shown on the desktop while open. */
++    wlmtk_element_t           super_element;
++    /** Back-link. */
++    wlmaker_server_t          *server_ptr;
++    /** Configuration. */
++    const wz_config           *cfg_ptr;
++    /** Theme. */
++    const wz_theme            *theme_ptr;
++    /** The scrolling. */
++    wlmaker_scroll_t          *scroll_ptr;
++    /** The workspaces that come and go. */
++    wlmaker_dynamic_workspaces_t *dynamic_ptr;
++
++    /** Whether the element is on the desktop. */
++    bool                      shown;
++    /** Whether it is to be open, once any animation ends. */
++    bool                      open;
++    /** How far it is open, from 0 to 1. */
++    double                    progress;
++    /** Progress when the animation started. */
++    double                    from;
++    /** When the animation started, in nanoseconds. 0: Nothing moves. */
++    uint64_t                  start_nsec;
++    /** Idle source of the next update. NULL if none is due. */
++    struct wl_event_source    *idle_source_ptr;
++
++    /** The element's tree. NULL while not on the desktop. */
++    struct wlr_scene_tree     *tree_ptr;
++    /** Behind it all, and behind each workspace. */
++    rects_t                   backdrops;
++    /** Holds the mirrors of the background. */
++    struct wlr_scene_tree     *wallpaper_tree_ptr;
++    /** Mirrors of the background, one per row. */
++    wlmaker_mirror_t          **wallpapers_ptr;
++    /** Number of these. */
++    size_t                    wallpapers;
++    /** Number of elements at @ref _wlmaker_overview_t::wallpapers_ptr. */
++    size_t                    wallpapers_allocated;
++    /** Borders. */
++    rects_t                   frames;
++    /** Holds the mirrors of the windows. */
++    struct wlr_scene_tree     *windows_tree_ptr;
++    /** The mirror this update put last in that tree. NULL: None yet. */
++    struct wlr_scene_node     *top_mirror_node_ptr;
++    /** Where a dragged window goes. */
++    rects_t                   marks;
++    /** Holds the dragged window. */
++    struct wlr_scene_tree     *drag_tree_ptr;
++
++    /** Windows with a mirror. */
++    shown_t                   *shown_ptr;
++    /** Number of these. */
++    size_t                    shown_size;
++    /** Number of elements at @ref _wlmaker_overview_t::shown_ptr. */
++    size_t                    shown_allocated;
++    /** Rows shown. */
++    row_t                     *rows_ptr;
++    /** Number of these. */
++    size_t                    rows;
++    /** Number of elements at @ref _wlmaker_overview_t::rows_ptr. */
++    size_t                    rows_allocated;
++    /** Windows shown, from the bottom. */
++    hit_t                     *hits_ptr;
++    /** Number of these. */
++    size_t                    hits;
++    /** Number of elements at @ref _wlmaker_overview_t::hits_ptr. */
++    size_t                    hits_allocated;
++    /** Outputs, while shown: @ref output_t::dlnode. */
++    bs_dllist_t               outputs;
++
++    /** Last position of the pointer, layout coordinates. */
++    double                    x;
++    /** See @ref _wlmaker_overview_t::x. */
++    double                    y;
++    /** What the held button does. */
++    press_t                   press;
++    /** The button held. */
++    uint32_t                  button;
++    /** Where it was pressed. */
++    double                    press_x;
++    /** See @ref _wlmaker_overview_t::press_x. */
++    double                    press_y;
++    /** Window it was pressed on. NULL if none. */
++    wlmtk_window_t            *window_ptr;
++    /** Whether the whole column is dragged. */
++    bool                      column;
++    /** From the pointer to the dragged window, in shown pixels. */
++    double                    grab_x;
++    /** See @ref _wlmaker_overview_t::grab_x. */
++    double                    grab_y;
++    /** Zoom of the dragged window. */
++    double                    grab_zoom;
++    /** Workspace whose strip is scrolled. */
++    wlmtk_workspace_t         *strip_workspace_ptr;
++    /** Its output. */
++    struct wlr_output         *strip_output_ptr;
++    /** Zoom of its row. */
++    double                    strip_zoom;
++    /** Wheel motion towards the next step, per axis. */
++    double                    axis[2];
++    /** The pointer left the hot corner since it last opened the overview. */
++    bool                      hot_corner_armed;
++
++    /** Listener for @ref wlmtk_desktop_events_t::window_unmapped. */
++    struct wl_listener        window_unmapped_listener;
++    /** Listener for @ref wlmtk_desktop_events_t::workspace_changed. */
++    struct wl_listener        workspace_changed_listener;
++    /** Listener for @ref wlmim_events::cursor_position_updated. */
++    struct wl_listener        cursor_listener;
++};
++
++static void _changed(void *ud_ptr);
++static void _show(wlmaker_overview_t *overview_ptr);
++static void _hide(wlmaker_overview_t *overview_ptr);
++static void _update(void *data_ptr);
++static void _end_press(wlmaker_overview_t *overview_ptr, bool cancelled);
++static bool _key(xkb_keysym_t keysym, uint32_t modifiers, void *ud_ptr);
++
++static struct wlr_scene_node *_element_create_scene_node(
++    wlmtk_element_t *element_ptr,
++    struct wlr_scene_tree *wlr_scene_tree_ptr);
++static void _element_get_dimensions(
++    wlmtk_element_t *element_ptr,
++    int *x1_ptr,
++    int *y1_ptr,
++    int *x2_ptr,
++    int *y2_ptr);
++static bool _element_pointer_accepts_motion(
++    wlmtk_element_t *element_ptr,
++    wlmtk_pointer_motion_event_t *motion_event_ptr);
++static bool _element_pointer_button(
++    wlmtk_element_t *element_ptr,
++    const wlmtk_button_event_t *button_event_ptr);
++static bool _element_pointer_axis(
++    wlmtk_element_t *element_ptr,
++    struct wlr_pointer_axis_event *wlr_pointer_axis_event_ptr);
++static void _element_pointer_grab_cancel(wlmtk_element_t *element_ptr);
++
++static void _handle_frame(struct wl_listener *listener_ptr, void *data_ptr);
++static void _handle_window_unmapped(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _handle_workspace_changed(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _handle_cursor_position_updated(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++
++/** Virtual methods of the element. */
++static const wlmtk_element_vmt_t _element_vmt = {
++    .create_scene_node = _element_create_scene_node,
++    .get_dimensions = _element_get_dimensions,
++    .pointer_accepts_motion = _element_pointer_accepts_motion,
++    .pointer_button = _element_pointer_button,
++    .pointer_axis = _element_pointer_axis,
++    .pointer_grab_cancel = _element_pointer_grab_cancel,
++};
++
++/* == Exported methods ===================================================== */
++
++/* ------------------------------------------------------------------------- */
++wlmaker_overview_t *wlmaker_overview_create(
++    wlmaker_server_t *server_ptr,
++    const wz_config *cfg_ptr,
++    const wz_theme *theme_ptr,
++    wlmaker_scroll_t *scroll_ptr,
++    wlmaker_dynamic_workspaces_t *dynamic_ptr)
++{
++    wlmaker_overview_t *overview_ptr = logged_calloc(
++        1, sizeof(*overview_ptr));
++    if (NULL == overview_ptr) return NULL;
++    overview_ptr->server_ptr = server_ptr;
++    overview_ptr->cfg_ptr = cfg_ptr;
++    overview_ptr->theme_ptr = theme_ptr;
++    overview_ptr->scroll_ptr = scroll_ptr;
++    overview_ptr->dynamic_ptr = dynamic_ptr;
++    overview_ptr->hot_corner_armed = true;
++    if (!wlmtk_element_init(&overview_ptr->super_element)) {
++        free(overview_ptr);
++        return NULL;
++    }
++    wlmtk_element_extend(&overview_ptr->super_element, &_element_vmt);
++    wlmtk_element_set_visible(&overview_ptr->super_element, true);
++    wlmtk_util_connect_listener_signal(
++        &wlmim_events(server_ptr->input_manager_ptr)->cursor_position_updated,
++        &overview_ptr->cursor_listener,
++        _handle_cursor_position_updated);
++    return overview_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_overview_destroy(wlmaker_overview_t *overview_ptr)
++{
++    if (NULL == overview_ptr) return;
++    wlmaker_overview_close(overview_ptr);
++    wlmtk_util_disconnect_listener(&overview_ptr->cursor_listener);
++    if (NULL != overview_ptr->idle_source_ptr) {
++        wl_event_source_remove(overview_ptr->idle_source_ptr);
++    }
++    wlmtk_element_fini(&overview_ptr->super_element);
++    free(overview_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++bool wlmaker_overview_set(wlmaker_overview_t *overview_ptr, bool open)
++{
++    if (open && (!overview_ptr->cfg_ptr->live.overview ||
++                 !wlmaker_scroll_active(overview_ptr->scroll_ptr) ||
++                 wlmtk_desktop_locked(
++                     overview_ptr->server_ptr->desktop_ptr))) {
++        return overview_ptr->open;
++    }
++    if (open && !overview_ptr->shown) _show(overview_ptr);
++    if (!overview_ptr->shown) return false;
++    if (open == overview_ptr->open &&
++        (open ? 1.0 : 0.0) == overview_ptr->progress) return open;
++    if (open != overview_ptr->open) {
++        wlmim_set_key_grab(
++            overview_ptr->server_ptr->input_manager_ptr,
++            open ? _key : NULL, overview_ptr);
++    }
++    overview_ptr->open = open;
++    overview_ptr->from = overview_ptr->progress;
++    overview_ptr->start_nsec = bs_mono_nsec();
++    wlmaker_overview_mark(overview_ptr);
++    return open;
++}
++
++/* ------------------------------------------------------------------------- */
++bool wlmaker_overview_is_open(const wlmaker_overview_t *overview_ptr)
++{
++    return overview_ptr->open;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_overview_close(wlmaker_overview_t *overview_ptr)
++{
++    if (overview_ptr->shown) _hide(overview_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_overview_drag(wlmaker_overview_t *overview_ptr, double delta)
++{
++    if (!overview_ptr->shown && !wlmaker_overview_set(overview_ptr, true)) {
++        return;
++    }
++    if (!overview_ptr->open) wlmaker_overview_set(overview_ptr, true);
++    overview_ptr->start_nsec = 0;
++    overview_ptr->progress = BS_MAX(
++        0.0, BS_MIN(overview_ptr->progress + delta, 1.0));
++    wlmaker_overview_mark(overview_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_overview_drag_end(wlmaker_overview_t *overview_ptr, double delta)
++{
++    if (!overview_ptr->shown) return;
++    wlmaker_overview_set(overview_ptr, 0.5 < overview_ptr->progress + delta);
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_overview_mark(wlmaker_overview_t *overview_ptr)
++{
++    if (NULL == overview_ptr || !overview_ptr->shown ||
++        NULL != overview_ptr->idle_source_ptr) return;
++    overview_ptr->idle_source_ptr = wl_event_loop_add_idle(
++        wl_display_get_event_loop(overview_ptr->server_ptr->wl_display_ptr),
++        _update, overview_ptr);
++}
++
++/* == Local (static) methods =============================================== */
++
++/* ------------------------------------------------------------------------- */
++/** A mirror changed: See @ref wlmaker_overview_mark. */
++void _changed(void *ud_ptr)
++{
++    wlmaker_overview_mark(ud_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Makes room for `size` elements of `element_size` bytes. */
++static bool _reserve(
++    void **items_ptr_ptr,
++    size_t *allocated_ptr,
++    size_t size,
++    size_t element_size)
++{
++    if (size <= *allocated_ptr) return true;
++    size_t allocated = BS_MAX(size, 2 * *allocated_ptr + 8);
++    void *items_ptr = realloc(*items_ptr_ptr, allocated * element_size);
++    if (NULL == items_ptr) return false;
++    *items_ptr_ptr = items_ptr;
++    *allocated_ptr = allocated;
++    return true;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Returns the color, premultiplied as the scene wants it. */
++static void _color(uint32_t rgb, double alpha, float color[4])
++{
++    color[0] = (float)(((rgb >> 16) & 0xff) / 255.0 * alpha);
++    color[1] = (float)(((rgb >> 8) & 0xff) / 255.0 * alpha);
++    color[2] = (float)((rgb & 0xff) / 255.0 * alpha);
++    color[3] = (float)alpha;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Shows the next rectangle of the kind, if the box is not empty. */
++static void _rect(rects_t *rects_ptr, struct wlr_box box, const float color[4])
++{
++    if (wlr_box_empty(&box) || 0 >= color[3]) return;
++    if (rects_ptr->used == rects_ptr->size) {
++        if (!_reserve((void**)&rects_ptr->rects_ptr, &rects_ptr->allocated,
++                      rects_ptr->size + 1, sizeof(*rects_ptr->rects_ptr))) {
++            return;
++        }
++        struct wlr_scene_rect *rect_ptr = wlr_scene_rect_create(
++            rects_ptr->tree_ptr, 0, 0, color);
++        if (NULL == rect_ptr) return;
++        rects_ptr->rects_ptr[rects_ptr->size++] = rect_ptr;
++    }
++    struct wlr_scene_rect *rect_ptr = rects_ptr->rects_ptr[rects_ptr->used++];
++    wlr_scene_node_set_enabled(&rect_ptr->node, true);
++    wlr_scene_node_set_position(&rect_ptr->node, box.x, box.y);
++    wlr_scene_rect_set_size(rect_ptr, box.width, box.height);
++    wlr_scene_rect_set_color(rect_ptr, color);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Hides the rectangles of the kind that this update did not use. */
++static void _rects_end(rects_t *rects_ptr)
++{
++    for (size_t i = rects_ptr->used; i < rects_ptr->size; ++i) {
++        wlr_scene_node_set_enabled(&rects_ptr->rects_ptr[i]->node, false);
++    }
++    rects_ptr->used = 0;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Shows a border around the box, within the clip. */
++static void _outline(
++    rects_t *rects_ptr,
++    struct wlr_box box,
++    const float color[4],
++    const struct wlr_box *clip_ptr)
++{
++    const int b = BORDER_PX;
++    struct wlr_box sides[4] = {
++        { box.x - b, box.y - b, box.width + 2 * b, b },
++        { box.x - b, box.y + box.height, box.width + 2 * b, b },
++        { box.x - b, box.y, b, box.height },
++        { box.x + box.width, box.y, b, box.height },
++    };
++    for (int i = 0; i < 4; ++i) {
++        if (wlr_box_intersection(&sides[i], &sides[i], clip_ptr)) {
++            _rect(rects_ptr, sides[i], color);
++        }
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/** Returns the color of highlights, as the zones have it. */
++static uint32_t _highlight(const wlmaker_overview_t *overview_ptr)
++{
++    if (WZ_COLOR_AUTO != overview_ptr->cfg_ptr->highlight) {
++        return overview_ptr->cfg_ptr->highlight;
++    }
++    return overview_ptr->theme_ptr->ftitle1;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Argument of @ref _collect. */
++typedef struct {
++    /** The overview. */
++    wlmaker_overview_t        *overview_ptr;
++    /** Output whose workspaces are collected. */
++    struct wlr_output         *wlr_output_ptr;
++    /** The workspaces, in order. */
++    wlmtk_workspace_t         *workspaces[WORKSPACES_MAX];
++    /** Number of these. */
++    int                       size;
++} collect_t;
++
++/** Iterator: Collects the workspaces shown on the output. */
++static void _collect(bs_dllist_node_t *dlnode_ptr, void *ud_ptr)
++{
++    collect_t *c = ud_ptr;
++    wlmtk_workspace_t *workspace_ptr = wlmtk_workspace_from_dlnode(dlnode_ptr);
++    struct wlr_output *o = wlmtk_workspace_get_wlr_output(workspace_ptr);
++    bool dynamic = wlmaker_dynamic_workspaces_active(
++        c->overview_ptr->dynamic_ptr);
++    if (c->size >= WORKSPACES_MAX ||
++        (o != c->wlr_output_ptr && (dynamic || NULL != o))) return;
++    c->workspaces[c->size++] = workspace_ptr;
++}
++
++/** Returns the workspaces shown on the output, in order. */
++static collect_t _workspaces(
++    wlmaker_overview_t *overview_ptr,
++    struct wlr_output *wlr_output_ptr)
++{
++    collect_t c = {
++        .overview_ptr = overview_ptr, .wlr_output_ptr = wlr_output_ptr };
++    wlmtk_desktop_for_each_workspace(
++        overview_ptr->server_ptr->desktop_ptr, _collect, &c);
++    return c;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Returns the mirror of the window, adding it if needed. */
++static wlmaker_mirror_t *_mirror(
++    wlmaker_overview_t *overview_ptr,
++    wlmtk_window_t *window_ptr)
++{
++    for (size_t i = 0; i < overview_ptr->shown_size; ++i) {
++        shown_t *shown_ptr = &overview_ptr->shown_ptr[i];
++        if (shown_ptr->window_ptr != window_ptr) continue;
++        shown_ptr->seen = true;
++        return shown_ptr->mirror_ptr;
++    }
++    if (!_reserve((void**)&overview_ptr->shown_ptr,
++                  &overview_ptr->shown_allocated,
++                  overview_ptr->shown_size + 1,
++                  sizeof(*overview_ptr->shown_ptr))) return NULL;
++    wlmaker_mirror_t *mirror_ptr = wlmaker_mirror_create(
++        overview_ptr->windows_tree_ptr, _changed,
++        overview_ptr);
++    if (NULL == mirror_ptr) return NULL;
++    overview_ptr->shown_ptr[overview_ptr->shown_size++] = (shown_t){
++        .window_ptr = window_ptr, .mirror_ptr = mirror_ptr, .seen = true };
++    return mirror_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Destroys the mirrors of the windows that the update did not show. */
++static void _sweep(wlmaker_overview_t *overview_ptr, bool all)
++{
++    size_t kept = 0;
++    for (size_t i = 0; i < overview_ptr->shown_size; ++i) {
++        shown_t shown = overview_ptr->shown_ptr[i];
++        if (shown.seen && !all) {
++            shown.seen = false;
++            overview_ptr->shown_ptr[kept++] = shown;
++        } else {
++            wlmaker_mirror_destroy(shown.mirror_ptr);
++        }
++    }
++    overview_ptr->shown_size = kept;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Maps a box of the area of the row to where it is shown. */
++static struct wlr_box _to_card(const row_t *row_ptr, struct wlr_box box)
++{
++    double z = row_ptr->zoom;
++    int x = row_ptr->card.x + (int)lround((box.x - row_ptr->area.x) * z);
++    int y = row_ptr->card.y + (int)lround((box.y - row_ptr->area.y) * z);
++    return (struct wlr_box){
++        .x = x,
++        .y = y,
++        .width = row_ptr->card.x - x +
++        (int)lround((box.x + box.width - row_ptr->area.x) * z),
++        .height = row_ptr->card.y - y +
++        (int)lround((box.y + box.height - row_ptr->area.y) * z)
++    };
++}
++
++/* ------------------------------------------------------------------------- */
++/** Maps a point shown in the row to the area of its workspace. */
++static void _from_card(
++    const row_t *row_ptr,
++    double x,
++    double y,
++    double *ax_ptr,
++    double *ay_ptr)
++{
++    *ax_ptr = row_ptr->area.x + (x - row_ptr->card.x) / row_ptr->zoom;
++    *ay_ptr = row_ptr->area.y + (y - row_ptr->card.y) / row_ptr->zoom;
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Shows the window.
++ *
++ * @param overview_ptr
++ * @param window_ptr
++ * @param row_ptr
++ * @param place               Where its bounding box is, in the area.
++ * @param x_ptr               Where it is shown, if not NULL: Dragged.
++ * @param y_ptr
++ *
++ * @return Where it is shown.
++ */
++static struct wlr_box _show_window(
++    wlmaker_overview_t *overview_ptr,
++    wlmtk_window_t *window_ptr,
++    const row_t *row_ptr,
++    struct wlr_box place,
++    const double *x_ptr,
++    const double *y_ptr)
++{
++    wlmtk_element_t *element_ptr = wlmtk_window_element(window_ptr);
++    struct wlr_box box = wlmtk_window_get_bounding_box(window_ptr);
++    wlmaker_mirror_t *mirror_ptr = _mirror(overview_ptr, window_ptr);
++    if (NULL == element_ptr->wlr_scene_node_ptr || NULL == mirror_ptr ||
++        wlr_box_empty(&box)) return (struct wlr_box){};
++
++    // Fullscreen windows take the place of their column.
++    double kx = (double)place.width / box.width;
++    double ky = (double)place.height / box.height;
++    int ex, ey;
++    wlmtk_element_get_position(element_ptr, &ex, &ey);
++    struct wlr_box shown = _to_card(row_ptr, place);
++    struct wlr_box clip = row_ptr->clip;
++    if (NULL != x_ptr) {
++        shown.x = (int)lround(*x_ptr);
++        shown.y = (int)lround(*y_ptr);
++        clip = shown;
++    }
++    double z = (double)shown.width / BS_MAX(1, place.width);
++    wlmaker_mirror_update(
++        mirror_ptr, element_ptr->wlr_scene_node_ptr,
++        shown.x - (box.x - ex) * kx * z,
++        shown.y - (box.y - ey) * ky * z,
++        kx * z, ky * z, &clip);
++
++    // Stacks relative to the previous mirror: Unchanged order, no damage.
++    struct wlr_scene_node *node_ptr = wlmaker_mirror_node(mirror_ptr);
++    if (NULL != x_ptr && NULL != node_ptr) {
++        wlr_scene_node_reparent(node_ptr, overview_ptr->drag_tree_ptr);
++    } else if (NULL != node_ptr &&
++               node_ptr != overview_ptr->top_mirror_node_ptr) {
++        wlr_scene_node_reparent(node_ptr, overview_ptr->windows_tree_ptr);
++        if (NULL == overview_ptr->top_mirror_node_ptr) {
++            wlr_scene_node_lower_to_bottom(node_ptr);
++        } else {
++            wlr_scene_node_place_above(
++                node_ptr, overview_ptr->top_mirror_node_ptr);
++        }
++        overview_ptr->top_mirror_node_ptr = node_ptr;
++    }
++    wlr_box_intersection(&shown, &shown, &clip);
++    return shown;
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Returns where the window is in the area of the output.
++ *
++ * @return false if it is not shown on that output.
++ */
++static bool _place(
++    wlmaker_overview_t *overview_ptr,
++    wlmtk_window_t *window_ptr,
++    const row_t *row_ptr,
++    struct wlr_box *place_ptr)
++{
++    struct wlr_box box = wlmtk_window_get_bounding_box(window_ptr);
++    struct wlr_output *o;
++    bool covered;
++    if (wlmaker_scroll_get_place(
++            overview_ptr->scroll_ptr, window_ptr, place_ptr, &covered, &o)) {
++        if (!wlmtk_window_is_fullscreen(window_ptr)) {
++            place_ptr->width = box.width;
++            place_ptr->height = box.height;
++        }
++        return !covered && o == row_ptr->wlr_output_ptr;
++    }
++    *place_ptr = box;
++    return NULL != wlmtk_workspace_get_wlr_output(row_ptr->workspace_ptr) ||
++        wlmtk_window_get_wlr_output(window_ptr) == row_ptr->wlr_output_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Shows the windows of a container, from the bottom. */
++static void _show_windows(
++    wlmaker_overview_t *overview_ptr,
++    size_t row,
++    wlmtk_element_t *container_element_ptr)
++{
++    const row_t *row_ptr = &overview_ptr->rows_ptr[row];
++    wlmtk_container_t *container_ptr = BS_CONTAINER_OF(
++        container_element_ptr, wlmtk_container_t, super_element);
++    wlmtk_workspace_t *current_ptr = wlmtk_desktop_get_current_workspace(
++        overview_ptr->server_ptr->desktop_ptr);
++    float color[4];
++    _color(_highlight(overview_ptr), overview_ptr->progress, color);
++
++    for (bs_dllist_node_t *n = container_ptr->elements.tail_ptr;
++         NULL != n;
++         n = n->prev_ptr) {
++        wlmtk_window_t *window_ptr = wlmtk_window_from_element(
++            wlmtk_element_from_dlnode(n));
++        struct wlr_box place;
++        if (wlmtk_window_is_minimized(window_ptr) ||
++            (PRESS_DRAG == overview_ptr->press &&
++             window_ptr == overview_ptr->window_ptr) ||
++            !_place(overview_ptr, window_ptr, row_ptr, &place)) continue;
++        struct wlr_box shown = _show_window(
++            overview_ptr, window_ptr, row_ptr, place, NULL, NULL);
++        if (wlr_box_empty(&shown) ||
++            !_reserve((void**)&overview_ptr->hits_ptr,
++                      &overview_ptr->hits_allocated,
++                      overview_ptr->hits + 1,
++                      sizeof(*overview_ptr->hits_ptr))) continue;
++        overview_ptr->hits_ptr[overview_ptr->hits++] = (hit_t){
++            .window_ptr = window_ptr, .row = row, .box = shown };
++        if (row_ptr->workspace_ptr == current_ptr &&
++            wlmtk_window_is_activated(window_ptr)) {
++            _outline(&overview_ptr->frames, _to_card(row_ptr, place), color,
++                     &row_ptr->clip);
++        }
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/** Returns the mirror of the background for the next row. */
++static wlmaker_mirror_t *_wallpaper(wlmaker_overview_t *overview_ptr)
++{
++    if (overview_ptr->wallpapers == overview_ptr->wallpapers_allocated) {
++        size_t allocated = overview_ptr->wallpapers_allocated;
++        if (!_reserve((void**)&overview_ptr->wallpapers_ptr, &allocated,
++                      overview_ptr->wallpapers + 1,
++                      sizeof(*overview_ptr->wallpapers_ptr))) return NULL;
++        for (size_t i = overview_ptr->wallpapers_allocated; i < allocated;
++             ++i) {
++            overview_ptr->wallpapers_ptr[i] = NULL;
++        }
++        overview_ptr->wallpapers_allocated = allocated;
++    }
++    wlmaker_mirror_t **mirror_ptr_ptr =
++        &overview_ptr->wallpapers_ptr[overview_ptr->wallpapers];
++    if (NULL == *mirror_ptr_ptr) {
++        *mirror_ptr_ptr = wlmaker_mirror_create(
++            overview_ptr->wallpaper_tree_ptr, _changed,
++            overview_ptr);
++        if (NULL == *mirror_ptr_ptr) return NULL;
++    }
++    ++overview_ptr->wallpapers;
++    return *mirror_ptr_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Shows the workspaces of an output. */
++static void _show_output(
++    wlmaker_overview_t *overview_ptr,
++    struct wlr_output *wlr_output_ptr)
++{
++    wlmtk_desktop_t *desktop_ptr = overview_ptr->server_ptr->desktop_ptr;
++    struct wlr_box area = wlmtk_desktop_get_usable_area(
++        desktop_ptr, wlr_output_ptr);
++    if (wlr_box_empty(&area)) return;
++    double p = overview_ptr->progress;
++    double z = 1.0 + (overview_ptr->cfg_ptr->live.zoom_pct / 100.0 - 1.0) * p;
++    uint32_t background =
++        overview_ptr->server_ptr->style_ptr->desktop.background_color;
++    float backdrop[4], base[4], border[4];
++    _color(background, p, backdrop);
++    // Half as bright, so the cards stand out on a plain desktop too.
++    for (int i = 0; i < 3; ++i) backdrop[i] /= 2;
++    _color(background, 1.0, base);
++    _color(_highlight(overview_ptr), p, border);
++    struct wlr_box output_box;
++    wlr_output_layout_get_box(overview_ptr->server_ptr->wlr_output_layout_ptr,
++                              wlr_output_ptr, &output_box);
++    _rect(&overview_ptr->backdrops, output_box, backdrop);
++
++    collect_t c = _workspaces(overview_ptr, wlr_output_ptr);
++    wlmtk_workspace_t *shown_ptr = wlmtk_desktop_get_shown_workspace(
++        desktop_ptr, wlr_output_ptr);
++    double position = wlmaker_dynamic_workspaces_position(
++        overview_ptr->dynamic_ptr, wlr_output_ptr);
++    for (int i = 0; 0 > position && i < c.size; ++i) {
++        if (c.workspaces[i] == shown_ptr) position = i;
++    }
++    int width = (int)lround(area.width * z);
++    int height = (int)lround(area.height * z);
++    double pitch = height + GAP_PX * p;
++    wlmtk_layer_t *background_layer_ptr = wlmtk_desktop_get_layer(
++        desktop_ptr, WLMTK_DESKTOP_LAYER_BACKGROUND);
++    struct wlr_scene_node *wallpaper_node_ptr =
++        wlmtk_layer_element(background_layer_ptr)->wlr_scene_node_ptr;
++
++    for (int i = 0; i < c.size; ++i) {
++        row_t row = {
++            .workspace_ptr = c.workspaces[i],
++            .wlr_output_ptr = wlr_output_ptr,
++            .area = area,
++            .card = {
++                .x = area.x + (area.width - width) / 2,
++                .y = area.y + (area.height - height) / 2 +
++                (int)lround((i - BS_MAX(0, position)) * pitch),
++                .width = width,
++                .height = height
++            },
++            .zoom = z
++        };
++        row.clip = (struct wlr_box){
++            area.x, row.card.y, area.width, row.card.height };
++        if (!wlr_box_intersection(&row.clip, &row.clip, &area) ||
++            !_reserve((void**)&overview_ptr->rows_ptr,
++                      &overview_ptr->rows_allocated,
++                      overview_ptr->rows + 1,
++                      sizeof(*overview_ptr->rows_ptr))) continue;
++        size_t index = overview_ptr->rows++;
++        overview_ptr->rows_ptr[index] = row;
++
++        struct wlr_box card;
++        if (wlr_box_intersection(&card, &row.card, &row.clip)) {
++            _rect(&overview_ptr->backdrops, card, base);
++            wlmaker_mirror_t *mirror_ptr = _wallpaper(overview_ptr);
++            if (NULL != mirror_ptr) {
++                wlmaker_mirror_update(
++                    mirror_ptr, wallpaper_node_ptr,
++                    row.card.x - area.x * z, row.card.y - area.y * z,
++                    z, z, &card);
++            }
++        }
++        if (row.workspace_ptr ==
++            wlmtk_desktop_get_current_workspace(desktop_ptr)) {
++            _outline(&overview_ptr->frames, row.card, border, &area);
++        }
++        _show_windows(overview_ptr, index,
++                      wlmtk_workspace_window_element(row.workspace_ptr));
++        _show_windows(overview_ptr, index,
++                      wlmtk_workspace_fullscreen_element(row.workspace_ptr));
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/** Returns the row at the point, or NULL. */
++static row_t *_row_at(wlmaker_overview_t *overview_ptr, double x, double y)
++{
++    for (size_t i = 0; i < overview_ptr->rows; ++i) {
++        row_t *row_ptr = &overview_ptr->rows_ptr[i];
++        if (wlr_box_contains_point(&row_ptr->clip, x, y)) return row_ptr;
++    }
++    return NULL;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Returns the window at the point, or NULL. */
++static hit_t *_hit_at(wlmaker_overview_t *overview_ptr, double x, double y)
++{
++    for (size_t i = overview_ptr->hits; 0 < i; --i) {
++        hit_t *hit_ptr = &overview_ptr->hits_ptr[i - 1];
++        if (wlr_box_contains_point(&hit_ptr->box, x, y)) return hit_ptr;
++    }
++    return NULL;
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Returns the row a new workspace would go before, for a drop between rows.
++ *
++ * @param overview_ptr
++ * @param x
++ * @param y
++ * @param wlr_output_ptr_ptr  Set to the output.
++ * @param before_ptr_ptr      Set to the workspace it goes before. NULL: At
++ *                            the end.
++ *
++ * @return Whether the point is between rows, where a workspace may be added.
++ */
++static bool _gap_at(
++    wlmaker_overview_t *overview_ptr,
++    double x,
++    double y,
++    struct wlr_output **wlr_output_ptr_ptr,
++    wlmtk_workspace_t **before_ptr_ptr)
++{
++    if (!wlmaker_dynamic_workspaces_active(overview_ptr->dynamic_ptr) ||
++        NULL != _row_at(overview_ptr, x, y)) return false;
++    *wlr_output_ptr_ptr = NULL;
++    *before_ptr_ptr = NULL;
++    int nearest = INT32_MAX;
++    for (size_t i = 0; i < overview_ptr->rows; ++i) {
++        row_t *row_ptr = &overview_ptr->rows_ptr[i];
++        if (!wlr_box_contains_point(&row_ptr->area, x, y)) continue;
++        *wlr_output_ptr_ptr = row_ptr->wlr_output_ptr;
++        int distance = row_ptr->card.y - (int)y;
++        if (0 < distance && distance < nearest) {
++            nearest = distance;
++            *before_ptr_ptr = row_ptr->workspace_ptr;
++        }
++    }
++    return NULL != *wlr_output_ptr_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Shows where the dragged window goes. */
++static void _show_drag(wlmaker_overview_t *overview_ptr)
++{
++    wlmtk_window_t *window_ptr = overview_ptr->window_ptr;
++    float color[4];
++    _color(_highlight(overview_ptr), 0.4, color);
++    double x = overview_ptr->x, y = overview_ptr->y;
++    row_t *row_ptr = _row_at(overview_ptr, x, y);
++    struct wlr_output *o;
++    wlmtk_workspace_t *before_ptr;
++    struct wlr_box box;
++    if (NULL != row_ptr) {
++        double ax, ay;
++        _from_card(row_ptr, x, y, &ax, &ay);
++        if (wlmaker_scroll_preview_drop(
++                overview_ptr->scroll_ptr, window_ptr,
++                row_ptr->workspace_ptr, row_ptr->wlr_output_ptr, ax, ay,
++                overview_ptr->column, &box)) {
++            box = _to_card(row_ptr, box);
++            if (wlr_box_intersection(&box, &box, &row_ptr->clip)) {
++                _rect(&overview_ptr->marks, box, color);
++            }
++        }
++    } else if (_gap_at(overview_ptr, x, y, &o, &before_ptr)) {
++        for (size_t i = 0; i < overview_ptr->rows; ++i) {
++            row_t *r = &overview_ptr->rows_ptr[i];
++            if (r->wlr_output_ptr != o) continue;
++            box = (struct wlr_box){
++                r->card.x, (int)y - BORDER_PX, r->card.width, 2 * BORDER_PX };
++            _color(_highlight(overview_ptr), 1.0, color);
++            _rect(&overview_ptr->marks, box, color);
++            break;
++        }
++    }
++
++    // The window follows the pointer, at the size it had.
++    struct wlr_box place = wlmtk_window_get_bounding_box(window_ptr);
++    struct wlr_output *own_ptr;
++    bool covered;
++    if (wlmaker_scroll_get_place(overview_ptr->scroll_ptr, window_ptr,
++                                 &box, &covered, &own_ptr) &&
++        wlmtk_window_is_fullscreen(window_ptr)) {
++        place.width = box.width;
++        place.height = box.height;
++    }
++    row_t drag = {
++        .area = place,
++        .card = place,
++        .zoom = overview_ptr->grab_zoom
++    };
++    double left = x - overview_ptr->grab_x, top = y - overview_ptr->grab_y;
++    _show_window(overview_ptr, window_ptr, &drag, place, &left, &top);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Updates what is shown, and advances the animation. */
++void _update(void *data_ptr)
++{
++    wlmaker_overview_t *overview_ptr = data_ptr;
++    overview_ptr->idle_source_ptr = NULL;
++    if (!overview_ptr->shown) return;
++    if (wlmtk_desktop_locked(overview_ptr->server_ptr->desktop_ptr) ||
++        !wlmaker_scroll_active(overview_ptr->scroll_ptr)) {
++        _hide(overview_ptr);
++        return;
++    }
++
++    bool moving = 0 != overview_ptr->start_nsec;
++    if (moving) {
++        double to = overview_ptr->open ? 1.0 : 0.0;
++        double done = (bs_mono_nsec() - overview_ptr->start_nsec) / 1e6 /
++            BS_MAX(1, overview_ptr->cfg_ptr->live.duration_ms);
++        if (0 >= overview_ptr->cfg_ptr->live.duration_ms || 1.0 <= done) {
++            overview_ptr->progress = to;
++            overview_ptr->start_nsec = 0;
++        } else {
++            overview_ptr->progress = to + (overview_ptr->from - to) *
++                pow(1.0 - done, 3);
++        }
++    }
++    if (!overview_ptr->open && 0 == overview_ptr->start_nsec &&
++        PRESS_NONE == overview_ptr->press) {
++        _hide(overview_ptr);
++        return;
++    }
++
++    overview_ptr->rows = 0;
++    overview_ptr->hits = 0;
++    overview_ptr->wallpapers = 0;
++    overview_ptr->top_mirror_node_ptr = NULL;
++    struct wlr_output_layout_output *lo_ptr;
++    wl_list_for_each(
++        lo_ptr, &overview_ptr->server_ptr->wlr_output_layout_ptr->outputs,
++        link) {
++        if (lo_ptr->output->enabled) _show_output(overview_ptr, lo_ptr->output);
++    }
++    if (PRESS_DRAG == overview_ptr->press) _show_drag(overview_ptr);
++    for (size_t i = overview_ptr->wallpapers;
++         i < overview_ptr->wallpapers_allocated &&
++             NULL != overview_ptr->wallpapers_ptr[i];
++         ++i) {
++        wlmaker_mirror_update(
++            overview_ptr->wallpapers_ptr[i], NULL, 0, 0, 1, 1, NULL);
++    }
++    _rects_end(&overview_ptr->backdrops);
++    _rects_end(&overview_ptr->frames);
++    _rects_end(&overview_ptr->marks);
++    _sweep(overview_ptr, false);
++
++    if (0 != overview_ptr->start_nsec) {
++        wl_list_for_each(
++            lo_ptr,
++            &overview_ptr->server_ptr->wlr_output_layout_ptr->outputs,
++            link) {
++            wlr_output_schedule_frame(lo_ptr->output);
++        }
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/** Puts the overview on the desktop, closed. */
++void _show(wlmaker_overview_t *overview_ptr)
++{
++    wlmtk_desktop_t *desktop_ptr = overview_ptr->server_ptr->desktop_ptr;
++    overview_ptr->shown = true;
++    overview_ptr->progress = 0;
++    wlmtk_desktop_set_overview(desktop_ptr, &overview_ptr->super_element);
++    wlmaker_scroll_set_overview(overview_ptr->scroll_ptr, true);
++    wlmaker_dynamic_workspaces_set_overview(overview_ptr->dynamic_ptr, true);
++
++    struct wlr_output_layout_output *lo_ptr;
++    wl_list_for_each(
++        lo_ptr, &overview_ptr->server_ptr->wlr_output_layout_ptr->outputs,
++        link) {
++        output_t *output_ptr = logged_calloc(1, sizeof(*output_ptr));
++        if (NULL == output_ptr) continue;
++        output_ptr->overview_ptr = overview_ptr;
++        output_ptr->wlr_output_ptr = lo_ptr->output;
++        wlmtk_util_connect_listener_signal(
++            &lo_ptr->output->events.frame,
++            &output_ptr->frame_listener,
++            _handle_frame);
++        bs_dllist_push_back(&overview_ptr->outputs, &output_ptr->dlnode);
++    }
++    wlmtk_desktop_events_t *e = wlmtk_desktop_events(desktop_ptr);
++    wlmtk_util_connect_listener_signal(
++        &e->window_unmapped,
++        &overview_ptr->window_unmapped_listener,
++        _handle_window_unmapped);
++    wlmtk_util_connect_listener_signal(
++        &e->workspace_changed,
++        &overview_ptr->workspace_changed_listener,
++        _handle_workspace_changed);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Takes the overview from the desktop: The windows are back. */
++void _hide(wlmaker_overview_t *overview_ptr)
++{
++    if (overview_ptr->open) {
++        wlmim_set_key_grab(
++            overview_ptr->server_ptr->input_manager_ptr, NULL, NULL);
++    }
++    _end_press(overview_ptr, true);
++    overview_ptr->shown = false;
++    overview_ptr->open = false;
++    overview_ptr->start_nsec = 0;
++    overview_ptr->progress = 0;
++    wlmtk_util_disconnect_listener(&overview_ptr->workspace_changed_listener);
++    wlmtk_util_disconnect_listener(&overview_ptr->window_unmapped_listener);
++    while (!bs_dllist_empty(&overview_ptr->outputs)) {
++        output_t *output_ptr = BS_CONTAINER_OF(
++            bs_dllist_pop_front(&overview_ptr->outputs), output_t, dlnode);
++        wlmtk_util_disconnect_listener(&output_ptr->frame_listener);
++        free(output_ptr);
++    }
++
++    _sweep(overview_ptr, true);
++    for (size_t i = 0; i < overview_ptr->wallpapers_allocated; ++i) {
++        wlmaker_mirror_destroy(overview_ptr->wallpapers_ptr[i]);
++    }
++    free(overview_ptr->wallpapers_ptr);
++    overview_ptr->wallpapers_ptr = NULL;
++    overview_ptr->wallpapers = overview_ptr->wallpapers_allocated = 0;
++    rects_t *kinds[] = {
++        &overview_ptr->backdrops, &overview_ptr->frames, &overview_ptr->marks
++    };
++    for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); ++i) {
++        free(kinds[i]->rects_ptr);
++        *kinds[i] = (rects_t){};
++    }
++    overview_ptr->rows = overview_ptr->hits = 0;
++
++    wlmtk_desktop_set_overview(overview_ptr->server_ptr->desktop_ptr, NULL);
++    wlmaker_dynamic_workspaces_set_overview(overview_ptr->dynamic_ptr, false);
++    wlmaker_scroll_set_overview(overview_ptr->scroll_ptr, false);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Switches to the workspace, and activates the window if given. */
++static void _go_to(
++    wlmaker_overview_t *overview_ptr,
++    wlmtk_workspace_t *workspace_ptr,
++    wlmtk_window_t *window_ptr)
++{
++    wlmtk_desktop_switch_to_workspace(
++        overview_ptr->server_ptr->desktop_ptr, workspace_ptr);
++    if (NULL == window_ptr) return;
++    wlmtk_workspace_activate_window(workspace_ptr, window_ptr);
++    wlmtk_workspace_raise_window(workspace_ptr, window_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Switches to the next workspace of the output, or the one before. */
++static void _step(
++    wlmaker_overview_t *overview_ptr,
++    struct wlr_output *wlr_output_ptr,
++    int by)
++{
++    wlmtk_desktop_t *desktop_ptr = overview_ptr->server_ptr->desktop_ptr;
++    if (NULL == wlr_output_ptr) return;
++    collect_t c = _workspaces(overview_ptr, wlr_output_ptr);
++    wlmtk_workspace_t *shown_ptr = wlmtk_desktop_get_shown_workspace(
++        desktop_ptr, wlr_output_ptr);
++    for (int i = 0; i < c.size; ++i) {
++        if (c.workspaces[i] != shown_ptr) continue;
++        int to = BS_MAX(0, BS_MIN(i + by, c.size - 1));
++        _go_to(overview_ptr, c.workspaces[to], NULL);
++        return;
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/** Moves the dragged window to where it was dropped. */
++static void _drop(wlmaker_overview_t *overview_ptr)
++{
++    wlmtk_window_t *window_ptr = overview_ptr->window_ptr;
++    double x = overview_ptr->x, y = overview_ptr->y;
++    row_t *row_ptr = _row_at(overview_ptr, x, y);
++    row_t row = {};
++    struct wlr_output *o;
++    wlmtk_workspace_t *before_ptr;
++    if (NULL != row_ptr) {
++        row = *row_ptr;
++    } else if (_gap_at(overview_ptr, x, y, &o, &before_ptr)) {
++        // In the area of the output: A row of it maps the position.
++        for (size_t i = 0; i < overview_ptr->rows; ++i) {
++            if (overview_ptr->rows_ptr[i].wlr_output_ptr == o) {
++                row = overview_ptr->rows_ptr[i];
++            }
++        }
++        row.workspace_ptr = wlmaker_dynamic_workspaces_insert_before(
++            overview_ptr->dynamic_ptr, o, before_ptr);
++        if (NULL == row.workspace_ptr) return;
++    } else {
++        return;
++    }
++
++    double ax, ay;
++    _from_card(&row, x, y, &ax, &ay);
++    struct wlr_box place;
++    bool covered;
++    if (wlmaker_scroll_get_place(
++            overview_ptr->scroll_ptr, window_ptr, &place, &covered, &o)) {
++        wlmaker_scroll_drop(overview_ptr->scroll_ptr, window_ptr,
++                            row.workspace_ptr, row.wlr_output_ptr, ax, ay,
++                            overview_ptr->column);
++        return;
++    }
++
++    // A floating window: Its top left corner where it was dropped.
++    if (wlmtk_window_get_workspace(window_ptr) != row.workspace_ptr) {
++        wlmtk_workspace_transfer_window(window_ptr, row.workspace_ptr);
++    }
++    struct wlr_box box = wlmtk_window_get_bounding_box(window_ptr);
++    int ex, ey;
++    wlmtk_element_get_position(wlmtk_window_element(window_ptr), &ex, &ey);
++    _from_card(&row, x - overview_ptr->grab_x, y - overview_ptr->grab_y,
++               &ax, &ay);
++    wlmtk_workspace_set_window_position(
++        row.workspace_ptr, window_ptr,
++        (int)lround(ax) + ex - box.x, (int)lround(ay) + ey - box.y);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Ends what the held button does. */
++void _end_press(wlmaker_overview_t *overview_ptr, bool cancelled)
++{
++    press_t press = overview_ptr->press;
++    overview_ptr->press = PRESS_NONE;
++    wlmtk_element_t *element_ptr = &overview_ptr->super_element;
++    if ((PRESS_DRAG == press || PRESS_STRIP == press) &&
++        NULL != element_ptr->parent_container_ptr) {
++        wlmtk_container_pointer_grab_release(
++            element_ptr->parent_container_ptr, element_ptr);
++    }
++    if (PRESS_STRIP == press) {
++        wlmaker_scroll_swipe_end(overview_ptr->scroll_ptr, 0);
++    } else if (PRESS_DRAG == press && !cancelled) {
++        _drop(overview_ptr);
++    }
++    overview_ptr->window_ptr = NULL;
++    wlmaker_overview_mark(overview_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** A click, where the button was pressed. */
++static void _click(wlmaker_overview_t *overview_ptr)
++{
++    double x = overview_ptr->press_x, y = overview_ptr->press_y;
++    hit_t *hit_ptr = _hit_at(overview_ptr, x, y);
++    row_t *row_ptr = _row_at(overview_ptr, x, y);
++    if (NULL != hit_ptr) {
++        _go_to(overview_ptr,
++               overview_ptr->rows_ptr[hit_ptr->row].workspace_ptr,
++               hit_ptr->window_ptr);
++    } else if (NULL != row_ptr) {
++        _go_to(overview_ptr, row_ptr->workspace_ptr, NULL);
++    }
++    wlmaker_overview_set(overview_ptr, false);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Keys while open: It has the keyboard. */
++bool _key(xkb_keysym_t keysym, uint32_t modifiers, void *ud_ptr)
++{
++    wlmaker_overview_t *overview_ptr = ud_ptr;
++    wlmim_t *im_ptr = overview_ptr->server_ptr->input_manager_ptr;
++    if (wlmtk_desktop_locked(overview_ptr->server_ptr->desktop_ptr)) {
++        _hide(overview_ptr);
++        return false;
++    }
++    if (0 != (modifiers &
++              (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO))) {
++        // The bindings work as usual; their keys do not reach the client.
++        wlmim_set_key_grab(im_ptr, NULL, NULL);
++        wlmim_process_key(im_ptr, keysym, modifiers);
++        if (overview_ptr->open && !wlmim_has_key_grab(im_ptr)) {
++            wlmim_set_key_grab(im_ptr, _key, overview_ptr);
++        }
++        return true;
++    }
++
++    struct wlr_output *o = wlmtk_workspace_get_wlr_output(
++        wlmtk_desktop_get_current_workspace(
++            overview_ptr->server_ptr->desktop_ptr));
++    if (NULL == o) {
++        o = wlmaker_server_get_output_at_cursor(overview_ptr->server_ptr);
++    }
++    switch (keysym) {
++    case XKB_KEY_Escape:
++        if (PRESS_DRAG == overview_ptr->press) {
++            _end_press(overview_ptr, true);
++            break;
++        }
++        // fall through
++    case XKB_KEY_Return:
++    case XKB_KEY_KP_Enter:
++    case XKB_KEY_space:
++        wlmaker_overview_set(overview_ptr, false);
++        break;
++    case XKB_KEY_Left:
++    case XKB_KEY_Right:
++        wlmaker_scroll_command(
++            overview_ptr->scroll_ptr, "focus",
++            XKB_KEY_Left == keysym ? "left" : "right");
++        break;
++    case XKB_KEY_Home:
++    case XKB_KEY_End:
++        wlmaker_scroll_command(
++            overview_ptr->scroll_ptr, "focus",
++            XKB_KEY_Home == keysym ? "first" : "last");
++        break;
++    case XKB_KEY_Up:
++    case XKB_KEY_Page_Up:
++        _step(overview_ptr, o, -1);
++        break;
++    case XKB_KEY_Down:
++    case XKB_KEY_Page_Down:
++        _step(overview_ptr, o, 1);
++        break;
++    default:
++        break;
++    }
++    wlmaker_overview_mark(overview_ptr);
++    return true;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements @ref wlmtk_element_vmt_t::create_scene_node. */
++struct wlr_scene_node *_element_create_scene_node(
++    wlmtk_element_t *element_ptr,
++    struct wlr_scene_tree *wlr_scene_tree_ptr)
++{
++    wlmaker_overview_t *overview_ptr = BS_CONTAINER_OF(
++        element_ptr, wlmaker_overview_t, super_element);
++    struct wlr_scene_tree *tree_ptr = wlr_scene_tree_create(
++        wlr_scene_tree_ptr);
++    if (NULL == tree_ptr) return NULL;
++    struct wlr_scene_tree **trees[] = {
++        &overview_ptr->backdrops.tree_ptr,
++        &overview_ptr->wallpaper_tree_ptr,
++        &overview_ptr->frames.tree_ptr,
++        &overview_ptr->windows_tree_ptr,
++        &overview_ptr->marks.tree_ptr,
++        &overview_ptr->drag_tree_ptr,
++    };
++    for (size_t i = 0; i < sizeof(trees) / sizeof(*trees); ++i) {
++        *trees[i] = wlr_scene_tree_create(tree_ptr);
++        if (NULL == *trees[i]) {
++            wlr_scene_node_destroy(&tree_ptr->node);
++            return NULL;
++        }
++    }
++    overview_ptr->tree_ptr = tree_ptr;
++    return &tree_ptr->node;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements @ref wlmtk_element_vmt_t::get_dimensions: All outputs. */
++void _element_get_dimensions(
++    wlmtk_element_t *element_ptr,
++    int *x1_ptr,
++    int *y1_ptr,
++    int *x2_ptr,
++    int *y2_ptr)
++{
++    wlmaker_overview_t *overview_ptr = BS_CONTAINER_OF(
++        element_ptr, wlmaker_overview_t, super_element);
++    struct wlr_box box;
++    wlr_output_layout_get_box(
++        overview_ptr->server_ptr->wlr_output_layout_ptr, NULL, &box);
++    if (NULL != x1_ptr) *x1_ptr = box.x;
++    if (NULL != y1_ptr) *y1_ptr = box.y;
++    if (NULL != x2_ptr) *x2_ptr = box.x + box.width;
++    if (NULL != y2_ptr) *y2_ptr = box.y + box.height;
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Implements @ref wlmtk_element_vmt_t::pointer_accepts_motion: Within the
++ * usable areas. The panels around them, as the Dock, stay usable.
++ */
++bool _element_pointer_accepts_motion(
++    wlmtk_element_t *element_ptr,
++    wlmtk_pointer_motion_event_t *motion_event_ptr)
++{
++    wlmaker_overview_t *overview_ptr = BS_CONTAINER_OF(
++        element_ptr, wlmaker_overview_t, super_element);
++    double x = motion_event_ptr->x, y = motion_event_ptr->y;
++    double dx = x - overview_ptr->x;
++    overview_ptr->x = x;
++    overview_ptr->y = y;
++
++    if (PRESS_CLICK == overview_ptr->press &&
++        DRAG_PX <= hypot(x - overview_ptr->press_x, y - overview_ptr->press_y)) {
++        hit_t *hit_ptr = _hit_at(
++            overview_ptr, overview_ptr->press_x, overview_ptr->press_y);
++        row_t *row_ptr = _row_at(
++            overview_ptr, overview_ptr->press_x, overview_ptr->press_y);
++        overview_ptr->press = PRESS_NONE;
++        if (BTN_LEFT == overview_ptr->button && NULL != hit_ptr) {
++            overview_ptr->press = PRESS_DRAG;
++            overview_ptr->window_ptr = hit_ptr->window_ptr;
++            overview_ptr->grab_x = overview_ptr->press_x - hit_ptr->box.x;
++            overview_ptr->grab_y = overview_ptr->press_y - hit_ptr->box.y;
++            overview_ptr->grab_zoom =
++                overview_ptr->rows_ptr[hit_ptr->row].zoom;
++        } else if (BTN_LEFT != overview_ptr->button && NULL != row_ptr) {
++            overview_ptr->press = PRESS_STRIP;
++            overview_ptr->strip_workspace_ptr = row_ptr->workspace_ptr;
++            overview_ptr->strip_output_ptr = row_ptr->wlr_output_ptr;
++            overview_ptr->strip_zoom = row_ptr->zoom;
++            dx = x - overview_ptr->press_x;
++        }
++        if (PRESS_NONE != overview_ptr->press &&
++            NULL != element_ptr->parent_container_ptr) {
++            wlmtk_container_pointer_grab(
++                element_ptr->parent_container_ptr, element_ptr);
++        }
++    }
++    if (PRESS_STRIP == overview_ptr->press) {
++        wlmaker_scroll_swipe(
++            overview_ptr->scroll_ptr, overview_ptr->strip_workspace_ptr,
++            overview_ptr->strip_output_ptr, -dx / overview_ptr->strip_zoom);
++    }
++    if (PRESS_DRAG == overview_ptr->press) wlmaker_overview_mark(overview_ptr);
++    if (PRESS_NONE != overview_ptr->press &&
++        PRESS_CLICK != overview_ptr->press) return true;
++
++    for (size_t i = 0; i < overview_ptr->rows; ++i) {
++        if (wlr_box_contains_point(&overview_ptr->rows_ptr[i].area, x, y)) {
++            if (NULL != motion_event_ptr->pointer_ptr) {
++                wlmtk_pointer_set_cursor(motion_event_ptr->pointer_ptr,
++                                         WLMTK_POINTER_CURSOR_DEFAULT);
++            }
++            return true;
++        }
++    }
++    return false;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements @ref wlmtk_element_vmt_t::pointer_button. */
++bool _element_pointer_button(
++    wlmtk_element_t *element_ptr,
++    const wlmtk_button_event_t *button_event_ptr)
++{
++    wlmaker_overview_t *overview_ptr = BS_CONTAINER_OF(
++        element_ptr, wlmaker_overview_t, super_element);
++    if (WLMTK_BUTTON_DOWN == button_event_ptr->type) {
++        if (PRESS_NONE != overview_ptr->press) return true;
++        overview_ptr->press = PRESS_CLICK;
++        overview_ptr->button = button_event_ptr->button;
++        overview_ptr->press_x = overview_ptr->x;
++        overview_ptr->press_y = overview_ptr->y;
++        overview_ptr->column =
++            0 != (button_event_ptr->keyboard_modifiers & WLR_MODIFIER_SHIFT);
++        return true;
++    }
++    if (WLMTK_BUTTON_UP != button_event_ptr->type ||
++        button_event_ptr->button != overview_ptr->button) return true;
++    if (PRESS_CLICK == overview_ptr->press) {
++        overview_ptr->press = PRESS_NONE;
++        if (BTN_LEFT == overview_ptr->button) _click(overview_ptr);
++        return true;
++    }
++    _end_press(overview_ptr, false);
++    return true;
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Implements @ref wlmtk_element_vmt_t::pointer_axis: The wheel switches
++ * workspaces; sideways, or with Shift, it moves through the columns.
++ */
++bool _element_pointer_axis(
++    wlmtk_element_t *element_ptr,
++    struct wlr_pointer_axis_event *wlr_pointer_axis_event_ptr)
++{
++    wlmaker_overview_t *overview_ptr = BS_CONTAINER_OF(
++        element_ptr, wlmaker_overview_t, super_element);
++    struct wlr_pointer_axis_event *e = wlr_pointer_axis_event_ptr;
++    struct wlr_keyboard *keyboard_ptr = wlr_seat_get_keyboard(
++        overview_ptr->server_ptr->wlr_seat_ptr);
++    bool shift = NULL != keyboard_ptr &&
++        0 != (wlr_keyboard_get_modifiers(keyboard_ptr) & WLR_MODIFIER_SHIFT);
++    int axis = WL_POINTER_AXIS_HORIZONTAL_SCROLL == e->orientation || shift;
++    overview_ptr->axis[axis] += 0 != e->delta_discrete ?
++        e->delta_discrete / 120.0 : e->delta / AXIS_STEP_PX;
++    double steps = trunc(overview_ptr->axis[axis]);
++    if (0 == steps) return true;
++    overview_ptr->axis[axis] -= steps;
++
++    row_t *row_ptr = _row_at(overview_ptr, overview_ptr->x, overview_ptr->y);
++    for (int i = 0; i < fabs(steps); ++i) {
++        if (axis) {
++            wlmaker_scroll_command(
++                overview_ptr->scroll_ptr, "focus", 0 < steps ? "right" : "left");
++        } else {
++            _step(overview_ptr,
++                  NULL != row_ptr ? row_ptr->wlr_output_ptr :
++                  wlmaker_server_get_output_at_cursor(overview_ptr->server_ptr),
++                  0 < steps ? 1 : -1);
++        }
++    }
++    wlmaker_overview_mark(overview_ptr);
++    return true;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements @ref wlmtk_element_vmt_t::pointer_grab_cancel. */
++void _element_pointer_grab_cancel(wlmtk_element_t *element_ptr)
++{
++    wlmaker_overview_t *overview_ptr = BS_CONTAINER_OF(
++        element_ptr, wlmaker_overview_t, super_element);
++    if (PRESS_STRIP == overview_ptr->press) {
++        wlmaker_scroll_swipe_end(overview_ptr->scroll_ptr, 0);
++    }
++    overview_ptr->press = PRESS_NONE;
++    overview_ptr->window_ptr = NULL;
++    wlmaker_overview_mark(overview_ptr);
++}
++
++/* == Handlers ============================================================= */
++
++/* ------------------------------------------------------------------------- */
++/** Handles the output's `frame`: Animations of the overview and the strips. */
++void _handle_frame(struct wl_listener *listener_ptr, __UNUSED__ void *data_ptr)
++{
++    output_t *output_ptr = BS_CONTAINER_OF(
++        listener_ptr, output_t, frame_listener);
++    wlmaker_overview_mark(output_ptr->overview_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Handles @ref wlmtk_desktop_events_t::window_unmapped. */
++void _handle_window_unmapped(struct wl_listener *listener_ptr, void *data_ptr)
++{
++    wlmaker_overview_t *overview_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmaker_overview_t, window_unmapped_listener);
++    if (data_ptr == overview_ptr->window_ptr) {
++        _end_press(overview_ptr, true);
++    }
++    wlmaker_overview_mark(overview_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Handles @ref wlmtk_desktop_events_t::workspace_changed. */
++void _handle_workspace_changed(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    wlmaker_overview_t *overview_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmaker_overview_t, workspace_changed_listener);
++    wlmaker_overview_mark(overview_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Handles the cursor's motion: The top left corner opens the overview. */
++void _handle_cursor_position_updated(
++    struct wl_listener *listener_ptr,
++    void *data_ptr)
++{
++    wlmaker_overview_t *overview_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmaker_overview_t, cursor_listener);
++    struct wlr_cursor *cursor_ptr = data_ptr;
++    if (!overview_ptr->cfg_ptr->live.hot_corner) return;
++    struct wlr_output *o = wlr_output_layout_output_at(
++        overview_ptr->server_ptr->wlr_output_layout_ptr,
++        cursor_ptr->x, cursor_ptr->y);
++    if (NULL == o) return;
++    struct wlr_box box;
++    wlr_output_layout_get_box(
++        overview_ptr->server_ptr->wlr_output_layout_ptr, o, &box);
++    if (cursor_ptr->x >= box.x + 1 || cursor_ptr->y >= box.y + 1) {
++        overview_ptr->hot_corner_armed = true;
++        return;
++    }
++    if (!overview_ptr->hot_corner_armed ||
++        0 < overview_ptr->server_ptr->wlr_seat_ptr->pointer_state.button_count) {
++        return;
++    }
++    wlmtk_workspace_t *workspace_ptr = wlmtk_desktop_get_shown_workspace(
++        overview_ptr->server_ptr->desktop_ptr, o);
++    wlmtk_window_t *window_ptr = NULL != workspace_ptr ?
++        wlmtk_workspace_get_activated_window(workspace_ptr) : NULL;
++    if (NULL != window_ptr && wlmtk_window_is_fullscreen(window_ptr)) return;
++    overview_ptr->hot_corner_armed = false;
++    wlmaker_overview_set(overview_ptr, !overview_ptr->open);
++}
++
++#endif  // WLMAKER_HAVE_ZONES
++
++/* == End of overview.c ==================================================== */
+diff --git a/src/overview.h b/src/overview.h
+new file mode 100644
+index 0000000..c36d2ca
+--- /dev/null
++++ b/src/overview.h
+@@ -0,0 +1,104 @@
++/* ========================================================================= */
++/**
++ * @file overview.h
++ *
++ * What a swipe on a touchpad (or a drag with the middle button) moves in the
++ * scrolling mode: sideways the strip, up and down the workspaces.
++ *
++ * @copyright
++ * Copyright (c) 2026 Big WindowMaker
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#ifndef __WLMAKER_OVERVIEW_H__
++#define __WLMAKER_OVERVIEW_H__
++
++#include <stdbool.h>
++
++#include "dynamic_workspaces.h"
++#include "scroll.h"
++#include "server.h"
++#include "wz-config.h"
++#include "wz-theme.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif  // __cplusplus
++
++/**
++ * Forward declaration: The overview of the scrolling. It shows the workspaces
++ * of each output one below the other, zoomed out, with their windows: Drawn
++ * from the windows' own buffers, as they update.
++ */
++typedef struct _wlmaker_overview_t wlmaker_overview_t;
++
++/**
++ * Creates the overview, closed.
++ *
++ * @param server_ptr
++ * @param cfg_ptr             Configuration. Must outlive it, as the others.
++ * @param theme_ptr           For the color of the highlight.
++ * @param scroll_ptr
++ * @param dynamic_ptr
++ *
++ * @return NULL on error.
++ */
++wlmaker_overview_t *wlmaker_overview_create(
++    wlmaker_server_t *server_ptr,
++    const wz_config *cfg_ptr,
++    const wz_theme *theme_ptr,
++    wlmaker_scroll_t *scroll_ptr,
++    wlmaker_dynamic_workspaces_t *dynamic_ptr);
++
++/** Destroys the overview. */
++void wlmaker_overview_destroy(wlmaker_overview_t *overview_ptr);
++
++/**
++ * Opens or closes the overview, animated. It opens only while the scrolling
++ * is active and the overview enabled.
++ *
++ * @return Whether it is open, or opening, then.
++ */
++bool wlmaker_overview_set(wlmaker_overview_t *overview_ptr, bool open);
++
++/** @return Whether the overview is open, or opening. */
++bool wlmaker_overview_is_open(const wlmaker_overview_t *overview_ptr);
++
++/** Closes the overview at once, if open. */
++void wlmaker_overview_close(wlmaker_overview_t *overview_ptr);
++
++/**
++ * The overview follows a gesture, opening if closed.
++ *
++ * @param overview_ptr
++ * @param delta               Change of the progress: 1 is from closed to open.
++ */
++void wlmaker_overview_drag(wlmaker_overview_t *overview_ptr, double delta);
++
++/**
++ * The gesture ended: Opens or closes, whichever is nearer.
++ *
++ * @param overview_ptr
++ * @param delta               Change of the progress that the speed adds.
++ */
++void wlmaker_overview_drag_end(wlmaker_overview_t *overview_ptr, double delta);
++
++/** What the overview shows changed: It is drawn again, if open. */
++void wlmaker_overview_mark(wlmaker_overview_t *overview_ptr);
++
++#ifdef __cplusplus
++}  // extern "C"
++#endif  // __cplusplus
++
++#endif  // __WLMAKER_OVERVIEW_H__
++/* == End of overview.h ==================================================== */
+diff --git a/src/scroll.c b/src/scroll.c
+index 8425430..61199c7 100644
+--- a/src/scroll.c
++++ b/src/scroll.c
+@@ -68,6 +68,8 @@ struct _wlmaker_scroll_t {
+     bool                      transferring;
+     /** The focus changes by a command, not by the pointer. */
+     bool                      commanding;
++    /** The overview shows the windows: They are not clipped. */
++    bool                      overview;
+ 
+     /** All windows: @ref scroll_window_t::dlnode. */
+     bs_dllist_t               windows;
+@@ -249,6 +251,22 @@ static void _strip_arrange(strip_t *strip_ptr, bool animate);
+ static void _strip_settle(strip_t *strip_ptr);
+ static void _strip_start(strip_t *strip_ptr, struct wlr_output *wlr_output_ptr);
+ static void _strip_stop(strip_t *strip_ptr);
++static double _strip_progress(const strip_t *strip_ptr);
++static void _strip_show(
++    strip_t *strip_ptr,
++    const struct wlr_box *area_ptr,
++    double done,
++    bool settled);
++static bool _send_column(
++    strip_t *from_ptr,
++    int col,
++    strip_t *to_ptr,
++    int at,
++    bool activate);
++static bool _strip_set_area(
++    strip_t *strip_ptr,
++    const wz_scroll_params *p_ptr,
++    int area_width);
+ static void _strip_activate(strip_t *strip_ptr);
+ static strip_t *_strip_of_active_window(wlmaker_scroll_t *scroll_ptr);
+ 
+@@ -456,6 +474,140 @@ static void _drop(
+     wz_scroll_move_to(s_ptr, id, col);
+ }
+ 
++/** Returns where a column goes that is dropped at the position. */
++static int _drop_column_at(
++    const wz_scroll *s_ptr,
++    const wz_view_ctx *ctx_ptr,
++    double view,
++    long id,
++    double x,
++    double y)
++{
++    int col, row;
++    bool inside = wz_view_drop(
++        s_ptr, ctx_ptr, view, (int)x, (int)y, id, &col, &row);
++    return inside ? col + 1 : col;
++}
++
++/** Moves the column of the window within the strip, before that at `at`. */
++static void _move_column_before(wz_scroll *s_ptr, long id, int at)
++{
++    int from = wz_scroll_find(s_ptr, id, NULL);
++    wz_scroll_activate(s_ptr, id);
++    wz_scroll_move_column(s_ptr, from < at ? at - 1 : at);
++}
++
++/** What the strip activates is next in line for the workspace's focus. */
++static void _raise_next(strip_t *strip_ptr)
++{
++    scroll_window_t *next_ptr =
++        (scroll_window_t*)(intptr_t)wz_scroll_active_id(&strip_ptr->s);
++    if (NULL == next_ptr) return;
++    wlmtk_workspace_raise_window(
++        strip_ptr->workspace_ptr, next_ptr->window_ptr);
++}
++
++/**
++ * Returns the place the window takes if dropped at the position, or an empty
++ * rectangle if out of memory.
++ *
++ * @param w
++ * @param strip_ptr
++ * @param ctx_ptr
++ * @param x                   Layout coordinates.
++ * @param y
++ * @param column              Whether its whole column is dropped.
++ */
++static wz_rect _preview_drop(
++    const scroll_window_t *w,
++    const strip_t *strip_ptr,
++    const wz_view_ctx *ctx_ptr,
++    double x,
++    double y,
++    bool column)
++{
++    wz_rect rect = {};
++    long id = (long)(intptr_t)w;
++    wz_scroll to, from;
++    wz_scroll_init(&to);
++    wz_scroll_init(&from);
++    if (!wz_scroll_copy(&to, &strip_ptr->s)) return rect;
++    int at = _drop_column_at(&to, ctx_ptr, strip_ptr->view, id, x, y);
++    bool dropped = true;
++    if (!column) {
++        _drop(&to, ctx_ptr, strip_ptr->view, id, w->rect.w, x, y);
++    } else if (w->strip_ptr == strip_ptr) {
++        _move_column_before(&to, id, at);
++    } else {
++        dropped = wz_scroll_copy(&from, &w->strip_ptr->s) &&
++            wz_scroll_send_column(
++                &to, at, &from, wz_scroll_find(&from, id, NULL));
++    }
++    int n = wz_scroll_count(&to);
++    wz_view_item *items_ptr = dropped ?
++        logged_calloc(n, sizeof(*items_ptr)) : NULL;
++    if (NULL != items_ptr) {
++        n = wz_view_place(&to, ctx_ptr, strip_ptr->view, items_ptr, n);
++        for (int i = 0; i < n; ++i) {
++            if (items_ptr[i].id == id) rect = items_ptr[i].r;
++        }
++        free(items_ptr);
++    }
++    wz_scroll_free(&from);
++    wz_scroll_free(&to);
++    return rect;
++}
++
++/** Moves the window (or its column) to the strip, see @ref _preview_drop. */
++static void _drop_into(
++    scroll_window_t *w,
++    strip_t *to_ptr,
++    struct wlr_output *wlr_output_ptr,
++    double x,
++    double y,
++    bool column)
++{
++    wlmaker_scroll_t *scroll_ptr = w->scroll_ptr;
++    strip_t *from_ptr = w->strip_ptr;
++    long id = (long)(intptr_t)w;
++    wz_view_ctx ctx = _strip_ctx(to_ptr, wlr_output_ptr);
++    if (0 == to_ptr->area_width) {
++        _strip_set_area(to_ptr, ctx.p, ctx.area.w);
++    }
++    wlmtk_window_t *moved[WZ_SCROLL_MAX_ROWS] = { w->window_ptr };
++    int n = 1;
++    if (column) {
++        int from = wz_scroll_find(&from_ptr->s, id, NULL);
++        int at = _drop_column_at(&to_ptr->s, &ctx, to_ptr->view, id, x, y);
++        n = from_ptr->s.col[from].n;
++        for (int r = 0; r < n; ++r) {
++            moved[r] = ((scroll_window_t*)(intptr_t)
++                        from_ptr->s.col[from].id[r])->window_ptr;
++        }
++        if (from_ptr == to_ptr) {
++            _move_column_before(&to_ptr->s, id, at);
++        } else if (!_send_column(from_ptr, from, to_ptr, at, true)) {
++            return;
++        }
++        from_ptr->keep_view = false;
++    } else {
++        int width = w->rect.w;
++        if (from_ptr != to_ptr) _window_take_out(w, false);
++        _drop(&to_ptr->s, &ctx, to_ptr->view, id, width, x, y);
++        w->strip_ptr = to_ptr;
++    }
++    if (from_ptr->workspace_ptr != to_ptr->workspace_ptr) {
++        _raise_next(from_ptr);
++        scroll_ptr->transferring = true;
++        for (int r = 0; r < n; ++r) {
++            wlmtk_workspace_transfer_window(moved[r], to_ptr->workspace_ptr);
++        }
++        scroll_ptr->transferring = false;
++    }
++    to_ptr->keep_view = false;
++    wlmaker_scroll_mark(scroll_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ struct wlr_output *wlmaker_scroll_drag_motion(
+     wlmaker_scroll_t *scroll_ptr,
+@@ -495,23 +647,7 @@ struct wlr_output *wlmaker_scroll_drag_motion(
+     }
+     strip_ptr->edge_speed = speed;
+ 
+-    wz_scroll preview;
+-    wz_scroll_init(&preview);
+-    wz_rect rect = {};
+-    if (wz_scroll_copy(&preview, &strip_ptr->s)) {
+-        _drop(&preview, &ctx, strip_ptr->view, (long)(intptr_t)w,
+-              w->rect.w, x, y);
+-        int n = wz_scroll_count(&preview);
+-        wz_view_item *items_ptr = logged_calloc(n, sizeof(*items_ptr));
+-        if (NULL != items_ptr) {
+-            n = wz_view_place(&preview, &ctx, strip_ptr->view, items_ptr, n);
+-            for (int i = 0; i < n; ++i) {
+-                if (items_ptr[i].id == (long)(intptr_t)w) rect = items_ptr[i].r;
+-            }
+-            free(items_ptr);
+-        }
+-    }
+-    wz_scroll_free(&preview);
++    wz_rect rect = _preview_drop(w, strip_ptr, &ctx, x, y, false);
+     struct wlr_box box = { rect.x, rect.y, rect.w, rect.h };
+     struct wlr_box area = { ctx.area.x, ctx.area.y, ctx.area.w, ctx.area.h };
+     if (!wlr_box_intersection(&box, &box, &area)) return NULL;
+@@ -542,36 +678,22 @@ void wlmaker_scroll_drag_end(
+     struct wlr_output *o = NULL != to_ptr ? _strip_output(to_ptr) : NULL;
+     if (cancelled || NULL == o) return;
+ 
+-    int width = w->rect.w;
+-    strip_t *from_ptr = w->strip_ptr;
+-    if (from_ptr != to_ptr) {
+-        _window_take_out(w, false);
+-        if (from_ptr->workspace_ptr != to_ptr->workspace_ptr) {
+-            scroll_ptr->transferring = true;
+-            wlmtk_workspace_transfer_window(
+-                w->window_ptr, to_ptr->workspace_ptr);
+-            scroll_ptr->transferring = false;
+-        }
+-        w->strip_ptr = to_ptr;
+-    }
+-    wz_view_ctx ctx = _strip_ctx(to_ptr, o);
+-    _drop(&to_ptr->s, &ctx, to_ptr->view, (long)(intptr_t)w, width, x, y);
+-    to_ptr->keep_view = false;
++    _drop_into(w, to_ptr, o, x, y, false);
+     _strip_activate(to_ptr);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+ void wlmaker_scroll_swipe(
+     wlmaker_scroll_t *scroll_ptr,
++    wlmtk_workspace_t *workspace_ptr,
+     struct wlr_output *wlr_output_ptr,
+     double by)
+ {
+     strip_t *strip_ptr = scroll_ptr->swipe_strip_ptr;
+     if (NULL == strip_ptr) {
+-        wlmtk_workspace_t *ws_ptr = wlmtk_desktop_get_shown_workspace(
+-            scroll_ptr->server_ptr->desktop_ptr, wlr_output_ptr);
+-        if (!scroll_ptr->active || NULL == ws_ptr) return;
+-        strip_ptr = _strip(scroll_ptr, ws_ptr, wlr_output_ptr, false);
++        if (!scroll_ptr->active || NULL == workspace_ptr) return;
++        strip_ptr = _strip(
++            scroll_ptr, workspace_ptr, wlr_output_ptr, false);
+         if (NULL == strip_ptr || 0 == strip_ptr->s.ncol) return;
+         scroll_ptr->swipe_strip_ptr = strip_ptr;
+         // Takes over where an animation has the windows.
+@@ -622,6 +744,81 @@ void wlmaker_scroll_swipe_end(wlmaker_scroll_t *scroll_ptr, double speed)
+     wlmaker_scroll_mark(scroll_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++void wlmaker_scroll_set_overview(wlmaker_scroll_t *scroll_ptr, bool overview)
++{
++    scroll_ptr->overview = overview;
++    for (bs_dllist_node_t *n = scroll_ptr->strips.head_ptr;
++         NULL != n;
++         n = n->next_ptr) {
++        strip_t *strip_ptr = BS_CONTAINER_OF(n, strip_t, dlnode);
++        struct wlr_output *o = _strip_output(strip_ptr);
++        if (NULL == o) continue;
++        struct wlr_box area = wlmtk_desktop_get_usable_area(
++            scroll_ptr->server_ptr->desktop_ptr, o);
++        double done = _strip_progress(strip_ptr);
++        _strip_show(strip_ptr, &area, done, 1.0 <= done);
++    }
++    wlmaker_scroll_mark(scroll_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++bool wlmaker_scroll_get_place(
++    wlmaker_scroll_t *scroll_ptr,
++    wlmtk_window_t *window_ptr,
++    struct wlr_box *box_ptr,
++    bool *covered_ptr,
++    struct wlr_output **wlr_output_ptr_ptr)
++{
++    const scroll_window_t *w = _window(scroll_ptr, window_ptr, false);
++    if (NULL == w || NULL == w->strip_ptr || !w->placed) return false;
++    *box_ptr = (struct wlr_box){ w->x, w->y, w->rect.w, w->rect.h };
++    *covered_ptr = w->covered;
++    *wlr_output_ptr_ptr = _strip_output(w->strip_ptr);
++    return true;
++}
++
++/* ------------------------------------------------------------------------- */
++bool wlmaker_scroll_preview_drop(
++    wlmaker_scroll_t *scroll_ptr,
++    wlmtk_window_t *window_ptr,
++    wlmtk_workspace_t *workspace_ptr,
++    struct wlr_output *wlr_output_ptr,
++    double x,
++    double y,
++    bool column,
++    struct wlr_box *box_ptr)
++{
++    const scroll_window_t *w = _window(scroll_ptr, window_ptr, false);
++    if (NULL == w || NULL == w->strip_ptr) return false;
++    const strip_t *strip_ptr = _strip(
++        scroll_ptr, workspace_ptr, wlr_output_ptr, true);
++    if (NULL == strip_ptr) return false;
++    wz_view_ctx ctx = _strip_ctx(strip_ptr, wlr_output_ptr);
++    wz_rect r = _preview_drop(w, strip_ptr, &ctx, x, y, column);
++    *box_ptr = (struct wlr_box){ r.x, r.y, r.w, r.h };
++    return 0 < r.w;
++}
++
++/* ------------------------------------------------------------------------- */
++bool wlmaker_scroll_drop(
++    wlmaker_scroll_t *scroll_ptr,
++    wlmtk_window_t *window_ptr,
++    wlmtk_workspace_t *workspace_ptr,
++    struct wlr_output *wlr_output_ptr,
++    double x,
++    double y,
++    bool column)
++{
++    scroll_window_t *w = _window(scroll_ptr, window_ptr, false);
++    if (NULL == w || NULL == w->strip_ptr) return false;
++    strip_t *strip_ptr = _strip(
++        scroll_ptr, workspace_ptr, wlr_output_ptr, true);
++    if (NULL == strip_ptr) return false;
++    _drop_into(w, strip_ptr, wlr_output_ptr, x, y, column);
++    return true;
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmaker_scroll_resized(
+     wlmaker_scroll_t *scroll_ptr,
+@@ -1057,6 +1254,10 @@ void _window_show(
+     w->x = x;
+     w->y = y;
+ 
++    if (w->scroll_ptr->overview) {
++        wlmtk_element_set_clip(element_ptr, w->covered ? &nothing : NULL);
++        return;
++    }
+     if (wlmtk_window_is_fullscreen(window_ptr)) {
+         bool active = wz_scroll_active_id(&w->strip_ptr->s) ==
+             (long)(intptr_t)w;
+@@ -1271,7 +1472,7 @@ static int _scaled_width(
+ 
+ /* ------------------------------------------------------------------------- */
+ /** Adapts the column widths to the area and the gaps. @return If changed. */
+-static bool _strip_set_area(
++bool _strip_set_area(
+     strip_t *strip_ptr,
+     const wz_scroll_params *p_ptr,
+     int area_width)
+@@ -1348,6 +1549,17 @@ void _strip_stop(strip_t *strip_ptr)
+     wlmtk_util_disconnect_listener(&strip_ptr->frame_listener);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Returns how far the animation is, from 0 to 1. */
++double _strip_progress(const strip_t *strip_ptr)
++{
++    if (NULL == strip_ptr->clock_output_ptr ||
++        strip_ptr == strip_ptr->scroll_ptr->swipe_strip_ptr ||
++        0 != strip_ptr->edge_speed) return 1.0;
++    double elapsed = bs_mono_nsec() / 1e6 - strip_ptr->start_msec;
++    return BS_MIN(1.0, elapsed / BS_MAX(1.0, strip_ptr->duration_msec));
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Shows the windows of the strip.
+@@ -1357,7 +1569,7 @@ void _strip_stop(strip_t *strip_ptr)
+  * @param done                Progress of the animation, from 0 to 1.
+  * @param settled             Whether they stay where they are then.
+  */
+-static void _strip_show(
++void _strip_show(
+     strip_t *strip_ptr,
+     const struct wlr_box *area_ptr,
+     double done,
+@@ -1594,7 +1806,7 @@ strip_t *_strip_of_active_window(wlmaker_scroll_t *scroll_ptr)
+  *
+  * @return false if out of memory.
+  */
+-static bool _send_column(
++bool _send_column(
+     strip_t *from_ptr,
+     int col,
+     strip_t *to_ptr,
+@@ -1735,13 +1947,7 @@ bool wlmaker_scroll_send(
+     to_ptr->keep_view = false;
+ 
+     if (from_ptr->workspace_ptr != workspace_ptr) {
+-        // What the strip left behind activates is next in line for the focus.
+-        scroll_window_t *next_ptr =
+-            (scroll_window_t*)(intptr_t)wz_scroll_active_id(s);
+-        if (NULL != next_ptr) {
+-            wlmtk_workspace_raise_window(
+-                from_ptr->workspace_ptr, next_ptr->window_ptr);
+-        }
++        _raise_next(from_ptr);
+         scroll_ptr->transferring = true;
+         for (int i = 1; i <= c.n; ++i) {
+             // The active one comes last, and so to the top.
+@@ -1971,6 +2177,7 @@ void _relayout(void *ud_ptr)
+     wlmtk_desktop_for_each_workspace(
+         desktop_ptr, _raise_floating, scroll_ptr);
+     scroll_ptr->entering = false;
++    scroll_ptr->owner.arranged(scroll_ptr->owner.ud_ptr);
+ }
+ 
+ /* == Handlers ============================================================= */
+@@ -2106,14 +2313,14 @@ void _handle_frame(struct wl_listener *listener_ptr, __UNUSED__ void *data_ptr)
+         return;
+     }
+ 
+-    double elapsed = now - strip_ptr->start_msec;
+-    if (elapsed >= strip_ptr->duration_msec) {
++    double done = _strip_progress(strip_ptr);
++    if (1.0 <= done) {
+         _strip_settle(strip_ptr);
+         return;
+     }
+     struct wlr_box area = wlmtk_desktop_get_usable_area(
+         scroll_ptr->server_ptr->desktop_ptr, o);
+-    _strip_show(strip_ptr, &area, elapsed / strip_ptr->duration_msec, false);
++    _strip_show(strip_ptr, &area, done, false);
+     wlr_output_schedule_frame(o);
+ }
+ 
+diff --git a/src/scroll.h b/src/scroll.h
+index bd6344c..eb37fb5 100644
+--- a/src/scroll.h
++++ b/src/scroll.h
+@@ -53,6 +53,8 @@ typedef struct {
+     void (*entered)(void *ud_ptr, wlmtk_window_t *window_ptr);
+     /** The window left the strips. `restore`: Put it back as it was. */
+     void (*left)(void *ud_ptr, wlmtk_window_t *window_ptr, bool restore);
++    /** Called once the strips were laid out. */
++    void (*arranged)(void *ud_ptr);
+ } wlmaker_scroll_owner_t;
+ 
+ /** Outcome of @ref wlmaker_scroll_command. */
+@@ -170,15 +172,17 @@ void wlmaker_scroll_drag_end(
+     bool cancelled);
+ 
+ /**
+- * The strip shown on the output follows a swipe.
++ * The strip follows a swipe.
+  *
+  * @param scroll_ptr
++ * @param workspace_ptr
+  * @param wlr_output_ptr
+  * @param by                  How far to scroll, in pixels. Positive: Towards
+  *                            the last column.
+  */
+ void wlmaker_scroll_swipe(
+     wlmaker_scroll_t *scroll_ptr,
++    wlmtk_workspace_t *workspace_ptr,
+     struct wlr_output *wlr_output_ptr,
+     double by);
+ 
+@@ -191,6 +195,67 @@ void wlmaker_scroll_swipe(
+  */
+ void wlmaker_scroll_swipe_end(wlmaker_scroll_t *scroll_ptr, double speed);
+ 
++/**
++ * While the overview shows the windows, they are not clipped, and their
++ * elements stay where they are. See @ref wlmaker_scroll_get_place.
++ */
++void wlmaker_scroll_set_overview(wlmaker_scroll_t *scroll_ptr, bool overview);
++
++/**
++ * @param scroll_ptr
++ * @param window_ptr
++ * @param box_ptr             Where the strip has it at this time, also during
++ *                            animations, and out of view.
++ * @param covered_ptr         Whether it is behind another tab.
++ * @param wlr_output_ptr_ptr  The output of the strip. NULL if it is gone.
++ *
++ * @return Whether the window is in a strip.
++ */
++bool wlmaker_scroll_get_place(
++    wlmaker_scroll_t *scroll_ptr,
++    wlmtk_window_t *window_ptr,
++    struct wlr_box *box_ptr,
++    bool *covered_ptr,
++    struct wlr_output **wlr_output_ptr_ptr);
++
++/**
++ * @param scroll_ptr
++ * @param window_ptr          A window of any strip.
++ * @param workspace_ptr
++ * @param wlr_output_ptr
++ * @param x                   Layout coordinates.
++ * @param y
++ * @param column              Whether its whole column is dropped.
++ * @param box_ptr             Set to the place @ref wlmaker_scroll_drop gives
++ *                            the window.
++ *
++ * @return false if the window is in no strip, or on error.
++ */
++bool wlmaker_scroll_preview_drop(
++    wlmaker_scroll_t *scroll_ptr,
++    wlmtk_window_t *window_ptr,
++    wlmtk_workspace_t *workspace_ptr,
++    struct wlr_output *wlr_output_ptr,
++    double x,
++    double y,
++    bool column,
++    struct wlr_box *box_ptr);
++
++/**
++ * Moves the window to the position in the strip of a workspace. The focus
++ * stays with the workspace it left.
++ *
++ * @return false if the window is in no strip, or on error.
++ */
++bool wlmaker_scroll_drop(
++    wlmaker_scroll_t *scroll_ptr,
++    wlmtk_window_t *window_ptr,
++    wlmtk_workspace_t *workspace_ptr,
++    struct wlr_output *wlr_output_ptr,
++    double x,
++    double y,
++    bool column);
++
+ /** The user resized the window: Its column takes the size. */
+ void wlmaker_scroll_resized(
+     wlmaker_scroll_t *scroll_ptr,
+diff --git a/src/swipe.c b/src/swipe.c
+index 3dd5638..eb6ee64 100644
+--- a/src/swipe.c
++++ b/src/swipe.c
+@@ -51,6 +51,12 @@ typedef enum {
+     SWIPE_STRIP,
+     /** The workspaces. */
+     SWIPE_WORKSPACES,
++    /** The overview: Its fingers are taken, it may not open sideways. */
++    SWIPE_OVERVIEW_PENDING,
++    /** The overview. */
++    SWIPE_OVERVIEW,
++    /** Nothing, until the fingers leave. */
++    SWIPE_NOTHING,
+ } swipe_target_t;
+ 
+ /** State of a swipe. */
+@@ -63,6 +69,8 @@ struct _wlmaker_swipe_t {
+     wlmaker_scroll_t          *scroll_ptr;
+     /** The workspaces that come and go. */
+     wlmaker_dynamic_workspaces_t *dynamic_ptr;
++    /** The overview. */
++    wlmaker_overview_t        *overview_ptr;
+ 
+     /** The output it began on. Only valid while it is in the layout. */
+     struct wlr_output         *wlr_output_ptr;
+@@ -83,6 +91,7 @@ struct _wlmaker_swipe_t {
+ static bool _has_output(const wlmaker_swipe_t *swipe_ptr);
+ static double _factor(const wlmaker_swipe_t *swipe_ptr);
+ static double _workspaces_per_pixel(const wlmaker_swipe_t *swipe_ptr);
++static double _overview_per_pixel(const wlmaker_swipe_t *swipe_ptr);
+ static bool _begin(wlmaker_swipe_t *swipe_ptr, const wlmim_swipe_t *event_ptr);
+ static void _update(
+     wlmaker_swipe_t *swipe_ptr,
+@@ -96,7 +105,8 @@ wlmaker_swipe_t *wlmaker_swipe_create(
+     wlmaker_server_t *server_ptr,
+     const wz_config *cfg_ptr,
+     wlmaker_scroll_t *scroll_ptr,
+-    wlmaker_dynamic_workspaces_t *dynamic_ptr)
++    wlmaker_dynamic_workspaces_t *dynamic_ptr,
++    wlmaker_overview_t *overview_ptr)
+ {
+     wlmaker_swipe_t *swipe_ptr = logged_calloc(1, sizeof(*swipe_ptr));
+     if (NULL == swipe_ptr) return NULL;
+@@ -104,6 +114,7 @@ wlmaker_swipe_t *wlmaker_swipe_create(
+     swipe_ptr->cfg_ptr = cfg_ptr;
+     swipe_ptr->scroll_ptr = scroll_ptr;
+     swipe_ptr->dynamic_ptr = dynamic_ptr;
++    swipe_ptr->overview_ptr = overview_ptr;
+     return swipe_ptr;
+ }
+ 
+@@ -126,6 +137,8 @@ bool wlmaker_swipe_handle(
+     } else {
+         _end(swipe_ptr, event_ptr);
+     }
++    // The windows are not drawn: Nothing else has the overview follow.
++    wlmaker_overview_mark(swipe_ptr->overview_ptr);
+     return true;
+ }
+ 
+@@ -162,6 +175,14 @@ double _workspaces_per_pixel(const wlmaker_swipe_t *swipe_ptr)
+     return _factor(swipe_ptr) / BS_MAX(1, distance);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Returns how much further the overview opens, per pixel of the swipe. */
++double _overview_per_pixel(const wlmaker_swipe_t *swipe_ptr)
++{
++    const wz_scroll_live *live_ptr = &swipe_ptr->cfg_ptr->live;
++    return live_ptr->sensitivity / BS_MAX(1, live_ptr->distance);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** A swipe begins. Returns whether it is one for the scrolling mode. */
+ bool _begin(wlmaker_swipe_t *swipe_ptr, const wlmim_swipe_t *event_ptr)
+@@ -172,9 +193,12 @@ bool _begin(wlmaker_swipe_t *swipe_ptr, const wlmim_swipe_t *event_ptr)
+         const wlmim_swipe_t end = { .cancelled = true };
+         _end(swipe_ptr, &end);
+     }
++    bool overview = 0 != event_ptr->fingers && live_ptr->overview &&
++        live_ptr->overview_fingers != live_ptr->fingers &&
++        (uint32_t)live_ptr->overview_fingers == event_ptr->fingers;
+     if (!wlmaker_scroll_active(swipe_ptr->scroll_ptr) ||
+         !live_ptr->gestures ||
+-        (0 != event_ptr->fingers &&
++        (0 != event_ptr->fingers && !overview &&
+          (uint32_t)live_ptr->fingers != event_ptr->fingers) ||
+         wlmtk_desktop_locked(swipe_ptr->server_ptr->desktop_ptr)) {
+         return false;
+@@ -183,7 +207,7 @@ bool _begin(wlmaker_swipe_t *swipe_ptr, const wlmim_swipe_t *event_ptr)
+         swipe_ptr->server_ptr);
+     if (NULL == swipe_ptr->wlr_output_ptr) return false;
+     swipe_ptr->fingers = event_ptr->fingers;
+-    swipe_ptr->target = SWIPE_UNDECIDED;
++    swipe_ptr->target = overview ? SWIPE_OVERVIEW_PENDING : SWIPE_UNDECIDED;
+     swipe_ptr->x = 0;
+     swipe_ptr->y = 0;
+     swipe_ptr->speed = 0;
+@@ -197,10 +221,15 @@ void _update(wlmaker_swipe_t *swipe_ptr, const wlmim_swipe_t *event_ptr)
+ {
+     swipe_ptr->x += event_ptr->dx;
+     swipe_ptr->y += event_ptr->dy;
+-    if (SWIPE_UNDECIDED == swipe_ptr->target) {
++    if (SWIPE_UNDECIDED == swipe_ptr->target ||
++        SWIPE_OVERVIEW_PENDING == swipe_ptr->target) {
+         if (THRESHOLD_PX > hypot(swipe_ptr->x, swipe_ptr->y)) return;
+-        swipe_ptr->target = fabs(swipe_ptr->x) > fabs(swipe_ptr->y) ?
+-            SWIPE_STRIP : SWIPE_WORKSPACES;
++        bool sideways = fabs(swipe_ptr->x) > fabs(swipe_ptr->y);
++        if (SWIPE_OVERVIEW_PENDING == swipe_ptr->target) {
++            swipe_ptr->target = sideways ? SWIPE_NOTHING : SWIPE_OVERVIEW;
++        } else {
++            swipe_ptr->target = sideways ? SWIPE_STRIP : SWIPE_WORKSPACES;
++        }
+         swipe_ptr->x = 0;
+         swipe_ptr->y = 0;
+         swipe_ptr->time_msec = event_ptr->time_msec;
+@@ -214,12 +243,20 @@ void _update(wlmaker_swipe_t *swipe_ptr, const wlmim_swipe_t *event_ptr)
+     swipe_ptr->speed += delta * 1e3 / SPEED_MSEC;
+     swipe_ptr->time_msec = event_ptr->time_msec;
+ 
+-    if (SWIPE_STRIP == swipe_ptr->target) {
++    if (SWIPE_OVERVIEW == swipe_ptr->target) {
++        // Up opens, whichever way the content scrolls.
++        wlmaker_overview_drag(
++            swipe_ptr->overview_ptr, -delta * _overview_per_pixel(swipe_ptr));
++    } else if (SWIPE_STRIP == swipe_ptr->target) {
+         wlmaker_scroll_swipe(
+             swipe_ptr->scroll_ptr,
++            wlmtk_desktop_get_shown_workspace(
++                swipe_ptr->server_ptr->desktop_ptr,
++                swipe_ptr->wlr_output_ptr),
+             swipe_ptr->wlr_output_ptr,
+             delta * _factor(swipe_ptr));
+-    } else if (wlmaker_dynamic_workspaces_active(swipe_ptr->dynamic_ptr)) {
++    } else if (SWIPE_WORKSPACES == swipe_ptr->target &&
++               wlmaker_dynamic_workspaces_active(swipe_ptr->dynamic_ptr)) {
+         wlmaker_dynamic_workspaces_drag(
+             swipe_ptr->dynamic_ptr,
+             swipe_ptr->wlr_output_ptr,
+@@ -240,6 +277,12 @@ void _end(wlmaker_swipe_t *swipe_ptr, const wlmim_swipe_t *event_ptr)
+             -(double)(event_ptr->time_msec - swipe_ptr->time_msec) /
+             SPEED_MSEC);
+     }
++    if (SWIPE_OVERVIEW == target) {
++        wlmaker_overview_drag_end(
++            swipe_ptr->overview_ptr,
++            -INERTIA * speed * _overview_per_pixel(swipe_ptr));
++        return;
++    }
+     if (SWIPE_STRIP == target) {
+         wlmaker_scroll_swipe_end(
+             swipe_ptr->scroll_ptr, speed * _factor(swipe_ptr));
+diff --git a/src/swipe.h b/src/swipe.h
+index f054490..3945d5b 100644
+--- a/src/swipe.h
++++ b/src/swipe.h
+@@ -27,6 +27,7 @@
+ 
+ #include "dynamic_workspaces.h"
+ #include "input/manager.h"
++#include "overview.h"
+ #include "scroll.h"
+ #include "server.h"
+ #include "wz-config.h"
+@@ -42,9 +43,10 @@ typedef struct _wlmaker_swipe_t wlmaker_swipe_t;
+  * Creates the handling of swipes.
+  *
+  * @param server_ptr
+- * @param cfg_ptr             Configuration. Must outlive it, as the next two.
++ * @param cfg_ptr             Configuration. Must outlive it, as the others.
+  * @param scroll_ptr
+  * @param dynamic_ptr
++ * @param overview_ptr
+  *
+  * @return NULL on error.
+  */
+@@ -52,7 +54,8 @@ wlmaker_swipe_t *wlmaker_swipe_create(
+     wlmaker_server_t *server_ptr,
+     const wz_config *cfg_ptr,
+     wlmaker_scroll_t *scroll_ptr,
+-    wlmaker_dynamic_workspaces_t *dynamic_ptr);
++    wlmaker_dynamic_workspaces_t *dynamic_ptr,
++    wlmaker_overview_t *overview_ptr);
+ 
+ /** Destroys the handling of swipes. */
+ void wlmaker_swipe_destroy(wlmaker_swipe_t *swipe_ptr);
+diff --git a/src/zones.c b/src/zones.c
+index aff4934..4fc197a 100644
+--- a/src/zones.c
++++ b/src/zones.c
+@@ -69,6 +69,7 @@ void wlmaker_zones_command(__UNUSED__ wlmaker_zones_t *zones_ptr,
+ #include "input/manager.h"
+ #include "scroll.h"
+ #include "server.h"
++#include "overview.h"
+ #include "swipe.h"
+ #include "toolkit/toolkit.h"
+ 
+@@ -277,6 +278,8 @@ struct _wlmaker_zones_t {
+     wlmaker_scroll_t          *scroll_ptr;
+     /** The workspaces that come and go, in the scrolling. */
+     wlmaker_dynamic_workspaces_t *dynamic_ptr;
++    /** The overview of the scrolling. */
++    wlmaker_overview_t        *overview_ptr;
+     /** Swipes on a touchpad, in the scrolling. */
+     wlmaker_swipe_t           *swipe_ptr;
+     /** The scrolling was entered, and did not find its strips yet. */
+@@ -2169,6 +2172,13 @@ static void _scroll_prepare(void *ud_ptr)
+     }
+ }
+ 
++/** Implements @ref wlmaker_scroll_owner_t::arranged. */
++static void _scroll_arranged(void *ud_ptr)
++{
++    wlmaker_zones_t *zones_ptr = ud_ptr;
++    wlmaker_overview_mark(zones_ptr->overview_ptr);
++}
++
+ /** Implements the `keep` argument of @ref wlmaker_scroll_leave. */
+ static bool _keep_for_tiling(void *ud_ptr, struct wlr_output *wlr_output_ptr)
+ {
+@@ -2218,6 +2228,7 @@ int _wlmaker_zones_tile_run(void *data_ptr)
+     }
+     // To the tiling, the windows stay for it. To Zones or off, they go back
+     // to how they were there.
++    wlmaker_overview_close(zones_ptr->overview_ptr);
+     wlmaker_scroll_leave(zones_ptr->scroll_ptr, _keep_for_tiling);
+     wlmaker_dynamic_workspaces_leave(zones_ptr->dynamic_ptr);
+     ws_ptr = wlmtk_desktop_get_current_workspace(
+@@ -2535,6 +2546,7 @@ static void _wlmaker_zones_handle_output_layout_change(
+         listener_ptr, wlmaker_zones_t, output_layout_change_listener);
+     _picker_close(zones_ptr);
+     _wlmaker_zones_overlay_hide(zones_ptr);
++    wlmaker_overview_close(zones_ptr->overview_ptr);
+     wlmaker_dynamic_workspaces_outputs_changed(zones_ptr->dynamic_ptr);
+     wlmaker_scroll_outputs_changed(zones_ptr->scroll_ptr);
+     _wlmaker_zones_tile_mark(zones_ptr);
+@@ -3225,8 +3237,9 @@ static void _json_workspace(bs_dllist_node_t *dlnode_ptr, void *ud_ptr)
+ static void _status_json(wlmaker_zones_t *zones_ptr, char *out_ptr, size_t len)
+ {
+     _json_t j = { .zones_ptr = zones_ptr, .out_ptr = out_ptr, .out_len = len };
+-    _out(out_ptr, len, "{\"mode\":\"%s\",\"config_error\":",
+-         wz_mode_name(wz_config_mode(&zones_ptr->cfg)));
++    _out(out_ptr, len, "{\"mode\":\"%s\",\"overview\":%s,\"config_error\":",
++         wz_mode_name(wz_config_mode(&zones_ptr->cfg)),
++         wlmaker_overview_is_open(zones_ptr->overview_ptr) ? "true" : "false");
+     if (NULL == zones_ptr->cfg_problem_ptr) {
+         _out(out_ptr, len, "null");
+     } else {
+@@ -3578,6 +3591,15 @@ void wlmaker_zones_command(wlmaker_zones_t *zones_ptr,
+             _out(out_ptr, out_len, "error=sem monitor nessa direção ou comando desconhecido: "
+                  "%s\n", NULL != arg_ptr ? arg_ptr : "");
+         }
++    } else if (0 == strcmp(buf, "overview")) {
++        bool open = wlmaker_overview_is_open(zones_ptr->overview_ptr);
++        if (!zones_ptr->cfg.scroll) {
++            _out(out_ptr, out_len, "error=a Rolagem está desligada (wmake-zones mode scroll)\n");
++        } else if (wlmaker_overview_set(zones_ptr->overview_ptr, _onoff(arg_ptr, open)) !=
++                   _onoff(arg_ptr, open)) {
++            _out(out_ptr, out_len, "error=a visão geral está desativada ([ScrollOverview] "
++                 "Enabled) ou a tela está bloqueada\n");
++        }
+     } else if (0 == strcmp(buf, "picker")) {
+         _picker_open(zones_ptr);
+     } else if (0 == strcmp(buf, "undo") || 0 == strcmp(buf, "redo")) {
+@@ -3846,7 +3868,8 @@ wlmaker_zones_t *wlmaker_zones_create(wlmaker_server_t *server_ptr)
+         .prepare = _scroll_prepare,
+         .accepts = _scroll_accepts,
+         .entered = _scroll_entered,
+-        .left = _scroll_left
++        .left = _scroll_left,
++        .arranged = _scroll_arranged
+     };
+     zones_ptr->scroll_ptr = wlmaker_scroll_create(
+         server_ptr, &zones_ptr->cfg, &scroll_owner);
+@@ -3855,10 +3878,15 @@ wlmaker_zones_t *wlmaker_zones_create(wlmaker_server_t *server_ptr)
+             server_ptr, &zones_ptr->cfg, zones_ptr->scroll_ptr);
+     }
+     if (NULL != zones_ptr->dynamic_ptr) {
+-        zones_ptr->swipe_ptr = wlmaker_swipe_create(
+-            server_ptr, &zones_ptr->cfg,
++        zones_ptr->overview_ptr = wlmaker_overview_create(
++            server_ptr, &zones_ptr->cfg, &zones_ptr->theme,
+             zones_ptr->scroll_ptr, zones_ptr->dynamic_ptr);
+     }
++    if (NULL != zones_ptr->overview_ptr) {
++        zones_ptr->swipe_ptr = wlmaker_swipe_create(
++            server_ptr, &zones_ptr->cfg, zones_ptr->scroll_ptr,
++            zones_ptr->dynamic_ptr, zones_ptr->overview_ptr);
++    }
+     if (NULL == zones_ptr->swipe_ptr) {
+         wlmaker_zones_destroy(zones_ptr);
+         return NULL;
+@@ -3929,6 +3957,7 @@ void wlmaker_zones_destroy(wlmaker_zones_t *zones_ptr)
+     wlmim_set_swipe_filter(
+         zones_ptr->server_ptr->input_manager_ptr, NULL, NULL);
+     wlmaker_swipe_destroy(zones_ptr->swipe_ptr);
++    wlmaker_overview_destroy(zones_ptr->overview_ptr);
+     wlmaker_dynamic_workspaces_destroy(zones_ptr->dynamic_ptr);
+     wlmaker_scroll_destroy(zones_ptr->scroll_ptr);
+     _picker_close(zones_ptr);

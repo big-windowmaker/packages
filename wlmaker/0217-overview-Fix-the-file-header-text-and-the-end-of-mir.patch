@@ -1,0 +1,38 @@
+From 0977812563c73b5bd914e4742c08aae6eb4a9378 Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Fri, 11 Dec 2026 23:04:50 -0300
+Subject: [PATCH 217/217] overview: Fix the file header text and the end of
+ mirror.c
+
+---
+ src/mirror.c   | 1 -
+ src/overview.h | 4 ++--
+ 2 files changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/src/mirror.c b/src/mirror.c
+index 559a12a..b41f98c 100644
+--- a/src/mirror.c
++++ b/src/mirror.c
+@@ -508,4 +508,3 @@ void _handle_frame_done(struct wl_listener *listener_ptr, void *data_ptr)
+ }
+ 
+ /* == End of mirror.c ====================================================== */
+-
+diff --git a/src/overview.h b/src/overview.h
+index c36d2ca..b8301d0 100644
+--- a/src/overview.h
++++ b/src/overview.h
+@@ -2,8 +2,8 @@
+ /**
+  * @file overview.h
+  *
+- * What a swipe on a touchpad (or a drag with the middle button) moves in the
+- * scrolling mode: sideways the strip, up and down the workspaces.
++ * Overview of the scrolling mode: the workspaces of each output, zoomed out,
++ * with live windows to pick, drag or scroll through.
+  *
+  * @copyright
+  * Copyright (c) 2026 Big WindowMaker
+-- 
+2.56.1
+

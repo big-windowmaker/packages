@@ -1,0 +1,223 @@
+From 65a454746a1ce30dd54e64d8f74659db74343a7b Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Fri, 11 Dec 2026 23:04:50 -0300
+Subject: [PATCH 215/217] overview, scroll: Drop what a removed workspace or
+ window leaves behind
+
+- The overview's hit list drops an unmapped window at once, and a strip
+  scrolled on a workspace that goes away stops, before the next update.
+- A strip that refuses a window (256 columns) leaves it floating instead of
+  marking it as in the strip.
+- A workspace added while no output was connected has no home output yet.
+- A zones key profile that fails to bind is logged.
+---
+ src/dynamic_workspaces.c | 14 +++++++++--
+ src/overview.c           | 50 ++++++++++++++++++++++++++++++++++++++++
+ src/scroll.c             | 13 +++++++----
+ src/server.c             |  7 ++++--
+ 4 files changed, 76 insertions(+), 8 deletions(-)
+
+diff --git a/src/dynamic_workspaces.c b/src/dynamic_workspaces.c
+index 52ecf0d..c28fb9e 100644
+--- a/src/dynamic_workspaces.c
++++ b/src/dynamic_workspaces.c
+@@ -221,6 +221,7 @@ static struct wlr_output *_output_named(
+     wlmaker_dynamic_workspaces_t *dw_ptr,
+     const char *name_ptr)
+ {
++    if (NULL == name_ptr) return NULL;
+     struct wlr_output_layout_output *lo_ptr;
+     wl_list_for_each(
+         lo_ptr, &dw_ptr->server_ptr->wlr_output_layout_ptr->outputs, link) {
+@@ -611,7 +612,8 @@ static void _house(wlmaker_dynamic_workspaces_t *dw_ptr)
+         group_t other = _group(dw_ptr, lo_ptr->output);
+         for (int i = 0; i < other.size && group.size < WORKSPACES_MAX; ++i) {
+             entry_t *entry_ptr = _entry(dw_ptr, other.workspaces[i]);
+-            if (NULL != entry_ptr &&
++            // Added while no output was there: It has no home yet.
++            if (NULL != entry_ptr && NULL != entry_ptr->home_name_ptr &&
+                 0 != strcmp(entry_ptr->home_name_ptr, lo_ptr->output->name)) {
+                 group.workspaces[group.size++] = other.workspaces[i];
+             }
+@@ -648,6 +650,8 @@ static void _house(wlmaker_dynamic_workspaces_t *dw_ptr)
+             entry_ptr->was_shown = false;
+         } else {
+             group_t target = _group(dw_ptr, fallback_ptr);
++            if (NULL == entry_ptr->home_name_ptr &&
++                !_set_home(entry_ptr, fallback_ptr)) continue;
+             wlmtk_desktop_set_workspace_output(
+                 desktop_ptr, workspace_ptr, fallback_ptr);
+             if (0 < target.size && _empty(target.workspaces[target.size - 1])) {
+@@ -868,6 +872,11 @@ static void _gather(
+             if (NULL == to_ptr) {
+                 // Out of workspaces: With the windows of the last one.
+                 group_t primary = _group(dw_ptr, primary_ptr);
++                if (0 == primary.size) {
++                    bs_log(BS_ERROR, "No workspace on %s for the windows of %s",
++                           primary_ptr->name, lo_ptr->output->name);
++                    continue;
++                }
+                 to_ptr = primary.workspaces[primary.size - 1];
+             }
+             _transfer_windows(group.workspaces[i], to_ptr, NULL);
+@@ -887,7 +896,8 @@ static void _gather(
+         if (lo_ptr->output == primary_ptr) continue;
+         group_t group = _group(dw_ptr, lo_ptr->output);
+         for (int i = 0; i < group.size; ++i) {
+-            _remove(dw_ptr, group.workspaces[i]);
++            // Windows left there (no workspace took them) keep theirs.
++            if (_empty(group.workspaces[i])) _remove(dw_ptr, group.workspaces[i]);
+         }
+     }
+ }
+diff --git a/src/overview.c b/src/overview.c
+index fdab3bc..8bc0a94 100644
+--- a/src/overview.c
++++ b/src/overview.c
+@@ -875,6 +875,34 @@ static row_t *_row_at(wlmaker_overview_t *overview_ptr, double x, double y)
+     return NULL;
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** A workspace looked up by @ref _has_workspace. */
++typedef struct {
++    /** The workspace. */
++    const wlmtk_workspace_t   *workspace_ptr;
++    /** Whether the desktop has it. */
++    bool                      found;
++} lookup_t;
++
++/** Callback of @ref _has_workspace, for each workspace. */
++static void _lookup(bs_dllist_node_t *dlnode_ptr, void *ud_ptr)
++{
++    lookup_t *lookup_ptr = ud_ptr;
++    if (wlmtk_workspace_from_dlnode(dlnode_ptr) == lookup_ptr->workspace_ptr) {
++        lookup_ptr->found = true;
++    }
++}
++
++/** Whether `workspace_ptr` is (still) one of the desktop's workspaces. */
++static bool _has_workspace(
++    wlmtk_desktop_t *desktop_ptr,
++    const wlmtk_workspace_t *workspace_ptr)
++{
++    lookup_t lookup = { .workspace_ptr = workspace_ptr };
++    wlmtk_desktop_for_each_workspace(desktop_ptr, _lookup, &lookup);
++    return lookup.found;
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** Returns the window at the point, or NULL. */
+ static hit_t *_hit_at(wlmaker_overview_t *overview_ptr, double x, double y)
+@@ -1541,6 +1569,13 @@ void _handle_window_unmapped(struct wl_listener *listener_ptr, void *data_ptr)
+     if (data_ptr == overview_ptr->window_ptr) {
+         _end_press(overview_ptr, true);
+     }
++    // Until the next update, a click there finds nothing.
++    size_t kept = 0;
++    for (size_t i = 0; i < overview_ptr->hits; ++i) {
++        if (overview_ptr->hits_ptr[i].window_ptr == data_ptr) continue;
++        overview_ptr->hits_ptr[kept++] = overview_ptr->hits_ptr[i];
++    }
++    overview_ptr->hits = kept;
+     wlmaker_overview_mark(overview_ptr);
+ }
+ 
+@@ -1552,6 +1587,21 @@ void _handle_workspace_changed(
+ {
+     wlmaker_overview_t *overview_ptr = BS_CONTAINER_OF(
+         listener_ptr, wlmaker_overview_t, workspace_changed_listener);
++    wlmtk_desktop_t *desktop_ptr = overview_ptr->server_ptr->desktop_ptr;
++    // A removed workspace: Its rows and windows are out of the hit test until
++    // the next update, and a strip scrolled there stops.
++    for (size_t i = 0; i < overview_ptr->rows; ++i) {
++        if (_has_workspace(desktop_ptr, overview_ptr->rows_ptr[i].workspace_ptr)) {
++            continue;
++        }
++        overview_ptr->rows = 0;
++        overview_ptr->hits = 0;
++        break;
++    }
++    if (PRESS_STRIP == overview_ptr->press &&
++        !_has_workspace(desktop_ptr, overview_ptr->strip_workspace_ptr)) {
++        _end_press(overview_ptr, true);
++    }
+     wlmaker_overview_mark(overview_ptr);
+ }
+ 
+diff --git a/src/scroll.c b/src/scroll.c
+index 45481a8..7cb7dc3 100644
+--- a/src/scroll.c
++++ b/src/scroll.c
+@@ -619,6 +619,7 @@ static void _drop_into(
+     int n = 1;
+     if (column) {
+         int from = wz_scroll_find(&from_ptr->s, id, NULL);
++        if (0 > from) return;
+         int at = _drop_column_at(&to_ptr->s, &ctx, to_ptr->view, id, x, y);
+         n = from_ptr->s.col[from].n;
+         for (int r = 0; r < n; ++r) {
+@@ -635,7 +636,7 @@ static void _drop_into(
+         int width = w->rect.w;
+         if (from_ptr != to_ptr) _window_take_out(w, false);
+         _drop(&to_ptr->s, &ctx, to_ptr->view, id, width, x, y);
+-        w->strip_ptr = to_ptr;
++        if (wz_scroll_has(&to_ptr->s, id)) w->strip_ptr = to_ptr;
+     }
+     if (from_ptr->workspace_ptr != to_ptr->workspace_ptr) {
+         _raise_next(from_ptr);
+@@ -1639,18 +1640,21 @@ void _strip_insert(strip_t *strip_ptr, scroll_window_t *w, int width)
+         wz_scroll_find(s, (long)(intptr_t)w->slot_mate_ptr, NULL) : -1;
+     bool maximized = wlmtk_window_is_maximized(w->window_ptr);
+ 
+-    strip_ptr->opener_id = wz_scroll_active_id(s);
+-    strip_ptr->opener_view = strip_ptr->view;
++    long opener_id = wz_scroll_active_id(s);
++    double opener_view = strip_ptr->view;
+     if (0 > column || !wz_scroll_put(s, id, column, w->slot_row)) {
+         wz_scroll_insert(
+             s, id, width,
+             remembered ? WZ_SCROLL_INSERT_COLUMN : p_ptr->insert);
++        if (!wz_scroll_has(s, id)) return;
+         if (remembered) wz_scroll_move_to(s, id, w->slot_column);
+         if (!remembered && maximized && !scroll_ptr->entering &&
+             0 < strip_ptr->area_width) {
+             wz_scroll_toggle_full(s, p_ptr, strip_ptr->area_width);
+         }
+     }
++    strip_ptr->opener_id = opener_id;
++    strip_ptr->opener_view = opener_view;
+     strip_ptr->opened_id = remembered ? 0 : id;
+     strip_ptr->keep_view = false;
+     w->strip_ptr = strip_ptr;
+@@ -2485,7 +2489,8 @@ static void _join(wlmaker_scroll_t *scroll_ptr)
+         for (; i < end; ++i) {
+             scroll_window_t *w = joining_ptr[i];
+             w->joining_strip_ptr = NULL;
+-            if (NULL == o) continue;
++            // A full strip takes no more: The window floats.
++            if (NULL == o || WZ_SCROLL_MAX_COLS <= strip_ptr->s.ncol) continue;
+             const wz_scroll_params *p_ptr = &scroll_ptr->cfg_ptr->scroll_p;
+             struct wlr_box area = wlmtk_desktop_get_usable_area(
+                 scroll_ptr->server_ptr->desktop_ptr, o);
+diff --git a/src/server.c b/src/server.c
+index 3a0c99b..90ac6f1 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -582,8 +582,11 @@ bool wlmaker_server_bind_keys(
+     if (NULL != profile_ptr) {
+         bspl_object_t *object_ptr = bspl_create_object_from_plist_string(
+             profile_ptr);
+-        wlmaker_action_bind_more_keys(
+-            handle_ptr, BS_ASSERT_NOTNULL(bspl_dict_from_object(object_ptr)));
++        bspl_dict_t *dict_ptr = bspl_dict_from_object(object_ptr);
++        if (NULL == dict_ptr ||
++            !wlmaker_action_bind_more_keys(handle_ptr, dict_ptr)) {
++            bs_log(BS_WARNING, "Failed to bind the keys of the zones profile");
++        }
+         bspl_object_unref(object_ptr);
+     }
+ 
+-- 
+2.56.1
+

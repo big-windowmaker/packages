@@ -1,0 +1,348 @@
+From 22c4ad201351ffca24381632b69ed385f8d410bc Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Fri, 11 Dec 2026 23:04:45 -0300
+Subject: [PATCH 214/217] workspaces: Keep the focus while locked and on window
+ changes elsewhere
+
+A switch while the session was locked enabled the workspace, so a client
+asking for it (ext-workspace) got the keyboard behind the lock screen. The
+switch now waits for the unlock, and the protocol request is ignored.
+
+A window closed, moved or made fullscreen on another output's workspace took
+the focus there. Only an explicit activation switches the workspace now.
+
+A window moved to another workspace is signalled, so the tiling of both
+workspaces follows.
+---
+ include/toolkit/desktop.h |   5 ++
+ src/toolkit/desktop.c     | 100 +++++++++++++++++++++++++++++++++++++-
+ src/toolkit/workspace.c   |  47 ++++++++++++++----
+ src/workspace_manager.c   |   4 ++
+ src/zones.c               |  16 ++++++
+ 5 files changed, 162 insertions(+), 10 deletions(-)
+
+diff --git a/include/toolkit/desktop.h b/include/toolkit/desktop.h
+index 8a368cc..a2c7105 100644
+--- a/include/toolkit/desktop.h
++++ b/include/toolkit/desktop.h
+@@ -65,6 +65,11 @@ typedef struct {
+     struct wl_signal          window_mapped;
+     /** Triggers when a window is unmapped from a workspace. */
+     struct wl_signal          window_unmapped;
++    /**
++     * Triggers when a mapped window moved to another workspace, after the
++     * move. Data: The `wlmtk_window_t`.
++     */
++    struct wl_signal          window_transferred;
+     /**
+      * Interactive move of a window: begins, moves and ends. For window
+      * organizers (zones, snapping). Data: @ref wlmtk_window_move_event_t.
+diff --git a/src/toolkit/desktop.c b/src/toolkit/desktop.c
+index 8e21af8..d1500c2 100644
+--- a/src/toolkit/desktop.c
++++ b/src/toolkit/desktop.c
+@@ -265,6 +265,7 @@ wlmtk_desktop_t *wlmtk_desktop_create(
+     wl_signal_init(&desktop_ptr->events.unlock_event);
+     wl_signal_init(&desktop_ptr->events.window_mapped);
+     wl_signal_init(&desktop_ptr->events.window_unmapped);
++    wl_signal_init(&desktop_ptr->events.window_transferred);
+     wl_signal_init(&desktop_ptr->events.window_move_begin);
+     wl_signal_init(&desktop_ptr->events.window_move_motion);
+     wl_signal_init(&desktop_ptr->events.window_move_end);
+@@ -420,7 +421,8 @@ void wlmtk_desktop_switch_to_workspace(
+     if (NULL != workspace_ptr) {
+         BS_ASSERT(desktop_ptr == wlmtk_workspace_get_desktop(workspace_ptr));
+         if (NULL != former_ptr) wlmtk_workspace_enable(former_ptr, false);
+-        wlmtk_workspace_enable(workspace_ptr, true);
++        // Locked: The unlock enables the current workspace.
++        if (!desktop_ptr->locked) wlmtk_workspace_enable(workspace_ptr, true);
+     }
+ 
+     wl_signal_emit(
+@@ -1148,6 +1150,7 @@ static void test_stacking(bs_test_t *test_ptr);
+ static void test_overview(bs_test_t *test_ptr);
+ static void test_workspaces(bs_test_t *test_ptr);
+ static void test_output_workspaces(bs_test_t *test_ptr);
++static void test_output_focus(bs_test_t *test_ptr);
+ static void test_layout(bs_test_t *test_ptr);
+ static void test_layout_across_layers(bs_test_t *test_ptr);
+ static void test_focus_follows_pointer(bs_test_t *test_ptr);
+@@ -1159,6 +1162,7 @@ static const bs_test_case_t _wlmtk_desktop_test_cases[] = {
+     { 1, "overview", test_overview },
+     { 1, "workspaces", test_workspaces },
+     { 1, "output_workspaces", test_output_workspaces },
++    { 1, "output_focus", test_output_focus },
+     { 1, "layout", test_layout },
+     { 1, "layout_across_layers", test_layout_across_layers },
+     { 1, "focus_follows_pointer", test_focus_follows_pointer },
+@@ -1625,6 +1629,100 @@ void test_output_workspaces(bs_test_t *test_ptr)
+     wlr_output_layout_remove(c->wlr_output_layout_ptr, &o1);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Window changes on the other output, and a lock, leave the focus alone. */
++void test_output_focus(bs_test_t *test_ptr)
++{
++    struct _wlmtk_desktop_test_context *c = bs_test_context(test_ptr);
++    wlmtk_desktop_t *d = wlmtk_desktop_create(
++        c->wlr_scene_ptr, &c->style, c->wlr_output_layout_ptr);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, d);
++
++    struct wlr_output o1 = { .width = 1024, .height = 768, .scale = 1 };
++    wlmtk_test_wlr_output_init(&o1);
++    wlr_output_layout_add_auto(c->wlr_output_layout_ptr, &o1);
++    struct wlr_output o2 = { .width = 640, .height = 480, .scale = 1 };
++    wlmtk_test_wlr_output_init(&o2);
++    wlr_output_layout_add_auto(c->wlr_output_layout_ptr, &o2);
++    static const struct wlmtk_tile_style tstyle = {};
++    wlmtk_workspace_t *ws[2];
++    for (int i = 0; i < 2; ++i) {
++        ws[i] = wlmtk_workspace_create(c->wlr_output_layout_ptr, "w", &tstyle);
++        BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws[i]);
++        wlmtk_desktop_add_workspace(d, ws[i]);
++        wlmtk_desktop_set_workspace_output(d, ws[i], 0 == i ? &o1 : &o2);
++    }
++    wlmtk_window_t *w1 = wlmtk_test_window_create(NULL);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, w1);
++    wlmtk_window_t *w2 = wlmtk_test_window_create(NULL);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, w2);
++    wlmtk_workspace_map_window(ws[1], w1);
++    wlmtk_workspace_map_window(ws[1], w2);
++    wlmtk_desktop_switch_to_workspace(d, ws[0]);
++    BS_TEST_VERIFY_FALSE(test_ptr, wlmtk_window_is_activated(w2));
++
++    // Closing the window last used there: The focus stays on ws[0].
++    wlmtk_workspace_unmap_window(ws[1], w2);
++    BS_TEST_VERIFY_EQ(test_ptr, ws[0], wlmtk_desktop_get_current_workspace(d));
++    BS_TEST_VERIFY_FALSE(test_ptr, wlmtk_window_is_activated(w1));
++
++    // Switching while locked enables (and activates) nothing; the unlock does.
++    wlmtk_container_t lock;
++    BS_TEST_VERIFY_TRUE_OR_RETURN(test_ptr, wlmtk_container_init(&lock));
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_desktop_lock(d, &lock.super_element));
++    wlmtk_desktop_switch_to_workspace(d, ws[1]);
++    BS_TEST_VERIFY_FALSE(test_ptr, wlmtk_workspace_enabled(ws[1]));
++    BS_TEST_VERIFY_FALSE(test_ptr, wlmtk_window_is_activated(w1));
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_desktop_unlock(d, &lock.super_element));
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_workspace_enabled(ws[1]));
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_window_is_activated(w1));
++    wlmtk_container_fini(&lock);
++
++    // On the other output, a fullscreen window stacked below another one.
++    wlmtk_fake_element_t *fe3 = wlmtk_fake_element_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, fe3);
++    wlmtk_fake_element_set_dimensions(fe3, 100, 100);
++    wlmtk_window_t *w3 = wlmtk_test_window_create(&fe3->element);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, w3);
++    wlmtk_fake_element_t *fe4 = wlmtk_fake_element_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, fe4);
++    wlmtk_fake_element_set_dimensions(fe4, 100, 100);
++    wlmtk_window_t *w4 = wlmtk_test_window_create(&fe4->element);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, w4);
++    wlmtk_workspace_map_window(ws[0], w3);
++    wlmtk_window_commit_fullscreen(w3, true);
++    wlmtk_fake_element_set_dimensions(fe3, 1024, 768);
++    wlmtk_workspace_map_window(ws[0], w4);
++    wlmtk_desktop_switch_to_workspace(d, ws[1]);
++
++    // It leaves fullscreen there: The focus stays.
++    wlmtk_window_commit_fullscreen(w3, false);
++    BS_TEST_VERIFY_EQ(test_ptr, ws[1], wlmtk_desktop_get_current_workspace(d));
++
++    // The window last used there moves here: Signalled, the focus stays.
++    wlmtk_util_test_listener_t l = {};
++    wlmtk_util_connect_test_listener(
++        &wlmtk_desktop_events(d)->window_transferred, &l);
++    wlmtk_workspace_transfer_window(w4, ws[1]);
++    BS_TEST_VERIFY_EQ(test_ptr, 1, l.calls);
++    BS_TEST_VERIFY_EQ(test_ptr, w4, l.last_data_ptr);
++    BS_TEST_VERIFY_EQ(test_ptr, ws[1], wlmtk_desktop_get_current_workspace(d));
++    wlmtk_util_disconnect_test_listener(&l);
++
++    wlmtk_workspace_unmap_window(ws[1], w4);
++    wlmtk_workspace_unmap_window(ws[0], w3);
++    wlmtk_workspace_unmap_window(ws[1], w1);
++    wlmtk_window_destroy(w4);
++    wlmtk_element_destroy(&fe4->element);
++    wlmtk_window_destroy(w3);
++    wlmtk_element_destroy(&fe3->element);
++    wlmtk_window_destroy(w2);
++    wlmtk_window_destroy(w1);
++    wlmtk_desktop_destroy(d);
++    wlr_output_layout_remove(c->wlr_output_layout_ptr, &o2);
++    wlr_output_layout_remove(c->wlr_output_layout_ptr, &o1);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** Tests that panel positions in different layers define workspace extents. */
+ void test_layout(bs_test_t *test_ptr)
+diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
+index d5413a0..023c6af 100644
+--- a/src/toolkit/workspace.c
++++ b/src/toolkit/workspace.c
+@@ -260,6 +260,9 @@ static bool _wlmtk_workspace_release_window(
+ static void _wlmtk_workspace_remove_window(
+     wlmtk_workspace_t *workspace_ptr,
+     wlmtk_window_t *window_ptr);
++static void _wlmtk_workspace_reactivate(
++    wlmtk_workspace_t *workspace_ptr,
++    wlmtk_window_t *window_ptr);
+ static void _wlmtk_workspace_refocus_moved_window(
+     wlmtk_workspace_t *workspace_ptr,
+     wlmtk_container_t *container_ptr,
+@@ -685,7 +688,7 @@ void wlmtk_workspace_unmap_window(wlmtk_workspace_t *workspace_ptr,
+ 
+     if (need_activation) {
+         // FIXME: What about raising?
+-        wlmtk_workspace_activate_window(
++        _wlmtk_workspace_reactivate(
+             workspace_ptr, _wlmtk_workspace_topmost_visible_window(workspace_ptr));
+     }
+ }
+@@ -708,17 +711,19 @@ void wlmtk_workspace_transfer_window(
+         &to_ptr->windows, wlmtk_dlnode_from_window(window_ptr));
+     wlmtk_window_set_workspace(window_ptr, to_ptr);
+     if (!wlmtk_window_is_minimized(window_ptr)) {
+-        if (to_ptr->enabled) {
+-            wlmtk_workspace_activate_window(to_ptr, window_ptr);
+-        } else {
+-            to_ptr->formerly_activated_window_ptr = window_ptr;
+-        }
++        _wlmtk_workspace_reactivate(to_ptr, window_ptr);
+     }
+ 
+     if (need_activation) {
+-        wlmtk_workspace_activate_window(
++        _wlmtk_workspace_reactivate(
+             from_ptr, _wlmtk_workspace_topmost_visible_window(from_ptr));
+     }
++
++    if (NULL != to_ptr->desktop_ptr) {
++        wl_signal_emit(
++            &wlmtk_desktop_events(to_ptr->desktop_ptr)->window_transferred,
++            window_ptr);
++    }
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -772,7 +777,7 @@ void wlmtk_workspace_window_to_fullscreen(
+         // Fullscreen, but stacked with the other windows (another window is
+         // activated): Already in the window container.
+         wlmtk_workspace_raise_window(workspace_ptr, window_ptr);
+-        wlmtk_workspace_activate_window(workspace_ptr, window_ptr);
++        _wlmtk_workspace_reactivate(workspace_ptr, window_ptr);
+ 
+     } else {
+         BS_ASSERT(
+@@ -1093,13 +1098,37 @@ void _wlmtk_workspace_refocus_moved_window(
+     wlmtk_window_t *window_ptr)
+ {
+     if (workspace_ptr->activated_window_ptr != window_ptr) {
+-        wlmtk_workspace_activate_window(workspace_ptr, window_ptr);
++        _wlmtk_workspace_reactivate(workspace_ptr, window_ptr);
+         return;
+     }
+     wlmtk_container_set_keyboard_focus_element(
+         container_ptr, wlmtk_window_element(window_ptr), true);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * Activates `window_ptr` after the workspace's windows changed, without
++ * taking the focus from the current workspace.
++ *
++ * @ref wlmtk_workspace_activate_window switches to a disabled workspace that
++ * is shown on another output: right for the user's click, wrong for a window
++ * closed, moved or made fullscreen there. A disabled workspace only notes
++ * `window_ptr`, for when it is enabled.
++ *
++ * @param workspace_ptr
++ * @param window_ptr          May be NULL.
++ */
++void _wlmtk_workspace_reactivate(
++    wlmtk_workspace_t *workspace_ptr,
++    wlmtk_window_t *window_ptr)
++{
++    if (workspace_ptr->enabled) {
++        wlmtk_workspace_activate_window(workspace_ptr, window_ptr);
++    } else {
++        workspace_ptr->formerly_activated_window_ptr = window_ptr;
++    }
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Stacks the fullscreen windows for activating `window_ptr`.
+diff --git a/src/workspace_manager.c b/src/workspace_manager.c
+index f21f61e..1f82007 100644
+--- a/src/workspace_manager.c
++++ b/src/workspace_manager.c
+@@ -955,6 +955,9 @@ void _wlm_wsmgr_client_manager_handle_commit(
+     struct _wlm_wsmgr_client *client_ptr =
+         wl_resource_get_user_data(wl_resource_ptr);
+     if (NULL == client_ptr) return;
++    // The lock screen stays where it is: A client cannot switch behind it.
++    bool locked = wlmtk_desktop_locked(
++        client_ptr->workspace_manager_ptr->desktop_ptr);
+ 
+     for (bs_dllist_node_t *dlnode_ptr = client_ptr->workspace_handles.head_ptr;
+          NULL != dlnode_ptr;
+@@ -964,6 +967,7 @@ void _wlm_wsmgr_client_manager_handle_commit(
+                 dlnode_ptr, struct _wlm_wsmgr_workspace_handle, client_dlnode);
+         if (!workspace_handle_ptr->activate) continue;
+         workspace_handle_ptr->activate = false;
++        if (locked) continue;
+         wlmtk_desktop_switch_to_workspace(
+             client_ptr->workspace_manager_ptr->desktop_ptr,
+             workspace_handle_ptr->workspace_ptr->wlmtk_workspace_ptr);
+diff --git a/src/zones.c b/src/zones.c
+index d8c56a6..2d95c15 100644
+--- a/src/zones.c
++++ b/src/zones.c
+@@ -342,6 +342,8 @@ struct _wlmaker_zones_t {
+     struct wl_listener        window_mapped_listener;
+     /** Listener for @ref wlmtk_desktop_events_t::window_unmapped. */
+     struct wl_listener        window_unmapped_listener;
++    /** Listener for @ref wlmtk_desktop_events_t::window_transferred. */
++    struct wl_listener        window_transferred_listener;
+     /** Listener for @ref wlmtk_desktop_events_t::workspace_changed. */
+     struct wl_listener        workspace_changed_listener;
+     /** Listener for @ref wlmtk_desktop_events_t::usable_area_changed. */
+@@ -2547,6 +2549,16 @@ static void _wlmaker_zones_handle_window_unmapped(
+     _wlmaker_zones_tile_mark(zones_ptr);
+ }
+ 
++/** A window moved to another workspace: It leaves the tiling there. */
++static void _wlmaker_zones_handle_window_transferred(
++    struct wl_listener *listener_ptr, void *data_ptr)
++{
++    wlmaker_zones_t *zones_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmaker_zones_t, window_transferred_listener);
++    _tsets_forget(zones_ptr, data_ptr);
++    _wlmaker_zones_tile_mark(zones_ptr);
++}
++
+ /** The workspace changed. */
+ /**
+  * The usable area changed (the Dock, the Clip or a panel moved, appeared or
+@@ -4161,6 +4173,9 @@ wlmaker_zones_t *wlmaker_zones_create(wlmaker_server_t *server_ptr)
+         &zones_ptr->window_mapped_listener, _wlmaker_zones_handle_window_mapped);
+     wlmtk_util_connect_listener_signal(&e->window_unmapped,
+         &zones_ptr->window_unmapped_listener, _wlmaker_zones_handle_window_unmapped);
++    wlmtk_util_connect_listener_signal(&e->window_transferred,
++        &zones_ptr->window_transferred_listener,
++        _wlmaker_zones_handle_window_transferred);
+     wlmtk_util_connect_listener_signal(&e->workspace_changed,
+         &zones_ptr->workspace_changed_listener, _wlmaker_zones_handle_workspace_changed);
+     wlmtk_util_connect_listener_signal(&e->usable_area_changed,
+@@ -4252,6 +4267,7 @@ void wlmaker_zones_destroy(wlmaker_zones_t *zones_ptr)
+     wlmtk_util_disconnect_listener(&zones_ptr->output_layout_change_listener);
+     wlmtk_util_disconnect_listener(&zones_ptr->usable_area_listener);
+     wlmtk_util_disconnect_listener(&zones_ptr->workspace_changed_listener);
++    wlmtk_util_disconnect_listener(&zones_ptr->window_transferred_listener);
+     wlmtk_util_disconnect_listener(&zones_ptr->window_unmapped_listener);
+     wlmtk_util_disconnect_listener(&zones_ptr->window_mapped_listener);
+     wlmtk_util_disconnect_listener(&zones_ptr->resize_end_listener);
+-- 
+2.56.1
+

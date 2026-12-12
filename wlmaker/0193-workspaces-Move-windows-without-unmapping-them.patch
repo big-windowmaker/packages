@@ -1,0 +1,862 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Thu, 10 Dec 2026 17:13:43 -0300
+Subject: [PATCH] workspaces: Move windows without unmapping them
+
+A window moved to another workspace kept its place and size but was
+unmapped and mapped again, so it lost its minimized state and every listener
+saw it close and open. It now changes container and stays mapped.
+
+WorkspaceAdd and WorkspaceDestroyLast go through the workspace manager, which
+was left pointing at the destroyed workspace.
+---
+ include/toolkit/desktop.h   |  20 ++++-
+ include/toolkit/window.h    |  13 +++
+ include/toolkit/workspace.h |  12 +++
+ src/action.c                |  33 +++-----
+ src/dock_launchers.c        |   3 +-
+ src/tl_menu.c               |   9 +-
+ src/toolkit/desktop.c       |  86 +++++++++----------
+ src/toolkit/window.c        |  24 ++++--
+ src/toolkit/workspace.c     | 159 ++++++++++++++++++++++++++++++------
+ src/workspace_manager.c     |  64 ++++++++++-----
+ src/workspace_manager.h     |  26 +++++-
+ src/zones.c                 |   3 +-
+ 12 files changed, 321 insertions(+), 131 deletions(-)
+
+diff --git a/include/toolkit/desktop.h b/include/toolkit/desktop.h
+index 09f6bbf..269ee39 100644
+--- a/include/toolkit/desktop.h
++++ b/include/toolkit/desktop.h
+@@ -216,6 +216,16 @@ wlmtk_workspace_t *wlmtk_desktop_get_shown_workspace(
+     wlmtk_desktop_t *desktop_ptr,
+     struct wlr_output *wlr_output_ptr);
+ 
++/**
++ * @param workspace_ptr
++ * @param next                false for the previous one.
++ *
++ * @return The workspace next to it, among those on the same output, or NULL.
++ */
++wlmtk_workspace_t *wlmtk_desktop_neighbor_workspace(
++    wlmtk_workspace_t *workspace_ptr,
++    bool next);
++
+ /**
+  * Moves the workspace before another one in the order of workspaces.
+  *
+@@ -229,13 +239,15 @@ void wlmtk_desktop_move_workspace(
+     wlmtk_workspace_t *before_ptr);
+ 
+ /**
+- * Destroys the last workspace -- if it's not the only remaining workspace.
+- * Like Window Maker: If it is the current workspace, switches to the one
+- * before first. Windows on it are moved to the workspace before.
++ * Empties the last workspace, for destroying it. Like Window Maker: If it is
++ * the current workspace, switches to the one before first. Windows on it are
++ * moved to the workspace before.
+  *
+  * @param desktop_ptr
++ *
++ * @return The workspace, or NULL if it is the only one.
+  */
+-void wlmtk_desktop_destroy_last_workspace(wlmtk_desktop_t *desktop_ptr);
++wlmtk_workspace_t *wlmtk_desktop_vacate_last_workspace(wlmtk_desktop_t *desktop_ptr);
+ 
+ /**
+  * Switches to the next workspace. The ones spanning all outputs wrap around,
+diff --git a/include/toolkit/window.h b/include/toolkit/window.h
+index 51b176f..b25eca9 100644
+--- a/include/toolkit/window.h
++++ b/include/toolkit/window.h
+@@ -210,6 +210,19 @@ void wlmtk_window_request_bounding_box(
+     wlmtk_window_t *window_ptr,
+     const struct wlr_box *box_ptr);
+ 
++/**
++ * Requests a size for the window, as in
++ * @ref wlmtk_window_request_bounding_box, without moving it.
++ *
++ * @param window_ptr
++ * @param width               With the decorations.
++ * @param height              With the decorations.
++ */
++void wlmtk_window_request_bounding_size(
++    wlmtk_window_t *window_ptr,
++    int width,
++    int height);
++
+ /**
+  * Stores the minimum content size the client asks for (xdg_toplevel
+  * min_width/min_height, or the X11 WM_NORMAL_HINTS). 0: No minimum.
+diff --git a/include/toolkit/workspace.h b/include/toolkit/workspace.h
+index 57a59dc..f548761 100644
+--- a/include/toolkit/workspace.h
++++ b/include/toolkit/workspace.h
+@@ -235,6 +235,18 @@ void wlmtk_workspace_map_window(wlmtk_workspace_t *workspace_ptr,
+ void wlmtk_workspace_unmap_window(wlmtk_workspace_t *workspace_ptr,
+                                    wlmtk_window_t *window_ptr);
+ 
++/**
++ * Moves a mapped window to another workspace of the desktop. It stays mapped,
++ * with its position and states (minimized, fullscreen), and gets the focus
++ * once that workspace is the current one.
++ *
++ * @param window_ptr
++ * @param to_ptr
++ */
++void wlmtk_workspace_transfer_window(
++    wlmtk_window_t *window_ptr,
++    wlmtk_workspace_t *to_ptr);
++
+ /**
+  * Sets the window's position.
+  *
+diff --git a/src/action.c b/src/action.c
+index 2f22037..b2327c6 100644
+--- a/src/action.c
++++ b/src/action.c
+@@ -51,6 +51,7 @@
+ #include "zones.h"
+ #include "util/subprocess_monitor.h"
+ #include "toolkit/toolkit.h"
++#include "workspace_manager.h"
+ 
+ /* == Declarations ========================================================= */
+ 
+@@ -327,20 +328,13 @@ void wlmaker_action_execute(wlmaker_server_t *server_ptr,
+         // Window Maker's "Workspace %i".
+         snprintf(name, sizeof(name), wlmaker_i18n("Workspace %zu"),
+                  workspaces + 1);
+-        workspace_ptr = wlmtk_workspace_create(
+-            server_ptr->wlr_output_layout_ptr,
+-            name,
+-            &server_ptr->style_ptr->tile);
+-        if (NULL != workspace_ptr) {
+-            wlmtk_desktop_add_workspace(server_ptr->desktop_ptr, workspace_ptr);
+-        }
++        wlm_workspace_manager_add_workspace(
++            server_ptr->workspace_manager_ptr, name);
+         break;
+ 
+     case WLMAKER_ACTION_WORKSPACE_DESTROY_LAST:
+-        // TODO(kaeser@gubbe.ch): This leaks the corresponding background. The
+-        // workspace dtor will remove the associated element via the
+-        // panel dtor, but it remains in @ref wlmaker_server_t::backgrounds.
+-        wlmtk_desktop_destroy_last_workspace(server_ptr->desktop_ptr);
++        wlm_workspace_manager_destroy_last_workspace(
++            server_ptr->workspace_manager_ptr);
+         break;
+ 
+     case WLMAKER_ACTION_WORKSPACE_SWITCH_TO:
+@@ -462,12 +456,11 @@ void wlmaker_action_execute(wlmaker_server_t *server_ptr,
+         workspace_ptr = wlmtk_desktop_get_current_workspace(
+             server_ptr->desktop_ptr);
+         window_ptr = wlmtk_workspace_get_activated_window(workspace_ptr);
+-        next_workspace_ptr = wlmtk_workspace_from_dlnode(
+-            wlmtk_dlnode_from_workspace(workspace_ptr)->next_ptr);
++        next_workspace_ptr = wlmtk_desktop_neighbor_workspace(
++            workspace_ptr, true);
+         if (NULL != window_ptr &&
+             NULL != next_workspace_ptr) {
+-            wlmtk_workspace_unmap_window(workspace_ptr, window_ptr);
+-            wlmtk_workspace_map_window(next_workspace_ptr, window_ptr);
++            wlmtk_workspace_transfer_window(window_ptr, next_workspace_ptr);
+         }
+         break;
+ 
+@@ -475,12 +468,11 @@ void wlmaker_action_execute(wlmaker_server_t *server_ptr,
+         workspace_ptr = wlmtk_desktop_get_current_workspace(
+             server_ptr->desktop_ptr);
+         window_ptr = wlmtk_workspace_get_activated_window(workspace_ptr);
+-        next_workspace_ptr = wlmtk_workspace_from_dlnode(
+-            wlmtk_dlnode_from_workspace(workspace_ptr)->prev_ptr);
++        next_workspace_ptr = wlmtk_desktop_neighbor_workspace(
++            workspace_ptr, false);
+         if (NULL != window_ptr &&
+             NULL != next_workspace_ptr) {
+-            wlmtk_workspace_unmap_window(workspace_ptr, window_ptr);
+-            wlmtk_workspace_map_window(next_workspace_ptr, window_ptr);
++            wlmtk_workspace_transfer_window(window_ptr, next_workspace_ptr);
+         }
+         break;
+ 
+@@ -496,8 +488,7 @@ void wlmaker_action_execute(wlmaker_server_t *server_ptr,
+         if (NULL != window_ptr &&
+             NULL != next_workspace_ptr &&
+             workspace_ptr != next_workspace_ptr) {
+-            wlmtk_workspace_unmap_window(workspace_ptr, window_ptr);
+-            wlmtk_workspace_map_window(next_workspace_ptr, window_ptr);
++            wlmtk_workspace_transfer_window(window_ptr, next_workspace_ptr);
+         }
+         break;
+ 
+diff --git a/src/dock_launchers.c b/src/dock_launchers.c
+index ced1918..fa2c317 100644
+--- a/src/dock_launchers.c
++++ b/src/dock_launchers.c
+@@ -1161,8 +1161,7 @@ void _wlmaker_dock_app_bring_here(wlmtk_window_t *window_ptr, void *ud_ptr)
+     wlmtk_workspace_t *workspace_ptr = wlmtk_window_get_workspace(window_ptr);
+     if (NULL == workspace_ptr) return;
+     if (workspace_ptr != arg_ptr->workspace_ptr) {
+-        wlmtk_workspace_unmap_window(workspace_ptr, window_ptr);
+-        wlmtk_workspace_map_window(arg_ptr->workspace_ptr, window_ptr);
++        wlmtk_workspace_transfer_window(window_ptr, arg_ptr->workspace_ptr);
+     }
+     wlmtk_workspace_raise_window(arg_ptr->workspace_ptr, window_ptr);
+     arg_ptr->last_window_ptr = window_ptr;
+diff --git a/src/tl_menu.c b/src/tl_menu.c
+index 26f0f32..3e6b1c8 100644
+--- a/src/tl_menu.c
++++ b/src/tl_menu.c
+@@ -395,12 +395,9 @@ void _item_handle_triggered(
+     wlmaker_tl_menu_ws_item_t *ws_item_ptr = BS_CONTAINER_OF(
+         listener_ptr, wlmaker_tl_menu_ws_item_t, triggered_listener);
+ 
+-    wlmtk_workspace_unmap_window(
+-        wlmtk_window_get_workspace(ws_item_ptr->window_ptr),
+-        ws_item_ptr->window_ptr);
+-    wlmtk_workspace_map_window(
+-        ws_item_ptr->workspace_ptr,
+-        ws_item_ptr->window_ptr);
++    wlmtk_workspace_transfer_window(
++        ws_item_ptr->window_ptr,
++        ws_item_ptr->workspace_ptr);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+diff --git a/src/toolkit/desktop.c b/src/toolkit/desktop.c
+index b616c70..a7804ec 100644
+--- a/src/toolkit/desktop.c
++++ b/src/toolkit/desktop.c
+@@ -102,9 +102,6 @@ static void _wlmtk_desktop_refresh_shown(
+     wlmtk_desktop_t *desktop_ptr,
+     wlmtk_workspace_t *preferred_ptr);
+ static void _wlmtk_desktop_enumerate_workspaces(wlmtk_desktop_t *desktop_ptr);
+-static wlmtk_workspace_t *_wlmtk_desktop_neighbor_workspace(
+-    wlmtk_workspace_t *workspace_ptr,
+-    bool next);
+ static void _wlmtk_desktop_switch_to_neighbor_workspace(
+     wlmtk_desktop_t *desktop_ptr,
+     bool next);
+@@ -371,9 +368,9 @@ void wlmtk_desktop_remove_workspace(
+     BS_ASSERT(desktop_ptr == wlmtk_workspace_get_desktop(workspace_ptr));
+     wlmtk_workspace_t *next_ptr = NULL;
+     if (desktop_ptr->current_workspace_ptr == workspace_ptr) {
+-        next_ptr = _wlmtk_desktop_neighbor_workspace(workspace_ptr, true);
++        next_ptr = wlmtk_desktop_neighbor_workspace(workspace_ptr, true);
+         if (NULL == next_ptr) {
+-            next_ptr = _wlmtk_desktop_neighbor_workspace(workspace_ptr, false);
++            next_ptr = wlmtk_desktop_neighbor_workspace(workspace_ptr, false);
+         }
+     }
+ 
+@@ -473,6 +470,21 @@ wlmtk_workspace_t *wlmtk_desktop_get_shown_workspace(
+     return NULL;
+ }
+ 
++/* ------------------------------------------------------------------------- */
++wlmtk_workspace_t *wlmtk_desktop_neighbor_workspace(
++    wlmtk_workspace_t *workspace_ptr,
++    bool next)
++{
++    bs_dllist_node_t *dlnode_ptr = wlmtk_dlnode_from_workspace(workspace_ptr);
++    do {
++        dlnode_ptr = next ? dlnode_ptr->next_ptr : dlnode_ptr->prev_ptr;
++    } while (NULL != dlnode_ptr &&
++             wlmtk_workspace_get_wlr_output(
++                 wlmtk_workspace_from_dlnode(dlnode_ptr)) !=
++             wlmtk_workspace_get_wlr_output(workspace_ptr));
++    return wlmtk_workspace_from_dlnode(dlnode_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmtk_desktop_move_workspace(
+     wlmtk_desktop_t *desktop_ptr,
+@@ -495,19 +507,20 @@ void wlmtk_desktop_move_workspace(
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+-void wlmtk_desktop_destroy_last_workspace(wlmtk_desktop_t *desktop_ptr)
++wlmtk_workspace_t *wlmtk_desktop_vacate_last_workspace(
++    wlmtk_desktop_t *desktop_ptr)
+ {
+     wlmtk_workspace_t *ws_ptr = desktop_ptr->current_workspace_ptr;
+-    if (NULL == ws_ptr) return;
++    if (NULL == ws_ptr) return NULL;
+     wlmtk_workspace_t *next_ws_ptr;
+-    while (NULL != (next_ws_ptr = _wlmtk_desktop_neighbor_workspace(
++    while (NULL != (next_ws_ptr = wlmtk_desktop_neighbor_workspace(
+                         ws_ptr, true))) {
+         ws_ptr = next_ws_ptr;
+     }
+     // Guard clause: Must have further workspaces.
+-    wlmtk_workspace_t *prev_ws_ptr = _wlmtk_desktop_neighbor_workspace(
++    wlmtk_workspace_t *prev_ws_ptr = wlmtk_desktop_neighbor_workspace(
+         ws_ptr, false);
+-    if (NULL == prev_ws_ptr) return;
++    if (NULL == prev_ws_ptr) return NULL;
+ 
+     // Like Window Maker: On the last workspace, switch to the one before.
+     if (ws_ptr == desktop_ptr->current_workspace_ptr) {
+@@ -520,12 +533,9 @@ void wlmtk_desktop_destroy_last_workspace(wlmtk_desktop_t *desktop_ptr)
+     while (!bs_dllist_empty(windows_ptr)) {
+         wlmtk_window_t *window_ptr = wlmtk_window_from_dlnode(
+             windows_ptr->head_ptr);
+-        wlmtk_workspace_unmap_window(ws_ptr, window_ptr);
+-        wlmtk_workspace_map_window(prev_ws_ptr, window_ptr);
++        wlmtk_workspace_transfer_window(window_ptr, prev_ws_ptr);
+     }
+-
+-    wlmtk_desktop_remove_workspace(desktop_ptr, ws_ptr);
+-    wlmtk_workspace_destroy(ws_ptr);
++    return ws_ptr;
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -548,12 +558,12 @@ wlmtk_workspace_t *wlmtk_desktop_get_workspace_at(
+     wlmtk_workspace_t *ws_ptr = desktop_ptr->current_workspace_ptr;
+     if (NULL == ws_ptr) return NULL;
+     wlmtk_workspace_t *prev_ws_ptr;
+-    while (NULL != (prev_ws_ptr = _wlmtk_desktop_neighbor_workspace(
++    while (NULL != (prev_ws_ptr = wlmtk_desktop_neighbor_workspace(
+                         ws_ptr, false))) {
+         ws_ptr = prev_ws_ptr;
+     }
+     for (; NULL != ws_ptr && 0 < index; --index) {
+-        ws_ptr = _wlmtk_desktop_neighbor_workspace(ws_ptr, true);
++        ws_ptr = wlmtk_desktop_neighbor_workspace(ws_ptr, true);
+     }
+     return ws_ptr;
+ }
+@@ -862,7 +872,7 @@ void _wlmtk_desktop_enumerate_workspaces(wlmtk_desktop_t *desktop_ptr)
+          NULL != dlnode_ptr;
+          dlnode_ptr = dlnode_ptr->next_ptr) {
+         wlmtk_workspace_t *ws_ptr = wlmtk_workspace_from_dlnode(dlnode_ptr);
+-        wlmtk_workspace_t *prev_ptr = _wlmtk_desktop_neighbor_workspace(
++        wlmtk_workspace_t *prev_ptr = wlmtk_desktop_neighbor_workspace(
+             ws_ptr, false);
+         int index = 0;
+         if (NULL != prev_ptr) {
+@@ -873,22 +883,6 @@ void _wlmtk_desktop_enumerate_workspaces(wlmtk_desktop_t *desktop_ptr)
+     }
+ }
+ 
+-/* ------------------------------------------------------------------------- */
+-/** Returns the next (or previous) workspace on the same output, or NULL. */
+-wlmtk_workspace_t *_wlmtk_desktop_neighbor_workspace(
+-    wlmtk_workspace_t *workspace_ptr,
+-    bool next)
+-{
+-    bs_dllist_node_t *dlnode_ptr = wlmtk_dlnode_from_workspace(workspace_ptr);
+-    do {
+-        dlnode_ptr = next ? dlnode_ptr->next_ptr : dlnode_ptr->prev_ptr;
+-    } while (NULL != dlnode_ptr &&
+-             wlmtk_workspace_get_wlr_output(
+-                 wlmtk_workspace_from_dlnode(dlnode_ptr)) !=
+-             wlmtk_workspace_get_wlr_output(workspace_ptr));
+-    return wlmtk_workspace_from_dlnode(dlnode_ptr);
+-}
+-
+ /* ------------------------------------------------------------------------- */
+ /** See @ref wlmtk_desktop_switch_to_next_workspace. */
+ void _wlmtk_desktop_switch_to_neighbor_workspace(
+@@ -898,13 +892,13 @@ void _wlmtk_desktop_switch_to_neighbor_workspace(
+     wlmtk_workspace_t *from_ptr = desktop_ptr->current_workspace_ptr;
+     if (NULL == from_ptr) return;
+ 
+-    wlmtk_workspace_t *ws_ptr = _wlmtk_desktop_neighbor_workspace(
++    wlmtk_workspace_t *ws_ptr = wlmtk_desktop_neighbor_workspace(
+         from_ptr, next);
+     if (NULL == ws_ptr) {
+         if (NULL != wlmtk_workspace_get_wlr_output(from_ptr)) return;
+         ws_ptr = from_ptr;
+         wlmtk_workspace_t *w_ptr;
+-        while (NULL != (w_ptr = _wlmtk_desktop_neighbor_workspace(
++        while (NULL != (w_ptr = wlmtk_desktop_neighbor_workspace(
+                             ws_ptr, !next))) {
+             ws_ptr = w_ptr;
+         }
+@@ -1131,6 +1125,16 @@ static const bs_test_case_t _wlmtk_desktop_test_cases[] = {
+     BS_TEST_CASE_SENTINEL()
+ };
+ 
++/** Destroys the last workspace, as the workspace manager does. */
++static void _destroy_last(wlmtk_desktop_t *desktop_ptr)
++{
++    wlmtk_workspace_t *ws_ptr = wlmtk_desktop_vacate_last_workspace(
++        desktop_ptr);
++    if (NULL == ws_ptr) return;
++    wlmtk_desktop_remove_workspace(desktop_ptr, ws_ptr);
++    wlmtk_workspace_destroy(ws_ptr);
++}
++
+ /** Context for desktop unit tests. */
+ struct _wlmtk_desktop_test_context {
+     /** The wlr scene. */
+@@ -1276,7 +1280,7 @@ static void test_destroy_current_last(
+     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, w_ptr);
+     wlmtk_workspace_map_window(ws2_ptr, w_ptr);
+ 
+-    wlmtk_desktop_destroy_last_workspace(desktop_ptr);
++    _destroy_last(desktop_ptr);
+     BS_TEST_VERIFY_EQ(test_ptr, 1, bs_dllist_size(&desktop_ptr->workspaces));
+     BS_TEST_VERIFY_EQ(
+         test_ptr, ws1_ptr, wlmtk_desktop_get_current_workspace(desktop_ptr));
+@@ -1357,7 +1361,7 @@ void test_workspaces(bs_test_t *test_ptr)
+     wlmtk_util_connect_test_listener(
+         &wlmtk_desktop_events(desktop_ptr)->workspace_changed, &l);
+     // Empty? A no-op.
+-    wlmtk_desktop_destroy_last_workspace(desktop_ptr);
++    _destroy_last(desktop_ptr);
+ 
+     static const struct wlmtk_tile_style tstyle = {};
+     wlmtk_workspace_t *ws1_ptr = wlmtk_workspace_create(
+@@ -1376,7 +1380,7 @@ void test_workspaces(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_EQ(test_ptr, 1, l.calls);
+     wlmtk_util_clear_test_listener(&l);
+     // Will not destroy the last workspace.
+-    wlmtk_desktop_destroy_last_workspace(desktop_ptr);
++    _destroy_last(desktop_ptr);
+     BS_TEST_VERIFY_EQ(test_ptr, 1, bs_dllist_size(&desktop_ptr->workspaces));
+     BS_TEST_VERIFY_EQ(test_ptr, 0, l.calls);
+ 
+@@ -1433,7 +1437,7 @@ void test_workspaces(bs_test_t *test_ptr)
+         test_ptr,
+         wlmtk_workspace_fullscreen_element(ws2_ptr)->visible);
+     // Again: not destroying the workspace.
+-    wlmtk_desktop_destroy_last_workspace(desktop_ptr);
++    _destroy_last(desktop_ptr);
+     BS_TEST_VERIFY_EQ(test_ptr, 1, bs_dllist_size(&desktop_ptr->workspaces));
+     BS_TEST_VERIFY_EQ(test_ptr, 0, l.calls);
+ 
+@@ -1442,7 +1446,7 @@ void test_workspaces(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_EQ(test_ptr, 1, l.calls);
+     wlmtk_util_clear_test_listener(&l);
+     BS_TEST_VERIFY_EQ(test_ptr, 2, bs_dllist_size(&desktop_ptr->workspaces));
+-    wlmtk_desktop_destroy_last_workspace(desktop_ptr);
++    _destroy_last(desktop_ptr);
+     BS_TEST_VERIFY_EQ(test_ptr, 1, bs_dllist_size(&desktop_ptr->workspaces));
+     BS_TEST_VERIFY_EQ(test_ptr, 1, l.calls);
+     wlmtk_util_clear_test_listener(&l);
+diff --git a/src/toolkit/window.c b/src/toolkit/window.c
+index 409f972..aeeff17 100644
+--- a/src/toolkit/window.c
++++ b/src/toolkit/window.c
+@@ -425,11 +425,6 @@ void wlmtk_window_request_bounding_box(
+ {
+     if (window_ptr->fullscreen || NULL == window_ptr->workspace_ptr) return;
+ 
+-    // Decorations: the bordered element minus the content, as for maximize.
+-    struct wlr_box wbox = wlmtk_element_get_dimensions_box(
+-        wlmtk_bordered_element(&window_ptr->bordered));
+-    struct wlr_box cbox = wlmtk_element_get_dimensions_box(
+-        window_ptr->content_element_ptr);
+     // Offset of the bounding box from the element's position (title bar).
+     struct wlr_box bbox = wlmtk_window_get_bounding_box(window_ptr);
+     int x, y;
+@@ -438,9 +433,24 @@ void wlmtk_window_request_bounding_box(
+     wlmtk_workspace_set_window_position(
+         window_ptr->workspace_ptr, window_ptr,
+         box_ptr->x - (bbox.x - x), box_ptr->y - (bbox.y - y));
++    wlmtk_window_request_bounding_size(
++        window_ptr, box_ptr->width, box_ptr->height);
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmtk_window_request_bounding_size(
++    wlmtk_window_t *window_ptr,
++    int width,
++    int height)
++{
++    // Decorations: the bordered element minus the content, as for maximize.
++    struct wlr_box wbox = wlmtk_element_get_dimensions_box(
++        wlmtk_bordered_element(&window_ptr->bordered));
++    struct wlr_box cbox = wlmtk_element_get_dimensions_box(
++        window_ptr->content_element_ptr);
+     struct wlr_box content = {
+-        .width = BS_MAX(1, box_ptr->width - (wbox.width - cbox.width)),
+-        .height = BS_MAX(1, box_ptr->height - (wbox.height - cbox.height)),
++        .width = BS_MAX(1, width - (wbox.width - cbox.width)),
++        .height = BS_MAX(1, height - (wbox.height - cbox.height)),
+     };
+     wlmtk_window_request_size(window_ptr, &content);
+ }
+diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
+index af58238..2ceefa3 100644
+--- a/src/toolkit/workspace.c
++++ b/src/toolkit/workspace.c
+@@ -252,6 +252,12 @@ static const int _wlmtk_workspace_placement_step = 24;
+ 
+ static wlmtk_window_t *_wlmtk_workspace_topmost_visible_window(
+     wlmtk_workspace_t *workspace_ptr);
++static bool _wlmtk_workspace_release_window(
++    wlmtk_workspace_t *workspace_ptr,
++    wlmtk_window_t *window_ptr);
++static void _wlmtk_workspace_remove_window(
++    wlmtk_workspace_t *workspace_ptr,
++    wlmtk_window_t *window_ptr);
+ static void _wlmtk_workspace_refocus_moved_window(
+     wlmtk_workspace_t *workspace_ptr,
+     wlmtk_container_t *container_ptr,
+@@ -612,34 +618,12 @@ void wlmtk_workspace_map_window_with_hint(
+ void wlmtk_workspace_unmap_window(wlmtk_workspace_t *workspace_ptr,
+                                    wlmtk_window_t *window_ptr)
+ {
+-    bool need_activation = false;
+-
+     BS_ASSERT(workspace_ptr == wlmtk_window_get_workspace(window_ptr));
+ 
+-    if (workspace_ptr->grabbed_window_ptr == window_ptr) {
+-        wlmtk_fsm_event(&workspace_ptr->fsm, PFSME_RESET, NULL);
+-        BS_ASSERT(NULL == workspace_ptr->grabbed_window_ptr);
+-    }
+-
+-    if (workspace_ptr->activated_window_ptr == window_ptr) {
+-        wlmtk_workspace_activate_window(workspace_ptr, NULL);
+-        need_activation = true;
+-    }
+-    if (workspace_ptr->formerly_activated_window_ptr == window_ptr) {
+-        workspace_ptr->formerly_activated_window_ptr = NULL;
+-        need_activation = true;
+-    }
+-
++    bool need_activation = _wlmtk_workspace_release_window(
++        workspace_ptr, window_ptr);
+     wlmtk_element_set_visible(wlmtk_window_element(window_ptr), false);
+-
+-    // A fullscreen window is in the window container while another window
+-    // is activated (see @ref _wlmtk_workspace_stack_fullscreen_for).
+-    wlmtk_container_remove_element(
+-        wlmtk_window_element(window_ptr)->parent_container_ptr,
+-        wlmtk_window_element(window_ptr));
+-    bs_dllist_remove(&workspace_ptr->windows,
+-                     wlmtk_dlnode_from_window(window_ptr));
+-    wlmtk_window_set_workspace(window_ptr, NULL);
++    _wlmtk_workspace_remove_window(workspace_ptr, window_ptr);
+     if (NULL != workspace_ptr->desktop_ptr) {
+         wl_signal_emit(
+             &wlmtk_desktop_events(workspace_ptr->desktop_ptr)->window_unmapped,
+@@ -655,6 +639,37 @@ void wlmtk_workspace_unmap_window(wlmtk_workspace_t *workspace_ptr,
+     }
+ }
+ 
++/* ------------------------------------------------------------------------- */
++void wlmtk_workspace_transfer_window(
++    wlmtk_window_t *window_ptr,
++    wlmtk_workspace_t *to_ptr)
++{
++    wlmtk_workspace_t *from_ptr = wlmtk_window_get_workspace(window_ptr);
++    if (from_ptr == to_ptr) return;
++
++    bool need_activation = _wlmtk_workspace_release_window(
++        from_ptr, window_ptr);
++    _wlmtk_workspace_remove_window(from_ptr, window_ptr);
++
++    wlmtk_container_add_element(
++        &to_ptr->window_container, wlmtk_window_element(window_ptr));
++    bs_dllist_push_front(
++        &to_ptr->windows, wlmtk_dlnode_from_window(window_ptr));
++    wlmtk_window_set_workspace(window_ptr, to_ptr);
++    if (!wlmtk_window_is_minimized(window_ptr)) {
++        if (to_ptr->enabled) {
++            wlmtk_workspace_activate_window(to_ptr, window_ptr);
++        } else {
++            to_ptr->formerly_activated_window_ptr = window_ptr;
++        }
++    }
++
++    if (need_activation) {
++        wlmtk_workspace_activate_window(
++            from_ptr, _wlmtk_workspace_topmost_visible_window(from_ptr));
++    }
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmtk_workspace_set_window_position(
+     wlmtk_workspace_t *workspace_ptr,
+@@ -962,6 +977,50 @@ wlmtk_window_t *_wlmtk_workspace_topmost_visible_window(
+     return NULL;
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * Ends what the workspace does with the window: Move or resize, activation.
++ *
++ * @return Whether another window should be activated instead.
++ */
++bool _wlmtk_workspace_release_window(
++    wlmtk_workspace_t *workspace_ptr,
++    wlmtk_window_t *window_ptr)
++{
++    bool need_activation = false;
++
++    if (workspace_ptr->grabbed_window_ptr == window_ptr) {
++        wlmtk_fsm_event(&workspace_ptr->fsm, PFSME_RESET, NULL);
++        BS_ASSERT(NULL == workspace_ptr->grabbed_window_ptr);
++    }
++
++    if (workspace_ptr->activated_window_ptr == window_ptr) {
++        wlmtk_workspace_activate_window(workspace_ptr, NULL);
++        need_activation = true;
++    }
++    if (workspace_ptr->formerly_activated_window_ptr == window_ptr) {
++        workspace_ptr->formerly_activated_window_ptr = NULL;
++        need_activation = true;
++    }
++    return need_activation;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Takes the window out of the workspace's container and list. */
++void _wlmtk_workspace_remove_window(
++    wlmtk_workspace_t *workspace_ptr,
++    wlmtk_window_t *window_ptr)
++{
++    // A fullscreen window is in the window container while another window
++    // is activated (see @ref _wlmtk_workspace_stack_fullscreen_for).
++    wlmtk_container_remove_element(
++        wlmtk_window_element(window_ptr)->parent_container_ptr,
++        wlmtk_window_element(window_ptr));
++    bs_dllist_remove(&workspace_ptr->windows,
++                     wlmtk_dlnode_from_window(window_ptr));
++    wlmtk_window_set_workspace(window_ptr, NULL);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Gives `window_ptr` the focus again, after it moved between the window and
+@@ -1708,6 +1767,7 @@ void _wlmtk_workspace_output_extents_destroy(bs_avltree_node_t *node_ptr)
+ 
+ static void test_create_destroy(bs_test_t *test_ptr);
+ static void test_map_unmap(bs_test_t *test_ptr);
++static void test_transfer(bs_test_t *test_ptr);
+ static void test_move(bs_test_t *test_ptr);
+ static void test_unmap_during_move(bs_test_t *test_ptr);
+ static void test_resize(bs_test_t *test_ptr);
+@@ -1734,6 +1794,7 @@ static void _wlmtk_workspace_test_unmap_and_destroy_window(
+ static const bs_test_case_t _wlmtk_workspace_test_cases[] = {
+     { 1, "create_destroy", test_create_destroy },
+     { 1, "map_unmap", test_map_unmap },
++    { 1, "transfer", test_transfer },
+     { 1, "move", test_move },
+     { 1, "unmap_during_move", test_unmap_during_move },
+     { 1, "resize", test_resize },
+@@ -1953,6 +2014,54 @@ void test_map_unmap(bs_test_t *test_ptr)
+     wlr_scene_node_destroy(&wlr_scene_ptr->tree.node);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Transfers windows: They stay mapped, and keep their states. */
++void test_transfer(bs_test_t *test_ptr)
++{
++    struct _wlmtk_workspace_test_context *c_ptr = bs_test_context(test_ptr);
++    wlmtk_workspace_t *from_ptr = c_ptr->workspace_ptr;
++    wlmtk_workspace_t *to_ptr = wlmtk_workspace_create(
++        c_ptr->wlr_output_layout_ptr, "to", &_wlmtk_workspace_test_tile_style);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, to_ptr);
++    wlmtk_workspace_enable(from_ptr, true);
++
++    wlmtk_window_t *w1 = wlmtk_test_window_create(NULL);
++    wlmtk_window_t *w2 = wlmtk_test_window_create(NULL);
++    wlmtk_workspace_map_window(from_ptr, w1);
++    wlmtk_workspace_map_window(from_ptr, w2);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, w2, wlmtk_workspace_get_activated_window(from_ptr));
++
++    wlmtk_workspace_set_window_position(from_ptr, w2, 7, 8);
++    wlmtk_workspace_transfer_window(w2, to_ptr);
++    BS_TEST_VERIFY_EQ(test_ptr, to_ptr, wlmtk_window_get_workspace(w2));
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_window_element(w2)->visible);
++    BS_TEST_VERIFY_EQ(test_ptr, 7, wlmtk_window_element(w2)->x);
++    BS_TEST_VERIFY_EQ(test_ptr, 8, wlmtk_window_element(w2)->y);
++    BS_TEST_VERIFY_EQ(test_ptr, 1, bs_dllist_size(&from_ptr->windows));
++    BS_TEST_VERIFY_EQ(test_ptr, 1, bs_dllist_size(&to_ptr->windows));
++
++    // The workspace left behind activates what remains there. The other one
++    // activates the window once it is enabled.
++    BS_TEST_VERIFY_EQ(
++        test_ptr, w1, wlmtk_workspace_get_activated_window(from_ptr));
++    BS_TEST_VERIFY_FALSE(test_ptr, wlmtk_window_is_activated(w2));
++    wlmtk_workspace_enable(from_ptr, false);
++    wlmtk_workspace_enable(to_ptr, true);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, w2, wlmtk_workspace_get_activated_window(to_ptr));
++
++    // Minimized: Stays so.
++    wlmtk_workspace_minimize_window(to_ptr, w2);
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_window_is_minimized(w2));
++    wlmtk_workspace_transfer_window(w2, from_ptr);
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_window_is_minimized(w2));
++    BS_TEST_VERIFY_FALSE(test_ptr, wlmtk_window_element(w2)->visible);
++    BS_TEST_VERIFY_EQ(test_ptr, 0, bs_dllist_size(&to_ptr->windows));
++
++    wlmtk_workspace_destroy(to_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** Tests moving a window. */
+ void test_move(bs_test_t *test_ptr)
+diff --git a/src/workspace_manager.c b/src/workspace_manager.c
+index 52a3cd9..fc5b71f 100644
+--- a/src/workspace_manager.c
++++ b/src/workspace_manager.c
+@@ -53,6 +53,8 @@ struct wlm_workspace_manager {
+     bs_dllist_t               clients;
+     /** Workspaces, through @ref _wlm_wsmgr_workspace::dlnode. */
+     bs_dllist_t               workspaces;
++    /** Counter for @ref _wlm_wsmgr_workspace::id_ptr. */
++    size_t                    last_id;
+     /** Tracks all outputs, so they can be reported to clients. */
+     wlmtk_output_tracker_t    *output_tracker_ptr;
+ 
+@@ -70,7 +72,7 @@ struct _wlm_wsmgr_workspace {
+     bs_dllist_node_t          dlnode;
+     /** The actual @ref wlmtk_workspace_t connected here. */
+     wlmtk_workspace_t         *wlmtk_workspace_ptr;
+-    /** ID of the workspace. We use 'workspaceNN' for NN in [1, 99]. */
++    /** ID of the workspace: 'workspaceNN', never used twice in a session. */
+     char                      *id_ptr;
+     /**
+      * List of workspace handles across the connected clients. Linked through
+@@ -384,18 +386,27 @@ bool wlm_workspace_manager_apply_state(
+ bool wlm_workspace_manager_add_workspace(
+     struct wlm_workspace_manager *workspace_manager_ptr,
+     const char *name_ptr)
++{
++    return NULL != wlm_workspace_manager_create_workspace(
++        workspace_manager_ptr, name_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++wlmtk_workspace_t *wlm_workspace_manager_create_workspace(
++    struct wlm_workspace_manager *workspace_manager_ptr,
++    const char *name_ptr)
+ {
+     if (_wlm_wsmgr_max_workspaces <=
+         bs_dllist_size(&workspace_manager_ptr->workspaces)) {
+         bs_log(BS_WARNING, "Already 99 workspaces registered.");
+-        return false;
++        return NULL;
+     }
+ 
+     struct _wlm_wsmgr_workspace *workspace_ptr = _wlm_wsmgr_workspace_create(
+         workspace_manager_ptr->wlr_output_layout_ptr,
+         name_ptr,
+-        bs_dllist_size(&workspace_manager_ptr->workspaces) + 1);
+-    if (NULL == workspace_ptr) return false;
++        ++workspace_manager_ptr->last_id);
++    if (NULL == workspace_ptr) return NULL;
+ 
+     wlmtk_desktop_add_workspace(
+         workspace_manager_ptr->desktop_ptr,
+@@ -419,31 +430,40 @@ bool wlm_workspace_manager_add_workspace(
+         &workspace_manager_ptr->clients,
+         _wlm_wsmgr_client_dlnode_done,
+         NULL);
+-    return true;
++    return workspace_ptr->wlmtk_workspace_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlm_workspace_manager_remove_workspace(
++    struct wlm_workspace_manager *workspace_manager_ptr,
++    wlmtk_workspace_t *wlmtk_workspace_ptr)
++{
++    for (bs_dllist_node_t *dlnode_ptr =
++             workspace_manager_ptr->workspaces.head_ptr;
++         NULL != dlnode_ptr;
++         dlnode_ptr = dlnode_ptr->next_ptr) {
++        struct _wlm_wsmgr_workspace *workspace_ptr = BS_CONTAINER_OF(
++            dlnode_ptr, struct _wlm_wsmgr_workspace, dlnode);
++        if (workspace_ptr->wlmtk_workspace_ptr != wlmtk_workspace_ptr) continue;
++
++        bs_dllist_remove(&workspace_manager_ptr->workspaces, dlnode_ptr);
++        _wlm_wsmgr_workspace_destroy(workspace_ptr);
++        bs_dllist_for_each(
++            &workspace_manager_ptr->clients,
++            _wlm_wsmgr_client_dlnode_done,
++            NULL);
++        return;
++    }
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+ bool wlm_workspace_manager_destroy_last_workspace(
+     struct wlm_workspace_manager *workspace_manager_ptr)
+ {
+-    struct _wlm_wsmgr_workspace *workspace_ptr = BS_CONTAINER_OF(
+-        workspace_manager_ptr->workspaces.tail_ptr,
+-        struct _wlm_wsmgr_workspace,
+-        dlnode);
+-    wlmtk_workspace_t *curr_ws_ptr = wlmtk_desktop_get_current_workspace(
++    wlmtk_workspace_t *ws_ptr = wlmtk_desktop_vacate_last_workspace(
+         workspace_manager_ptr->desktop_ptr);
+-    if (NULL == workspace_ptr ||
+-        workspace_ptr->wlmtk_workspace_ptr == curr_ws_ptr) return false;
+-
+-    bs_dllist_node_t *dlnode_ptr = bs_dllist_pop_back(
+-        &workspace_manager_ptr->workspaces);
+-    BS_ASSERT(dlnode_ptr == &workspace_ptr->dlnode);
+-    _wlm_wsmgr_workspace_destroy(workspace_ptr);
+-
+-    bs_dllist_for_each(
+-        &workspace_manager_ptr->clients,
+-        _wlm_wsmgr_client_dlnode_done,
+-        NULL);
++    if (NULL == ws_ptr) return false;
++    wlm_workspace_manager_remove_workspace(workspace_manager_ptr, ws_ptr);
+     return true;
+ }
+ 
+diff --git a/src/workspace_manager.h b/src/workspace_manager.h
+index fbbc0d6..1dbbd66 100644
+--- a/src/workspace_manager.h
++++ b/src/workspace_manager.h
+@@ -81,7 +81,31 @@ bool wlm_workspace_manager_add_workspace(
+     const char *name_ptr);
+ 
+ /**
+- * Destroys the last workspace. Unless it is active.
++ * Adds a workspace, as @ref wlm_workspace_manager_add_workspace.
++ *
++ * @param workspace_manager_ptr
++ * @param name_ptr
++ *
++ * @return The workspace, or NULL on error.
++ */
++wlmtk_workspace_t *wlm_workspace_manager_create_workspace(
++    struct wlm_workspace_manager *workspace_manager_ptr,
++    const char *name_ptr);
++
++/**
++ * Removes a workspace from the desktop and destroys it. It must not have any
++ * windows.
++ *
++ * @param workspace_manager_ptr
++ * @param wlmtk_workspace_ptr
++ */
++void wlm_workspace_manager_remove_workspace(
++    struct wlm_workspace_manager *workspace_manager_ptr,
++    wlmtk_workspace_t *wlmtk_workspace_ptr);
++
++/**
++ * Destroys the last workspace, if it is not the only one. Windows on it move
++ * to the workspace before.
+  *
+  * @param workspace_manager_ptr
+  *
+diff --git a/src/zones.c b/src/zones.c
+index 00f50fb..32acd35 100644
+--- a/src/zones.c
++++ b/src/zones.c
+@@ -1903,8 +1903,7 @@ static void _apply_rules(wlmaker_zones_t *zones_ptr, zones_window_t *w)
+             zones_ptr->server_ptr->desktop_ptr, (size_t)(r->workspace - 1));
+         wlmtk_workspace_t *cur_ptr = wlmtk_window_get_workspace(window_ptr);
+         if (NULL != ws_ptr && NULL != cur_ptr && ws_ptr != cur_ptr) {
+-            wlmtk_workspace_unmap_window(cur_ptr, window_ptr);
+-            wlmtk_workspace_map_window(ws_ptr, window_ptr);
++            wlmtk_workspace_transfer_window(window_ptr, ws_ptr);
+         }
+     }
+     struct wlr_output *o = wlmtk_window_get_wlr_output(window_ptr);

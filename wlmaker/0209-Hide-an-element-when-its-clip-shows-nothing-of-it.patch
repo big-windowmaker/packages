@@ -1,0 +1,135 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Thu, 10 Dec 2026 23:34:56 -0300
+Subject: [PATCH] Hide an element when its clip shows nothing of it
+
+A window scrolled entirely onto a neighboring output got a clip outside its bounds. The scene treats an empty clip as none, so the frame drew in full on the other monitor around a transparent surface.
+---
+ include/toolkit/element.h | 13 +++++++++++++
+ src/toolkit/element.c     | 19 ++++++++++++++-----
+ src/toolkit/rectangle.c   | 12 ++++++++++++
+ src/toolkit/surface.c     |  6 ++++--
+ 4 files changed, 43 insertions(+), 7 deletions(-)
+
+diff --git a/include/toolkit/element.h b/include/toolkit/element.h
+index 1a33f7f..501e473 100644
+--- a/include/toolkit/element.h
++++ b/include/toolkit/element.h
+@@ -253,6 +253,8 @@ struct _wlmtk_element_t {
+     int                       clip_x;
+     /** See @ref wlmtk_element_t::clip_x. */
+     int                       clip_y;
++    /** The clip is not empty, but shows nothing of the element. */
++    bool                      clipped_away;
+     /** Whether the pointer is currently within the element's bounds. */
+     bool                      pointer_inside;
+ 
+@@ -385,6 +387,17 @@ struct wlr_box wlmtk_element_clip_leaf(
+     int width,
+     int height);
+ 
++/**
++ * For elements with a scene node, when applying a clip: Has the node disabled
++ * while the clip shows nothing of it.
++ *
++ * @param element_ptr
++ * @param clipped_away
++ */
++void wlmtk_element_set_clipped_away(
++    wlmtk_element_t *element_ptr,
++    bool clipped_away);
++
+ /** Calls @ref wlmtk_container_invalidate_layout on the parent container. */
+ void wlmtk_element_invalidate_parent_layout(wlmtk_element_t *element_ptr);
+ 
+diff --git a/src/toolkit/element.c b/src/toolkit/element.c
+index 2f98a55..a8eaf9d 100644
+--- a/src/toolkit/element.c
++++ b/src/toolkit/element.c
+@@ -346,11 +346,10 @@ struct wlr_box wlmtk_element_clip_leaf(
+     int height)
+ {
+     struct wlr_box box = { .width = width, .height = height };
+-    if (element_ptr->clipped &&
+-        !wlr_box_intersection(&box, &box, &element_ptr->clip)) {
+-        // Nothing to draw: The node gets disabled.
+-        box = (struct wlr_box){ .width = width, .height = height };
+-    }
++    bool away = element_ptr->clipped &&
++        !wlr_box_intersection(&box, &box, &element_ptr->clip);
++    if (away) box = (struct wlr_box){ .width = width, .height = height };
++    wlmtk_element_set_clipped_away(element_ptr, away);
+     int x, y;
+     wlmtk_element_get_position(element_ptr, &x, &y);
+     element_ptr->clip_x = box.x;
+@@ -362,6 +361,15 @@ struct wlr_box wlmtk_element_clip_leaf(
+     return box;
+ }
+ 
++/* ------------------------------------------------------------------------- */
++void wlmtk_element_set_clipped_away(
++    wlmtk_element_t *element_ptr,
++    bool clipped_away)
++{
++    element_ptr->clipped_away = clipped_away;
++    _wlmtk_element_update_enabled(element_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ bool wlmtk_element_pointer_motion(
+     wlmtk_element_t *element_ptr,
+@@ -473,6 +481,7 @@ void _wlmtk_element_update_enabled(wlmtk_element_t *element_ptr)
+     wlr_scene_node_set_enabled(
+         element_ptr->wlr_scene_node_ptr,
+         element_ptr->visible &&
++        !element_ptr->clipped_away &&
+         (!element_ptr->clipped || !wlr_box_empty(&element_ptr->clip)));
+ }
+ 
+diff --git a/src/toolkit/rectangle.c b/src/toolkit/rectangle.c
+index 7100106..1ada381 100644
+--- a/src/toolkit/rectangle.c
++++ b/src/toolkit/rectangle.c
+@@ -432,6 +432,18 @@ void test_clip(bs_test_t *test_ptr)
+     wlmtk_element_set_position(e_ptr, 30, 0);
+     BS_TEST_VERIFY_EQ(test_ptr, 90, r_ptr->wlr_scene_rect_ptr->width);
+ 
++    // A clip beside the rectangle hides it, also once it is drawn anew.
++    clip = (struct wlr_box){ .x = 200, .width = 500, .height = 20 };
++    wlmtk_element_set_clip(&c.super_element, &clip);
++    BS_TEST_VERIFY_FALSE(test_ptr, r_ptr->wlr_scene_rect_ptr->node.enabled);
++    wlmtk_rectangle_set_size(r_ptr, 100, 50);
++    wlmtk_element_set_visible(e_ptr, false);
++    wlmtk_element_set_visible(e_ptr, true);
++    BS_TEST_VERIFY_FALSE(test_ptr, r_ptr->wlr_scene_rect_ptr->node.enabled);
++    wlmtk_rectangle_set_size(r_ptr, 300, 50);
++    BS_TEST_VERIFY_TRUE(test_ptr, r_ptr->wlr_scene_rect_ptr->node.enabled);
++    wlmtk_rectangle_set_size(r_ptr, 100, 50);
++
+     // An empty clip hides it, while it stays visible to the toolkit.
+     wlmtk_element_set_clip(&c.super_element, &(struct wlr_box){});
+     BS_TEST_VERIFY_FALSE(test_ptr, r_ptr->wlr_scene_rect_ptr->node.enabled);
+diff --git a/src/toolkit/surface.c b/src/toolkit/surface.c
+index 0d6ad03..0b0111b 100644
+--- a/src/toolkit/surface.c
++++ b/src/toolkit/surface.c
+@@ -775,15 +775,17 @@ void _wlmtk_surface_element_apply_clip(wlmtk_element_t *element_ptr)
+         geometry = surface_ptr->wlr_xdg_surface_ptr->geometry;
+     }
+     bool crop = surface_ptr->clip_to_geometry && !wlr_box_empty(&geometry);
++    bool away = false;
+     struct wlr_box box = geometry;
+     if (element_ptr->clipped && !wlr_box_empty(&element_ptr->clip)) {
+         box = element_ptr->clip;
+         box.x += geometry.x;
+         box.y += geometry.y;
+-        // No overlap with the geometry: The parent hides the surface.
+-        if (crop) wlr_box_intersection(&box, &box, &geometry);
++        // To the scene, an empty clip is none.
++        away = crop && !wlr_box_intersection(&box, &box, &geometry);
+         crop = true;
+     }
++    wlmtk_element_set_clipped_away(element_ptr, away);
+     wlr_scene_subsurface_tree_set_clip(
+         &surface_ptr->wlr_scene_tree_ptr->node, crop ? &box : NULL);
+ }

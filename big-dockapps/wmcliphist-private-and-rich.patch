@@ -1,0 +1,282 @@
+wmcliphist: private mode and copies with images, files or HTML
+
+The application menu gets "Private mode", the same switch as the
+Clipboard window (big-wm-clipboard --private): while it is on, nothing
+copied is kept and the copy before it is not given back in its place.
+Switching it waits for the helper; a switch that fails is said, and one
+on keeps wmcliphist private anyway, so a copy made meanwhile is not kept.
+A poll made in the private mode is not kept when it is answered later.
+Without XFixes the text read directly is checked too.
+A copy offering an image, files or text/html runs
+big-wm-clipboard --capture, which reads those formats as an
+application pasting would; the text still reaches the history here, and
+both land on one item.
+
+--- a/wmcliphist/bigwm.c
++++ b/wmcliphist/bigwm.c
+@@ -63,6 +63,139 @@ run_with_input(const gchar *arg1, const gchar *arg2, const gchar *content)
+ 	close(in);
+ }
+ 
++/* The helper with arguments and nothing on its input, not waited for. */
++static void
++run_helper(const gchar *arg1, const gchar *arg2)
++{
++	gchar	*argv[4];
++	GError	*error = NULL;
++
++	if (helper() == NULL)
++		return;
++	argv[0] = helper();
++	argv[1] = (gchar *) arg1;
++	argv[2] = (gchar *) arg2;
++	argv[3] = NULL;
++	if (!g_spawn_async(NULL, argv, NULL,
++			G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
++			NULL, NULL, NULL, &error))
++		g_clear_error(&error);
++}
++
++/*
++ * Set when switching the private mode on failed: wmcliphist keeps nothing
++ * anyway, so a copy made while the helper ran, read only after it, is not
++ * kept either. Switching the mode off clears it.
++ */
++static gboolean	held = FALSE;
++
++/*
++ * The private mode of big-wm-clipboard: while its file is in the session's
++ * runtime directory nothing copied is kept, here or in the database. The
++ * file goes away with the session.
++ */
++static gboolean
++session_private(void)
++{
++	const gchar *runtime = g_getenv("XDG_RUNTIME_DIR");
++	gchar	*path;
++	gboolean on;
++
++	if (helper() == NULL || runtime == NULL || *runtime == '\0')
++		return FALSE;
++	path = g_build_filename(runtime, "big-wm", "clipboard-private", NULL);
++	on = g_file_test(path, G_FILE_TEST_EXISTS);
++	g_free(path);
++	return on;
++}
++
++gboolean
++bigwm_private(void)
++{
++	return held || session_private();
++}
++
++static GtkWidget *private_item = NULL;
++
++/*
++ * Waited for: until the helper has made its file, a copy would still be
++ * kept. A switch that did not happen is said; one on stays on here.
++ */
++static void
++private_toggled(GtkCheckMenuItem *item, gpointer data)
++{
++	gchar	*argv[4];
++	gboolean on = gtk_check_menu_item_get_active(item);
++	GError	*error = NULL;
++
++	(void) data;
++	argv[0] = helper();
++	argv[1] = "--private";
++	argv[2] = on ? "on" : "off";
++	argv[3] = NULL;
++	if (!g_spawn_sync(NULL, argv, NULL,
++			G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
++			NULL, NULL, NULL, NULL, NULL, &error))
++		g_clear_error(&error);
++	held = on && !session_private();
++	bigwm_sync_menu();
++	if (session_private() != on) {
++		/* not modal: a modal dialog's grab stops the clipboard
++		 * requests, and copies made meanwhile would be lost */
++		GtkWidget *dialog = gtk_message_dialog_new(NULL, 0,
++				GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s",
++				g_dgettext("big-wm",
++					"Could not change the private mode."));
++
++		gtk_window_set_title(GTK_WINDOW(dialog),
++				g_dgettext("big-wm", "Private mode"));
++		g_signal_connect(dialog, "response",
++				G_CALLBACK(gtk_widget_destroy), NULL);
++		gtk_widget_show(dialog);
++	}
++}
++
++/* "Private mode" in the application menu, in the session's language. */
++void
++bigwm_menu(GtkWidget *menu)
++{
++	if (helper() == NULL)
++		return;
++	private_item = gtk_check_menu_item_new_with_label(
++			g_dgettext("big-wm", "Private mode"));
++	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(private_item),
++			bigwm_private());
++	g_signal_connect(G_OBJECT(private_item), "toggled",
++			G_CALLBACK(private_toggled), NULL);
++	gtk_menu_shell_append(GTK_MENU_SHELL(menu), private_item);
++}
++
++/* The window or the command line may have switched the mode meanwhile. */
++void
++bigwm_sync_menu(void)
++{
++	if (private_item == NULL)
++		return;
++	g_signal_handlers_block_by_func(private_item,
++			G_CALLBACK(private_toggled), NULL);
++	gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(private_item),
++			bigwm_private());
++	g_signal_handlers_unblock_by_func(private_item,
++			G_CALLBACK(private_toggled), NULL);
++}
++
++/*
++ * A copy with an image, files or formatted text (X11): the helper reads
++ * those formats itself, as an application pasting would. The text, when
++ * there is one, still goes through bigwm_store; both land on one item.
++ */
++void
++bigwm_capture(void)
++{
++	if (!bigwm_wayland())
++		run_helper("--capture", NULL);
++}
++
+ void
+ bigwm_store(const gchar *content)
+ {
+@@ -172,6 +305,7 @@ on_sigusr2(gpointer data)
+ 	locked_count = 0;
+ 	selected = NULL;
+ 	bigwm_load();
++	bigwm_sync_menu();
+ 	return G_SOURCE_CONTINUE;
+ }
+ 
+--- a/wmcliphist/clipboard.c
++++ b/wmcliphist/clipboard.c
+@@ -54,7 +54,13 @@ static gint	processing = 0;
+ static guint	take_up_gen = 0;
+ 
+ #define GEN_DATA()	GUINT_TO_POINTER(owner_gen)
+-#define IS_STALE(d)	((d) != NULL && GPOINTER_TO_UINT(d) != owner_gen)
++#define IS_STALE(d)	((d) != NULL && (d) != PRIVATE_POLL && \
++			 GPOINTER_TO_UINT(d) != owner_gen)
++
++/* A poll made in the private mode: its answer may come after the mode was
++ * switched off (the switch waits for the helper), and is not kept either. */
++static gchar	private_poll;
++#define PRIVATE_POLL	((gpointer) &private_poll)
+ 
+ static void
+ take_up_last_copy(void)
+@@ -148,6 +154,20 @@ my_get_selection_text(GtkClipboard *cb, const gchar *text, gpointer
+ 	if (strlen(text) > MAX_ITEM_BYTES) {
+ 		return_void();
+ 	}
++	if (data == PRIVATE_POLL || bigwm_private()) {
++		/* nothing kept (also without XFixes, where no targets come
++		 * first); the text is the previous content now, so leaving
++		 * the private mode does not record it, and the copy before
++		 * it is not given back in its place */
++		if (has_old_content > 0)
++			g_free(old_content);
++		old_content = g_strdup(text);
++		has_old_content = 1;
++		old_eligible = FALSE;
++		if (current)
++			remember_last(NULL);
++		return_void();
++	}
+ 	if (published != NULL && strcmp(text, published) == 0) {
+ 		/* our own item coming back, or an application copying
+ 		 * the same text: already in the history, and the last copy */
+@@ -346,9 +366,16 @@ targets_received(GtkClipboard *cb, GdkAtom *atoms, gint n_atoms, gpointer data)
+ 	gint	content = 0;
+ 	gboolean utf8 = FALSE;
+ 	gboolean text = FALSE;
++	gboolean rich = FALSE;
+ 
+ 	if (IS_STALE(data))
+ 		return;		/* a newer owner: its own request follows */
++	if (bigwm_private()) {
++		/* nothing kept, and the copy before the private one is not
++		 * given back in its place */
++		remember_last(NULL);
++		return;
++	}
+ 	for (i = 0; i < n_atoms; i++) {
+ 		gchar	*name = gdk_atom_name(atoms[i]);
+ 		gboolean secret = name != NULL &&
+@@ -364,6 +391,10 @@ targets_received(GtkClipboard *cb, GdkAtom *atoms, gint n_atoms, gpointer data)
+ 		    strcmp(name, "TEXT") == 0 || strcmp(name, "COMPOUND_TEXT") == 0 ||
+ 		    strncmp(name, "text/plain", 10) == 0))
+ 			text = TRUE;
++		if (name != NULL && (strncmp(name, "image/", 6) == 0 ||
++		    strcmp(name, "text/uri-list") == 0 || strcmp(name, "text/html") == 0 ||
++		    strcmp(name, "x-special/gnome-copied-files") == 0))
++			rich = TRUE;
+ 		g_free(name);
+ 		if (secret) {
+ 			/* never kept, and the copy before it is not given
+@@ -388,6 +419,8 @@ targets_received(GtkClipboard *cb, GdkAtom *atoms, gint n_atoms, gpointer data)
+ 		take_up_last_copy();
+ 		return;
+ 	}
++	if (rich)
++		bigwm_capture();
+ 	if (!utf8 && !text) {
+ 		/* an image or files only: the last copy is not text, and no
+ 		 * older text replaces it when its application goes away */
+@@ -428,7 +461,8 @@ poll_selection(gpointer data)
+ {
+ 	(void) data;
+ 	gtk_clipboard_request_text(gtk_clipboard_get(clipboard),
+-			my_get_selection_text, NULL);
++			my_get_selection_text,
++			bigwm_private() ? PRIVATE_POLL : NULL);
+ 	return TRUE;
+ }
+ 
+--- a/wmcliphist/gui.c
++++ b/wmcliphist/gui.c
+@@ -325,6 +325,7 @@ button_press(GtkWidget *widget, GdkEvent *event, gpointer data)
+ 
+ 			case 3:
+ 				/* popup application menu */
++				bigwm_sync_menu();
+ 				gtk_menu_popup(GTK_MENU(menu_app),
+ 						NULL, NULL,
+ 						NULL, NULL,
+--- a/wmcliphist/wmcliphist.c
++++ b/wmcliphist/wmcliphist.c
+@@ -264,6 +264,8 @@ main(int argc, char **argv)
+ 	menu_app_clip_ignore = gtk_check_menu_item_new_with_label("Clipboard ignore");
+ 	gtk_menu_shell_append(GTK_MENU_SHELL(menu_app), menu_app_clip_ignore);
+ 
++	bigwm_menu(menu_app);
++
+ 	menu_app_save = gtk_menu_item_new_with_label("Save history");
+ 	gtk_menu_shell_append(GTK_MENU_SHELL(menu_app), menu_app_save);
+ 	g_signal_connect(G_OBJECT(menu_app_save),
+--- a/wmcliphist/wmcliphist.h
++++ b/wmcliphist/wmcliphist.h
+@@ -345,5 +345,9 @@ void bigwm_store(const gchar *content);
+ void bigwm_favorite(const gchar *content, gint locked);
+ void bigwm_copy(const gchar *content);
+ gboolean bigwm_wayland(void);
++gboolean bigwm_private(void);
++void bigwm_capture(void);
++void bigwm_menu(GtkWidget *menu);
++void bigwm_sync_menu(void);
+ 
+ #endif

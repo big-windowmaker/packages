@@ -1,0 +1,231 @@
+From ffbc69886b3cf942389d500fff961ac4bdbebc27 Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Sat, 12 Dec 2026 03:00:33 -0300
+Subject: [PATCH 220/222] workspaces: Move a window sent to another output's
+ workspace there
+
+Bring Here, the window menu, the window-to-workspace actions and a rule's
+workspace transferred the window but kept its coordinates. On a workspace
+bound to another output, a floating window stayed on the old output,
+outside the workspace it belongs to. These moves now shift it to the same
+place on that output; within one output it keeps its position. The
+plain transfer stays for the callers that place the window themselves or
+must keep it on its output (scroll, overview, dynamic workspaces).
+---
+ include/toolkit/workspace.h | 12 ++++++
+ src/action.c                |  6 +--
+ src/dock_launchers.c        |  2 +-
+ src/tl_menu.c               |  2 +-
+ src/toolkit/workspace.c     | 81 +++++++++++++++++++++++++++++++++++++
+ src/zones.c                 |  2 +-
+ 6 files changed, 99 insertions(+), 6 deletions(-)
+
+diff --git a/include/toolkit/workspace.h b/include/toolkit/workspace.h
+index 4fdc217..ad02612 100644
+--- a/include/toolkit/workspace.h
++++ b/include/toolkit/workspace.h
+@@ -260,6 +260,18 @@ void wlmtk_workspace_transfer_window(
+     wlmtk_window_t *window_ptr,
+     wlmtk_workspace_t *to_ptr);
+ 
++/**
++ * Transfers the window, as @ref wlmtk_workspace_transfer_window, for a move
++ * the user asked for: To a workspace bound to another output, the window goes
++ * to the same place on that output.
++ *
++ * @param window_ptr
++ * @param to_ptr
++ */
++void wlmtk_workspace_send_window(
++    wlmtk_window_t *window_ptr,
++    wlmtk_workspace_t *to_ptr);
++
+ /**
+  * Sets the window's position.
+  *
+diff --git a/src/action.c b/src/action.c
+index 5402e62..eb9cfd1 100644
+--- a/src/action.c
++++ b/src/action.c
+@@ -467,7 +467,7 @@ void wlmaker_action_execute(wlmaker_server_t *server_ptr,
+             workspace_ptr, true);
+         if (NULL != window_ptr &&
+             NULL != next_workspace_ptr) {
+-            wlmtk_workspace_transfer_window(window_ptr, next_workspace_ptr);
++            wlmtk_workspace_send_window(window_ptr, next_workspace_ptr);
+         }
+         break;
+ 
+@@ -479,7 +479,7 @@ void wlmaker_action_execute(wlmaker_server_t *server_ptr,
+             workspace_ptr, false);
+         if (NULL != window_ptr &&
+             NULL != next_workspace_ptr) {
+-            wlmtk_workspace_transfer_window(window_ptr, next_workspace_ptr);
++            wlmtk_workspace_send_window(window_ptr, next_workspace_ptr);
+         }
+         break;
+ 
+@@ -495,7 +495,7 @@ void wlmaker_action_execute(wlmaker_server_t *server_ptr,
+         if (NULL != window_ptr &&
+             NULL != next_workspace_ptr &&
+             workspace_ptr != next_workspace_ptr) {
+-            wlmtk_workspace_transfer_window(window_ptr, next_workspace_ptr);
++            wlmtk_workspace_send_window(window_ptr, next_workspace_ptr);
+         }
+         break;
+ 
+diff --git a/src/dock_launchers.c b/src/dock_launchers.c
+index fa2c317..bdcac1a 100644
+--- a/src/dock_launchers.c
++++ b/src/dock_launchers.c
+@@ -1161,7 +1161,7 @@ void _wlmaker_dock_app_bring_here(wlmtk_window_t *window_ptr, void *ud_ptr)
+     wlmtk_workspace_t *workspace_ptr = wlmtk_window_get_workspace(window_ptr);
+     if (NULL == workspace_ptr) return;
+     if (workspace_ptr != arg_ptr->workspace_ptr) {
+-        wlmtk_workspace_transfer_window(window_ptr, arg_ptr->workspace_ptr);
++        wlmtk_workspace_send_window(window_ptr, arg_ptr->workspace_ptr);
+     }
+     wlmtk_workspace_raise_window(arg_ptr->workspace_ptr, window_ptr);
+     arg_ptr->last_window_ptr = window_ptr;
+diff --git a/src/tl_menu.c b/src/tl_menu.c
+index f2d9c3d..964a584 100644
+--- a/src/tl_menu.c
++++ b/src/tl_menu.c
+@@ -449,7 +449,7 @@ void _item_handle_triggered(
+     wlmaker_tl_menu_ws_item_t *ws_item_ptr = BS_CONTAINER_OF(
+         listener_ptr, wlmaker_tl_menu_ws_item_t, triggered_listener);
+ 
+-    wlmtk_workspace_transfer_window(
++    wlmtk_workspace_send_window(
+         ws_item_ptr->window_ptr,
+         ws_item_ptr->workspace_ptr);
+ }
+diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
+index edf3684..19c4f26 100644
+--- a/src/toolkit/workspace.c
++++ b/src/toolkit/workspace.c
+@@ -726,6 +726,25 @@ void wlmtk_workspace_transfer_window(
+     }
+ }
+ 
++/* ------------------------------------------------------------------------- */
++void wlmtk_workspace_send_window(
++    wlmtk_window_t *window_ptr,
++    wlmtk_workspace_t *to_ptr)
++{
++    struct wlr_output *from_output_ptr = wlmtk_window_get_wlr_output(
++        window_ptr);
++    wlmtk_workspace_transfer_window(window_ptr, to_ptr);
++    if (NULL == from_output_ptr || NULL == to_ptr->wlr_output_ptr ||
++        from_output_ptr == to_ptr->wlr_output_ptr) return;
++
++    struct wlr_box from, to;
++    wlr_output_layout_get_box(
++        to_ptr->wlr_output_layout_ptr, from_output_ptr, &from);
++    wlr_output_layout_get_box(
++        to_ptr->wlr_output_layout_ptr, to_ptr->wlr_output_ptr, &to);
++    wlmtk_workspace_shift_window(window_ptr, &from, &to);
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmtk_workspace_set_window_position(
+     wlmtk_workspace_t *workspace_ptr,
+@@ -1860,6 +1879,7 @@ static void test_placement_pointer_output(bs_test_t *test_ptr);
+ static void test_multi_output_extents(bs_test_t *test_ptr);
+ static void test_multi_output_reposition(bs_test_t *test_ptr);
+ static void test_output_windows(bs_test_t *test_ptr);
++static void test_send(bs_test_t *test_ptr);
+ static void test_window_position(bs_test_t *test_ptr);
+ static void test_reposition(bs_test_t *test_ptr);
+ static void test_fullscreen_keeps_activation(bs_test_t *test_ptr);
+@@ -1888,6 +1908,7 @@ static const bs_test_case_t _wlmtk_workspace_test_cases[] = {
+     { 1, "multi_output_extents", test_multi_output_extents },
+     { 1, "multi_output_reposition", test_multi_output_reposition },
+     { 1, "output_windows", test_output_windows },
++    { 1, "send", test_send },
+     { 1, "window_position", test_window_position },
+     { 1, "reposition", test_reposition },
+     { 1, "fullscreen_keeps_activation", test_fullscreen_keeps_activation },
+@@ -2858,6 +2879,66 @@ void test_output_windows(bs_test_t *test_ptr)
+     wl_display_destroy(display_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Sent to a workspace of another output, the window goes along. */
++void test_send(bs_test_t *test_ptr)
++{
++    struct wl_display *display_ptr = wl_display_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, display_ptr);
++    struct wlr_output_layout *wlr_output_layout_ptr =
++        wlr_output_layout_create(display_ptr);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, wlr_output_layout_ptr);
++    struct wlr_output o1 = { .width = 800, .height = 600, .scale = 1 };
++    wlmtk_test_wlr_output_init(&o1);
++    wlr_output_layout_add(wlr_output_layout_ptr, &o1, -800, 0);
++    struct wlr_output o2 = { .width = 300, .height = 250, .scale = 1 };
++    wlmtk_test_wlr_output_init(&o2);
++    wlr_output_layout_add(wlr_output_layout_ptr, &o2, 0, 100);
++
++    // Bound to o1, o1 again, o2, and one spanning both.
++    wlmtk_workspace_t *ws[4];
++    for (int i = 0; i < 4; ++i) {
++        ws[i] = wlmtk_workspace_create(
++            wlr_output_layout_ptr, "t", &_wlmtk_workspace_test_tile_style);
++        BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws[i]);
++        wlmtk_workspace_refresh_output_layout(ws[i]);
++    }
++    wlmtk_workspace_set_wlr_output(ws[0], &o1);
++    wlmtk_workspace_set_wlr_output(ws[1], &o1);
++    wlmtk_workspace_set_wlr_output(ws[2], &o2);
++
++    wlmtk_fake_element_t *fe_ptr = wlmtk_fake_element_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, fe_ptr);
++    wlmtk_fake_element_set_dimensions(fe_ptr, 40, 30);
++    wlmtk_window_t *w = wlmtk_test_window_create(&fe_ptr->element);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, w);
++    wlmtk_workspace_map_window(ws[0], w);
++    wlmtk_workspace_set_window_position(ws[0], w, -790, 20);
++
++    // Same output, and a spanning workspace: It stays where it is.
++    wlmtk_workspace_send_window(w, ws[1]);
++    WLMTK_TEST_VERIFY_WLRBOX_EQ(
++        test_ptr, -790, 20, 40, 30, wlmtk_window_get_bounding_box(w));
++    wlmtk_workspace_send_window(w, ws[3]);
++    WLMTK_TEST_VERIFY_WLRBOX_EQ(
++        test_ptr, -790, 20, 40, 30, wlmtk_window_get_bounding_box(w));
++
++    // Another output: The same place there.
++    wlmtk_workspace_send_window(w, ws[2]);
++    BS_TEST_VERIFY_EQ(test_ptr, ws[2], wlmtk_window_get_workspace(w));
++    WLMTK_TEST_VERIFY_WLRBOX_EQ(
++        test_ptr, 10, 120, 40, 30, wlmtk_window_get_bounding_box(w));
++
++    wlmtk_workspace_unmap_window(ws[2], w);
++    wlmtk_window_destroy(w);
++    wlmtk_element_destroy(&fe_ptr->element);
++    for (int i = 0; i < 4; ++i) wlmtk_workspace_destroy(ws[i]);
++    wlr_output_layout_remove(wlr_output_layout_ptr, &o2);
++    wlr_output_layout_remove(wlr_output_layout_ptr, &o1);
++    wlr_output_layout_destroy(wlr_output_layout_ptr);
++    wl_display_destroy(display_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** Tests window placement. */
+ void test_window_position(bs_test_t *test_ptr)
+diff --git a/src/zones.c b/src/zones.c
+index b24e7e0..d5a62e9 100644
+--- a/src/zones.c
++++ b/src/zones.c
+@@ -1936,7 +1936,7 @@ static void _apply_rules(wlmaker_zones_t *zones_ptr, zones_window_t *w)
+             zones_ptr->server_ptr->desktop_ptr, (size_t)(r->workspace - 1));
+         wlmtk_workspace_t *cur_ptr = wlmtk_window_get_workspace(window_ptr);
+         if (NULL != ws_ptr && NULL != cur_ptr && ws_ptr != cur_ptr) {
+-            wlmtk_workspace_transfer_window(window_ptr, ws_ptr);
++            wlmtk_workspace_send_window(window_ptr, ws_ptr);
+         }
+     }
+     struct wlr_output *o = wlmtk_window_get_wlr_output(window_ptr);
+-- 
+2.56.1
+

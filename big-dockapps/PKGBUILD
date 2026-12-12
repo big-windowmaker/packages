@@ -94,7 +94,7 @@ _wmeyes_ver=1.2
 # são código-fonte); o namcap avisa por causa dele.
 _zenwalk=https://download.zenwalk.org/x86_64/people/jp/dockapps
 pkgver=20260412
-pkgrel=15
+pkgrel=16
 pkgdesc='Curated Window Maker dockapps for Big WindowMaker'
 arch=(x86_64)
 url='https://www.dockapps.net/'
@@ -171,7 +171,9 @@ source=(
   wmcliphist-wayland-clipboard.patch
   wmcliphist-keep-the-owner.patch
   wmcliphist-last-copy.patch
+  wmcliphist-private-and-rich.patch
   wmcube-read-all-events.patch
+  wmfsm-getmntent.patch
   # O cache do FreeBSD não tem https válido: cópia exata (mesmo sha256) no
   # release fontes-externas deste repositório.
   "wmeyes-${_wmeyes_ver}.tar.gz::https://github.com/big-windowmaker/packages/releases/download/fontes-externas/wmeyes-${_wmeyes_ver}.tar.gz"
@@ -207,7 +209,9 @@ sha256sums=('cc9753fa925323b52110c595f4920da1aec6e1ae124a40be4062048991daed81'
             '9a166744a53138ad718a3dc2744ef4eba29662022c855617423c9b1db1cb9cb0'
             'c5d9ec5f4cc42c6495a9926f1ea7e8941acbc1bb38ab2a787b342417cb871304'
             'd883a6bdc9313691d2bac3140a9155198f69ba13594ac3cd8024856dc87d42f6'
+            '0a0a802a1ea9548d5c65be6fdd0aa39388ee673fac97a3d7e52698e38bc51c03'
             'a3e2c66cf58df01faa0051cdabec0f4bed7cb2833aad727f06fa7634d5bee0d2'
+            'd43a856482700b58751056ed2615c278eb95d243c70ecf8cf21cd1a55aa565be'
             'c09c88d4915cb06ddf116f474d33ecd9c5d813103c350d1817c72e8cc33ae551'
             'dfbc12399ff18680dd493381add40fdde9ff667ef17d6cb80b566c26c4663aba'
             '1f66d3cbd0c6b6675deb57492d04935ccb6318652f0d2c570116d3b12dec5bdc')
@@ -255,10 +259,19 @@ prepare() {
   # não viram a última cópia); nada no XWayland, onde o big-wm-clipboard
   # cuida da área de transferência do Wayland.
   patch -Np1 -i ../wmcliphist-last-copy.patch
+  # wmcliphist: "Modo privado" no menu do aplicativo (o mesmo da janela
+  # Área de transferência) e cópias com imagem, arquivos ou HTML lidas pelo
+  # big-wm-clipboard --capture.
+  patch -Np1 -i ../wmcliphist-private-and-rich.patch
   # wmcube: lê todos os eventos pendentes a cada quadro, não um só (um
   # mouse rápido sobre ele enfileirava movimentos e o clique demorava
   # segundos para trocar o objeto).
   patch -Np1 -i ../wmcube-read-all-events.patch
+  # wmfsm: getmntent em vez de fscanf em buffers fixos (as montagens
+  # overlay do containerd/docker estouravam a pilha e o dockapp caía ao
+  # iniciar); só discos, datasets ZFS e compartilhamentos de rede, um por
+  # dispositivo; uma montagem que o ~/.wmfsmrc inclui sempre entra.
+  patch -Np1 -i ../wmfsm-getmntent.patch
   local _d
   for _d in "${_autotools[@]}"; do
     (cd "${_d}" && autoreconf -fi)
@@ -764,7 +777,7 @@ package_wmcliphist() {
   url='https://www.dockapps.net/wmcliphist'
   license=('GPL-2.0-or-later')
   depends=(cairo glib2 glibc gtk3 libx11)
-  optdepends=('big-wm-session: histórico persistente, busca e favoritos (big-wm-clipboard, Super+V)')
+  optdepends=('big-wm-session>=1:1.3.0: histórico persistente, busca e favoritos, modo privado e imagens (big-wm-clipboard, Super+V)')
 
   cd dockapps/wmcliphist
   make DESTDIR="${pkgdir}" PREFIX=/usr install
