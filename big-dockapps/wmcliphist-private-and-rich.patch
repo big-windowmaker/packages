@@ -4,8 +4,8 @@ The application menu gets "Private mode", the same switch as the
 Clipboard window (big-wm-clipboard --private): while it is on, nothing
 copied is kept and the copy before it is not given back in its place.
 Switching it waits for the helper, and the item then shows the mode the
-session has, so a failed switch is not shown as on. Without XFixes the
-text read directly is checked too.
+session has: a failed switch is not shown as on, and a message says so.
+Without XFixes the text read directly is checked too.
 A copy offering an image, files or text/html runs
 big-wm-clipboard --capture, which reads those formats as an
 application pasting would; the text still reaches the history here, and
@@ -13,7 +13,7 @@ both land on one item.
 
 --- a/wmcliphist/bigwm.c
 +++ b/wmcliphist/bigwm.c
-@@ -63,6 +63,111 @@ run_with_input(const gchar *arg1, const gchar *arg2, const gchar *content)
+@@ -63,6 +63,117 @@ run_with_input(const gchar *arg1, const gchar *arg2, const gchar *content)
  	close(in);
  }
  
@@ -60,25 +60,31 @@ both land on one item.
 +
 +/*
 + * Waited for: until the helper has made its file, a copy would still be
-+ * kept. The item then shows the mode the session really has, so a helper
-+ * that fails leaves it unchecked.
++ * kept. The item then shows the mode the session really has, and a switch
++ * that did not happen is said, not only left as it was.
 + */
 +static void
 +private_toggled(GtkCheckMenuItem *item, gpointer data)
 +{
 +	gchar	*argv[4];
++	gboolean on = gtk_check_menu_item_get_active(item);
 +	GError	*error = NULL;
 +
 +	(void) data;
 +	argv[0] = helper();
 +	argv[1] = "--private";
-+	argv[2] = gtk_check_menu_item_get_active(item) ? "on" : "off";
++	argv[2] = on ? "on" : "off";
 +	argv[3] = NULL;
 +	if (!g_spawn_sync(NULL, argv, NULL,
 +			G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
 +			NULL, NULL, NULL, NULL, NULL, &error))
 +		g_clear_error(&error);
 +	bigwm_sync_menu();
++	if (bigwm_private() != on)
++		show_message((gchar *) g_dgettext("big-wm",
++				"Could not change the private mode."),
++				(char *) g_dgettext("big-wm", "Private mode"),
++				"OK", NULL, NULL);
 +}
 +
 +/* "Private mode" in the application menu, in the session's language. */
@@ -125,7 +131,7 @@ both land on one item.
  void
  bigwm_store(const gchar *content)
  {
-@@ -172,6 +277,7 @@ on_sigusr2(gpointer data)
+@@ -172,6 +283,7 @@ on_sigusr2(gpointer data)
  	locked_count = 0;
  	selected = NULL;
  	bigwm_load();
