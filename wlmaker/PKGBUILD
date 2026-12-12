@@ -490,13 +490,22 @@
 #   0218  A superfície guarda as cópias que mostram os outros retângulos da
 #         forma de um dockapp do X11: recortar a superfície de novo recortava
 #         as cópias pelo primeiro retângulo, e o dockapp mostrava só ele
+#   0219  Uma janela que abre numa área de outro monitor não tira o foco do
+#         monitor em uso; um clique nela ainda troca
+#   0220  Trazer aqui, o menu da janela, as ações de mandar a janela para
+#         outra área e a área de uma regra levam a janela flutuante para o
+#         monitor da área de destino, no mesmo lugar relativo
+#   0221  A regra com monitor move a janela para ele também quando a área da
+#         regra é de outro monitor (o monitor de origem era lido depois)
+#   0222  As regras de janela valem em todas as áreas que a Rolagem arruma,
+#         não só na atual
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
 #         lidos de volta; o check() falhava com LANG=pt_BR)
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=21
+pkgrel=22
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -744,6 +753,10 @@ _patches=(
   0216-zones-Keep-the-JSON-replies-valid-for-titles-that-ar.patch
   0217-overview-Fix-the-file-header-text-and-the-end-of-mir.patch
   0218-toolkit-Let-the-surface-keep-the-copies-for-an-X11-d.patch
+  0219-workspaces-Keep-the-focus-when-a-window-maps-on-anot.patch
+  0220-workspaces-Move-a-window-sent-to-another-output-s-wo.patch
+  0221-zones-Move-a-window-a-monitor-rule-sends-to-a-bound-.patch
+  0222-zones-Apply-the-window-rules-on-every-workspace-the-.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -965,6 +978,10 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             'e5df43dcef8b47a9e634393e4e9e8eaa3ac44aabb769f28ff785a7983097a3f1'
             '6991754213ddf046193d3657f2a292e773718344a810dad58a7aaeb2a08fa3d7'
             'ade69d890b0424ee1424c8584e8dd6de63707e800603710f05af4a455a0f82d4'
+            'ecfd7a4bf471a971d55d6dfd131c1a92ee2eae479b4a89c0b273fc76530c0fa4'
+            '26af5e495b4c7246aa309db63345f52a4074f6ce5fb4406d585d696111d16681'
+            '90e1a4c8167a1c207035e9561d7811fd2df02adc902d6dc1452a89e48a4e31d3'
+            '8926e5d606368ce28af264072a31e1c6049a949e90810597468c121b0a61fff4'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5')

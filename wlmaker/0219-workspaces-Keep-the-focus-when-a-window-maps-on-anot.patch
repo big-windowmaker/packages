@@ -1,0 +1,68 @@
+From d208a369eaa96a03d5ab9c75fb65cc98e9c05e55 Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Sat, 12 Dec 2026 02:58:33 -0300
+Subject: [PATCH 219/222] workspaces: Keep the focus when a window maps on
+ another output
+
+Mapping activated the new window through the explicit activation, which
+switches to a workspace shown on another output. A window opening there
+took the focus from the output the user was on. Mapping now activates it
+the way closing, moving and fullscreen changes do; a click still switches.
+---
+ src/toolkit/desktop.c   | 8 +++++++-
+ src/toolkit/workspace.c | 6 +++---
+ 2 files changed, 10 insertions(+), 4 deletions(-)
+
+diff --git a/src/toolkit/desktop.c b/src/toolkit/desktop.c
+index d1500c2..4144059 100644
+--- a/src/toolkit/desktop.c
++++ b/src/toolkit/desktop.c
+@@ -1658,7 +1658,7 @@ void test_output_focus(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, w2);
+     wlmtk_workspace_map_window(ws[1], w1);
+     wlmtk_workspace_map_window(ws[1], w2);
+-    wlmtk_desktop_switch_to_workspace(d, ws[0]);
++    BS_TEST_VERIFY_EQ(test_ptr, ws[0], wlmtk_desktop_get_current_workspace(d));
+     BS_TEST_VERIFY_FALSE(test_ptr, wlmtk_window_is_activated(w2));
+ 
+     // Closing the window last used there: The focus stays on ws[0].
+@@ -1666,6 +1666,12 @@ void test_output_focus(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_EQ(test_ptr, ws[0], wlmtk_desktop_get_current_workspace(d));
+     BS_TEST_VERIFY_FALSE(test_ptr, wlmtk_window_is_activated(w1));
+ 
++    // Activating a window there, as a click does, takes the focus there.
++    wlmtk_workspace_activate_window(ws[1], w1);
++    BS_TEST_VERIFY_EQ(test_ptr, ws[1], wlmtk_desktop_get_current_workspace(d));
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_window_is_activated(w1));
++    wlmtk_desktop_switch_to_workspace(d, ws[0]);
++
+     // Switching while locked enables (and activates) nothing; the unlock does.
+     wlmtk_container_t lock;
+     BS_TEST_VERIFY_TRUE_OR_RETURN(test_ptr, wlmtk_container_init(&lock));
+diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
+index 023c6af..edf3684 100644
+--- a/src/toolkit/workspace.c
++++ b/src/toolkit/workspace.c
+@@ -659,7 +659,7 @@ void wlmtk_workspace_map_window_with_hint(
+     bs_dllist_push_front(&workspace_ptr->windows,
+                          wlmtk_dlnode_from_window(window_ptr));
+     wlmtk_window_set_workspace(window_ptr, workspace_ptr);
+-    wlmtk_workspace_activate_window(workspace_ptr, window_ptr);
++    _wlmtk_workspace_reactivate(workspace_ptr, window_ptr);
+ 
+     if (NULL != workspace_ptr->desktop_ptr) {
+         wl_signal_emit(
+@@ -1112,8 +1112,8 @@ void _wlmtk_workspace_refocus_moved_window(
+  *
+  * @ref wlmtk_workspace_activate_window switches to a disabled workspace that
+  * is shown on another output: right for the user's click, wrong for a window
+- * closed, moved or made fullscreen there. A disabled workspace only notes
+- * `window_ptr`, for when it is enabled.
++ * mapped, closed, moved or made fullscreen there. A disabled workspace only
++ * notes `window_ptr`, for when it is enabled.
+  *
+  * @param workspace_ptr
+  * @param window_ptr          May be NULL.
+-- 
+2.56.1
+
