@@ -1,6 +1,6 @@
 # Patches do wlmaker e o upstream
 
-O pacote `wlmaker` aplica 206 patches (203 do wlmaker e 3 do `libbase`) sobre o
+O pacote `wlmaker` aplica 210 patches (207 do wlmaker e 3 do `libbase`) sobre o
 commit `5576886` do [phkaeser/wlmaker](https://github.com/phkaeser/wlmaker).
 Cada rebase custa uma rodada inteira, e uma mudança grande no upstream pode
 nos prender a uma versão velha. A meta do
@@ -46,13 +46,13 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 Úteis fora do Big WindowMaker, mas são decisões de produto do upstream.
 
 - **Protocolos:** 0001 (xdg-activation), 0002 (decoração KDE), 0006 (presentation-time), 0007 (single-pixel-buffer), 0008 (xdg-foreign), 0009 (ext-idle-notify), 0010 (gamma), 0011, 0012 (relative-pointer), 0013 (virtual pointer), 0014 (virtual keyboard), 0042, 0081 (foreign-toplevel), 0149 (pointer-constraints), 0197 (ext-workspace-v1: avisar as mudanças e aceitar a troca).
-- **Paridade com o Window Maker:** 0019 (sombrear), 0020, 0021 (miniaturizar), 0062–0064 (submenus, rolagem de menus), 0075 (áreas de trabalho por número), 0077 (título justificado), 0078 (aceleração do ponteiro), 0079 (recarregar no SIGHUP), 0080, 0084, 0086, 0092, 0093 (efeitos e comportamento do Dock, gavetas), 0094 (arrastar e soltar), 0126, 0134, 0135, 0171 (menu raiz), 0140 (Alt+Tab), 0174–0186 (Clip em grade).
+- **Paridade com o Window Maker:** 0019 (sombrear), 0020, 0021 (miniaturizar), 0062–0064 (submenus, rolagem de menus), 0075 (áreas de trabalho por número), 0077 (título justificado), 0078 (aceleração do ponteiro), 0079 (recarregar no SIGHUP), 0080, 0084, 0086, 0092, 0093 (efeitos e comportamento do Dock, gavetas), 0094 (arrastar e soltar), 0126, 0134, 0135, 0171, 0213 (menu raiz, submenu gerado a cada abertura), 0140 (Alt+Tab), 0174–0186 (Clip em grade).
 - **Dockapps nativos:** 0028–0030, 0051, 0067–0071 (`wlmcalclock`, `wlmmixer`, preferências).
 
 ## 3. Específicos do Big WindowMaker: ficam aqui
 
-- **Zonas e mosaico (wmake-zones):** 0104, 0106, 0107, 0109, 0113, 0117–0121, 0146, 0170, 0183; a faixa contínua, as áreas dinâmicas e a visão geral, 0191–0196 e 0198–0203, 0206–0208, 0210 (as partes do toolkit, 0191, 0192, 0193, 0195, 0200 e 0209, podem ir ao upstream com elas).
-- **Integração com a sessão do big-wm:** 0099, 0105, 0115, 0116, 0184 (`share/`), 0123, 0124, 0130, 0131, 0148 (dockapps do X11 pelo XWayland), 0132 (borda dos dockapps), 0133 (Spectacle), 0145, 0173 (wlmdock).
+- **Zonas e mosaico (wmake-zones):** 0104, 0106, 0107, 0109, 0113, 0117–0121, 0146, 0170, 0183; a faixa contínua, as áreas dinâmicas e a visão geral, 0191–0196 e 0198–0203, 0206–0208, 0210, 0214–0217 (as partes do toolkit, 0191, 0192, 0193, 0195, 0200, 0209 e 0214, podem ir ao upstream com elas; a de 0214 que não ativa a área com a sessão bloqueada também vale sozinha).
+- **Integração com a sessão do big-wm:** 0099, 0105, 0115, 0116, 0184 (`share/`), 0123, 0124, 0130, 0131, 0148 (dockapps do X11 pelo XWayland), 0132, 0212 (borda e forma dos dockapps), 0133 (Spectacle), 0145, 0173 (wlmdock).
 - **Tradução:** 0047, 0114, 0127.
 
 Os demais (Dock, Clip, configuração, estado) dependem de patches dos grupos 2
