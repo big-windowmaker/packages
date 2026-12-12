@@ -5,8 +5,9 @@ stack buffers. The overlay mounts of a container runtime (containerd,
 docker) carry options of several KiB (lowerdir=...): wmfsm overwrote
 its stack and crashed at start. On Linux the list now comes from
 getmntent(3), which takes fields of any length, and holds disks and
-network shares only, the first mount of each: /dev, efivars, cgroup and
-the other kernel filesystems filled the nine lines before.
+network shares only, one line per device unless ~/.wmfsmrc includes a
+further mount of it: /dev, efivars, cgroup and the other kernel
+filesystems filled the nine lines before.
 
 --- a/wmfsm/wmfsm/wmfsm.c
 +++ b/wmfsm/wmfsm/wmfsm.c
@@ -20,7 +21,16 @@ the other kernel filesystems filled the nine lines before.
  /*
   *  Delay between refreshes (in microseconds), uses the 10*DELAY_10
   *   coz irix has max of 100000L :(.
-@@ -510,7 +513,36 @@
+@@ -116,6 +119,8 @@ void print_usage(void);
+ int UpToDate = 0;
+ int ForceUpdate = 1;
+ char *mp[100];
++/* mp[i] is a device already at an earlier mp[] (btrfs subvolumes, binds). */
++int mp_again[100];
+ int per[9];
+ int numberfs;
+ int mode = FIRE;
+@@ -510,7 +515,36 @@ readFileSystems()
  		}
  		else
  			mp[numberfs] = strdup(sfs[numberfs].f_mntonname);
@@ -28,9 +38,10 @@ the other kernel filesystems filled the nine lines before.
 +#elif defined(__linux__)
 +	/* getmntent: mount options of any length (overlay mounts of container
 +	 * runtimes list long lowerdir paths that overflowed fscanf's buffers).
-+	 * Only disks and network shares, the first mount of each: the kernel's
-+	 * own filesystems, overlays and the subvolumes of one btrfs (the same
-+	 * usage again) would fill the nine lines. */
++	 * Only disks and network shares: the kernel's own filesystems and
++	 * overlays would fill the nine lines. A device mounted again (the
++	 * subvolumes of one btrfs, the same usage again) is marked, and shown
++	 * only when ~/.wmfsmrc includes it. */
 +	FILE *fp = setmntent("/proc/self/mounts", "r");
 +	struct mntent *ent;
 +	char *source[100];
@@ -46,8 +57,7 @@ the other kernel filesystems filled the nine lines before.
 +			continue;
 +		for (i = 0; i < numberfs && strcmp(source[i], ent->mnt_fsname); i++)
 +			;
-+		if (i < numberfs)
-+			continue;
++		mp_again[numberfs] = i < numberfs;
 +		source[numberfs] = strdup(ent->mnt_fsname);
 +		mp[numberfs++] = strdup(ent->mnt_dir);
 +	}
@@ -58,7 +68,7 @@ the other kernel filesystems filled the nine lines before.
  
  	FILE *fp;
  	char mountPoint[255], dummy[255], fstype[255], options[512];
-@@ -554,9 +586,9 @@
+@@ -554,9 +588,9 @@ readFileSystems()
  			mp[numberfs++] = strdup(mountPoint);
  		}
  	}
@@ -69,3 +79,38 @@ the other kernel filesystems filled the nine lines before.
  	excludeFileSystems();
  }
  
+@@ -612,14 +646,9 @@ excludeFileSystems()
+ 		}
+ 		fclose(confFile);
+ 	}
+-	else {
+-		numberfs = numberfs > 9 ? 9 : numberfs;
+-		goto CLEANUP;
+-	}
+-	if (!exnumberfs) {
+-		numberfs = numberfs > 9 ? 9 : numberfs;
+-		goto CLEANUP;
+-	}
++	/* nothing listed: all, one line per device */
++	if (!exnumberfs)
++		include = 0;
+ 	excluded = 0;
+ 	for (i = 0; i < numberfs; i++) {
+ 		for (j = 0, excluded = 0; j < exnumberfs; j++) {
+@@ -629,7 +658,7 @@ excludeFileSystems()
+ 				included = 1;
+ 			}
+ 		}
+-		if ((!excluded && !include) || (included && include)) {
++		if ((!excluded && !include && !mp_again[i]) || (included && include)) {
+ 			if (finalnumberfs == i) {
+ 				finalnumberfs++;
+ 			} else {
+@@ -641,7 +670,6 @@ excludeFileSystems()
+ 	}
+ 	numberfs = finalnumberfs > 9 ? 9 : finalnumberfs;
+ 
+-CLEANUP:
+ 	for (j = 0; j < exnumberfs; j++)
+ 	    if (mount_points[j]) {
+ 		free(mount_points[j]);
