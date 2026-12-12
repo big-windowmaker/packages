@@ -1,7 +1,7 @@
 pkgbase = wmake-zones
 	pkgdesc = Window zones, automatic tiling and scrollable tiling for Window Maker and wlmaker, with the NeXTSTEP look
 	pkgver = 0.6.0
-	pkgrel = 2
+	pkgrel = 3
 	url = https://github.com/big-windowmaker/wmake-zones
 	arch = x86_64
 	license = GPL-2.0-or-later

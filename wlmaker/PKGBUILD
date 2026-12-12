@@ -525,7 +525,7 @@ makedepends=(
   cmake
   git
   wayland-protocols
-  'wmake-zones>=0.6.0-2'  # núcleo das zonas (estático sem LTO, 0104): histórico, foco espacial, modos (0113), Rolagem (0183), faixa contínua (0194), live.joined do -2 (0210)
+  'wmake-zones>=0.6.0-3'  # núcleo das zonas (estático sem LTO, 0104): histórico, foco espacial, modos (0113), Rolagem (0183), faixa contínua (0194), live.joined do -2 (0210), vista dentro da faixa do -3
 )
 checkdepends=(desktop-file-utils gettext)
 optdepends=(
