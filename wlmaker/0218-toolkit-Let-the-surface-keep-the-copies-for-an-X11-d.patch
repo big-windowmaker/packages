@@ -1,0 +1,528 @@
+From abe3bd7f5569b3eb4bf94d0dc072c5779f799416 Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Sat, 12 Dec 2026 02:32:45 -0300
+Subject: [PATCH] toolkit: Let the surface keep the copies for an X11
+ dock-app's shape
+
+Clipping a surface's scene tree also clips every subsurface tree below
+it, so the copies that showed the shape's further rectangles took the
+first rectangle's clip whenever the surface clipped again. The surface
+now owns all the rectangles and the copies, and clips each copy to its
+own rectangle after its tree. The icon manager only hands the shape on.
+---
+ include/toolkit/surface.h |  11 ++-
+ src/icon_manager.c        | 168 +-------------------------------------
+ src/toolkit/surface.c     | 155 +++++++++++++++++++++++++++++------
+ 3 files changed, 138 insertions(+), 196 deletions(-)
+
+diff --git a/include/toolkit/surface.h b/include/toolkit/surface.h
+index 6303507..92fc95d 100644
+--- a/include/toolkit/surface.h
++++ b/include/toolkit/surface.h
+@@ -97,14 +97,17 @@ void wlmtk_surface_set_clip_to_geometry(wlmtk_surface_t *surface_ptr,
+                                         bool clip);
+ 
+ /**
+- * Shows only a rectangle of the surface, eg. an X11 dock-app's shape. Kept
+- * across commits and combined with the other clips.
++ * Shows only the given rectangles of the surface, eg. an X11 dock-app's
++ * shape. Kept across commits and new scene nodes, and combined with the
++ * other clips.
+  *
+  * @param surface_ptr
+- * @param box_ptr             In surface coordinates. NULL: The whole surface.
++ * @param rects_ptr           In surface coordinates.
++ * @param rects               Number of rectangles. 0: The whole surface.
+  */
+ void wlmtk_surface_set_shape(wlmtk_surface_t *surface_ptr,
+-                             const struct wlr_box *box_ptr);
++                             const struct wlr_box *rects_ptr,
++                             size_t rects);
+ 
+ /**
+  * Returns committed size of the surface.
+diff --git a/src/icon_manager.c b/src/icon_manager.c
+index 921da30..795a681 100644
+--- a/src/icon_manager.c
++++ b/src/icon_manager.c
+@@ -203,26 +203,6 @@ struct _wlmaker_toplevel_icon_t {
+     int                       xwl_height;
+     /** Node in @ref wlmaker_icon_manager_t::xwl_icons. */
+     struct wl_list            xwl_link;
+-    /** Shape of the X11 icon window: The rectangles shown. None: All. */
+-    struct wlr_box            *xwl_shape_ptr;
+-    /** Number of rectangles at @ref wlmaker_toplevel_icon_t::xwl_shape_ptr. */
+-    size_t                    xwl_shape_rects;
+-    /** Scene node of the content that the shape is applied to. */
+-    struct wlr_scene_node     *xwl_shaped_node_ptr;
+-    /** Listener for the destroy signal of the shaped scene node. */
+-    struct wl_listener        xwl_shaped_node_destroy_listener;
+-    /** Copies of the surface, one per rectangle after the first. */
+-    struct wlr_scene_tree     **xwl_shape_trees_ptr;
+-    /** Number of copies, at `xwl_shape_trees_ptr`. */
+-    size_t                    xwl_shape_trees;
+-    /**
+-     * Pending: Apply the shape again, to the content's new scene node. The
+-     * shaped node goes when the tile moves (eg. placed on the Dock after the
+-     * dock-app's first commits): Waiting for the next commit leaves the
+-     * whole window shown (black around the shape) for as long as the
+-     * dock-app does not draw, eg. wmusic without a player.
+-     */
+-    struct wl_event_source    *xwl_shape_idle_ptr;
+ };
+ 
+ static wlmaker_icon_manager_t *icon_manager_from_resource(
+@@ -308,11 +288,6 @@ static void _wlmaker_toplevel_icon_handle_layer_new_popup(
+     void *data_ptr);
+ static void _wlmaker_toplevel_icon_xwl_sync_position(
+     wlmaker_toplevel_icon_t *toplevel_icon_ptr);
+-static void _wlmaker_toplevel_icon_xwl_apply_shape(
+-    wlmaker_toplevel_icon_t *toplevel_icon_ptr,
+-    bool force);
+-static void _wlmaker_toplevel_icon_xwl_forget_shape_trees(
+-    wlmaker_toplevel_icon_t *toplevel_icon_ptr);
+ static bool _wlmaker_toplevel_icon_content_has_pointer(
+     wlmaker_toplevel_icon_t *toplevel_icon_ptr);
+ static bool _wlmaker_toplevel_icon_xwl_button(
+@@ -694,15 +669,6 @@ void wlmaker_toplevel_icon_destroy(
+         wl_list_remove(&toplevel_icon_ptr->xwl_link);
+         toplevel_icon_ptr->xwl_link.prev = NULL;
+     }
+-    _wlmaker_toplevel_icon_xwl_forget_shape_trees(toplevel_icon_ptr);
+-    if (NULL != toplevel_icon_ptr->xwl_shape_idle_ptr) {
+-        wl_event_source_remove(toplevel_icon_ptr->xwl_shape_idle_ptr);
+-        toplevel_icon_ptr->xwl_shape_idle_ptr = NULL;
+-    }
+-    if (NULL != toplevel_icon_ptr->xwl_shape_ptr) {
+-        free(toplevel_icon_ptr->xwl_shape_ptr);
+-        toplevel_icon_ptr->xwl_shape_ptr = NULL;
+-    }
+ 
+     // Note: Not destroying toplevel_icon_ptr->resource, since that causes
+     // cycles...
+@@ -788,7 +754,6 @@ void handle_surface_commit(
+             toplevel_icon_ptr->xwl_height = h;
+             wlmtk_tile_set_content(&toplevel_icon_ptr->super_tile, e);
+         }
+-        _wlmaker_toplevel_icon_xwl_apply_shape(toplevel_icon_ptr, false);
+         _wlmaker_toplevel_icon_xwl_sync_position(toplevel_icon_ptr);
+         return;
+     }
+@@ -860,7 +825,6 @@ void _wlmaker_toplevel_icon_element_destroy(wlmtk_element_t *element_ptr)
+             &toplevel_icon_ptr->surface_commit_listener);
+ 
+         wlmtk_tile_set_content(&toplevel_icon_ptr->super_tile, NULL);
+-        _wlmaker_toplevel_icon_xwl_forget_shape_trees(toplevel_icon_ptr);
+         wlmtk_surface_destroy(toplevel_icon_ptr->content_surface_ptr);
+         toplevel_icon_ptr->content_surface_ptr = NULL;
+     }
+@@ -1798,136 +1762,10 @@ void wlmaker_icon_manager_set_xwayland_shape(
+     const struct wlr_box *rects_ptr,
+     size_t rects)
+ {
+-    if (NULL == toplevel_icon_ptr) return;
+-    if (NULL != toplevel_icon_ptr->xwl_shape_ptr) {
+-        free(toplevel_icon_ptr->xwl_shape_ptr);
+-        toplevel_icon_ptr->xwl_shape_ptr = NULL;
+-    }
+-    toplevel_icon_ptr->xwl_shape_rects = 0;
+-    if (NULL != rects_ptr && 0 < rects) {
+-        toplevel_icon_ptr->xwl_shape_ptr = logged_calloc(
+-            rects, sizeof(struct wlr_box));
+-        if (NULL != toplevel_icon_ptr->xwl_shape_ptr) {
+-            memcpy(toplevel_icon_ptr->xwl_shape_ptr, rects_ptr,
+-                   rects * sizeof(struct wlr_box));
+-            toplevel_icon_ptr->xwl_shape_rects = rects;
+-        }
+-    }
+-    _wlmaker_toplevel_icon_xwl_apply_shape(toplevel_icon_ptr, true);
+-}
+-
+-/* ------------------------------------------------------------------------- */
+-/** Applies the shape to the content's (new) scene node, from the idle loop. */
+-static void _wlmaker_toplevel_icon_xwl_shape_idle(void *data_ptr)
+-{
+-    wlmaker_toplevel_icon_t *toplevel_icon_ptr = data_ptr;
+-    toplevel_icon_ptr->xwl_shape_idle_ptr = NULL;
+-    _wlmaker_toplevel_icon_xwl_apply_shape(toplevel_icon_ptr, false);
+-}
+-
+-/* ------------------------------------------------------------------------- */
+-/**
+- * The shaped scene node goes (and the copies with it, as its children):
+- * The content gets a new one (the tile moved). Its shape again, once this
+- * round of the event loop is done, without waiting for a commit.
+- */
+-static void _wlmaker_toplevel_icon_handle_shaped_node_destroy(
+-    struct wl_listener *listener_ptr,
+-    __UNUSED__ void *data_ptr)
+-{
+-    wlmaker_toplevel_icon_t *toplevel_icon_ptr = BS_CONTAINER_OF(
+-        listener_ptr, wlmaker_toplevel_icon_t,
+-        xwl_shaped_node_destroy_listener);
+-    wlmtk_util_disconnect_listener(
+-        &toplevel_icon_ptr->xwl_shaped_node_destroy_listener);
+-    if (NULL != toplevel_icon_ptr->xwl_shape_trees_ptr) {
+-        free(toplevel_icon_ptr->xwl_shape_trees_ptr);
+-        toplevel_icon_ptr->xwl_shape_trees_ptr = NULL;
+-    }
+-    toplevel_icon_ptr->xwl_shape_trees = 0;
+-    toplevel_icon_ptr->xwl_shaped_node_ptr = NULL;
+-    if (0 < toplevel_icon_ptr->xwl_shape_rects &&
+-        NULL == toplevel_icon_ptr->xwl_shape_idle_ptr &&
+-        NULL != toplevel_icon_ptr->icon_manager_ptr) {
+-        toplevel_icon_ptr->xwl_shape_idle_ptr = wl_event_loop_add_idle(
+-            wl_display_get_event_loop(
+-                toplevel_icon_ptr->icon_manager_ptr->wl_display_ptr),
+-            _wlmaker_toplevel_icon_xwl_shape_idle, toplevel_icon_ptr);
+-    }
+-}
+-
+-/* ------------------------------------------------------------------------- */
+-/** Destroys the copies of the surface, and forgets the shaped node. */
+-void _wlmaker_toplevel_icon_xwl_forget_shape_trees(
+-    wlmaker_toplevel_icon_t *toplevel_icon_ptr)
+-{
+-    for (size_t i = 0; i < toplevel_icon_ptr->xwl_shape_trees; ++i) {
+-        if (NULL != toplevel_icon_ptr->xwl_shape_trees_ptr[i]) {
+-            wlr_scene_node_destroy(
+-                &toplevel_icon_ptr->xwl_shape_trees_ptr[i]->node);
+-        }
+-    }
+-    if (NULL != toplevel_icon_ptr->xwl_shaped_node_ptr) {
+-        wlmtk_util_disconnect_listener(
+-            &toplevel_icon_ptr->xwl_shaped_node_destroy_listener);
+-    }
+-    if (NULL != toplevel_icon_ptr->xwl_shape_trees_ptr) {
+-        free(toplevel_icon_ptr->xwl_shape_trees_ptr);
+-        toplevel_icon_ptr->xwl_shape_trees_ptr = NULL;
+-    }
+-    toplevel_icon_ptr->xwl_shape_trees = 0;
+-    toplevel_icon_ptr->xwl_shaped_node_ptr = NULL;
+-}
+-
+-/* ------------------------------------------------------------------------- */
+-/**
+- * Shows only the shape of the X11 icon window, as Window Maker does: The
+- * surface clipped to its first rectangle, and one more copy of it for each
+- * further rectangle, clipped to that one. Again whenever the content gets a
+- * new scene node (eg. moved to another dock).
+- *
+- * @param toplevel_icon_ptr
+- * @param force               Also if applied to this scene node already.
+- */
+-void _wlmaker_toplevel_icon_xwl_apply_shape(
+-    wlmaker_toplevel_icon_t *toplevel_icon_ptr,
+-    bool force)
+-{
+-    if (NULL == toplevel_icon_ptr->content_surface_ptr ||
+-        NULL == toplevel_icon_ptr->wlr_xwayland_surface_ptr) return;
+-    struct wlr_scene_node *node_ptr = wlmtk_surface_element(
+-        toplevel_icon_ptr->content_surface_ptr)->wlr_scene_node_ptr;
+-    if (NULL == node_ptr) return;
+-    if (node_ptr == toplevel_icon_ptr->xwl_shaped_node_ptr && !force) return;
+-    if (0 == toplevel_icon_ptr->xwl_shape_rects &&
+-        NULL == toplevel_icon_ptr->xwl_shaped_node_ptr && !force) return;
+-
+-    _wlmaker_toplevel_icon_xwl_forget_shape_trees(toplevel_icon_ptr);
+-    toplevel_icon_ptr->xwl_shaped_node_ptr = node_ptr;
+-    wlmtk_util_connect_listener_signal(
+-        &node_ptr->events.destroy,
+-        &toplevel_icon_ptr->xwl_shaped_node_destroy_listener,
+-        _wlmaker_toplevel_icon_handle_shaped_node_destroy);
+-
+-    size_t n = toplevel_icon_ptr->xwl_shape_rects;
++    if (NULL == toplevel_icon_ptr ||
++        NULL == toplevel_icon_ptr->content_surface_ptr) return;
+     wlmtk_surface_set_shape(
+-        toplevel_icon_ptr->content_surface_ptr,
+-        0 < n ? &toplevel_icon_ptr->xwl_shape_ptr[0] : NULL);
+-    if (1 >= n) return;
+-
+-    toplevel_icon_ptr->xwl_shape_trees_ptr = logged_calloc(
+-        n - 1, sizeof(struct wlr_scene_tree *));
+-    if (NULL == toplevel_icon_ptr->xwl_shape_trees_ptr) return;
+-    toplevel_icon_ptr->xwl_shape_trees = n - 1;
+-    struct wlr_scene_tree *parent_ptr = wlr_scene_tree_from_node(node_ptr);
+-    for (size_t i = 1; i < n; ++i) {
+-        struct wlr_scene_tree *t_ptr = wlr_scene_subsurface_tree_create(
+-            parent_ptr, toplevel_icon_ptr->wlr_surface_ptr);
+-        toplevel_icon_ptr->xwl_shape_trees_ptr[i - 1] = t_ptr;
+-        if (NULL == t_ptr) continue;
+-        wlr_scene_subsurface_tree_set_clip(
+-            &t_ptr->node, &toplevel_icon_ptr->xwl_shape_ptr[i]);
+-    }
++        toplevel_icon_ptr->content_surface_ptr, rects_ptr, rects);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+diff --git a/src/toolkit/surface.c b/src/toolkit/surface.c
+index c2f2699..baa0ba5 100644
+--- a/src/toolkit/surface.c
++++ b/src/toolkit/surface.c
+@@ -25,6 +25,7 @@
+ 
+ #include <libbase/libbase.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <wayland-server-protocol.h>
+ #include <wayland-util.h>
+ #define WLR_USE_UNSTABLE
+@@ -69,10 +70,17 @@ struct _wlmtk_surface_t {
+     int                       committed_height;
+     /** Whether an XDG surface is shown cropped to its window geometry. */
+     bool                      clip_to_geometry;
+-    /** Whether the surface is shown cropped to @ref shape_box. */
+-    bool                      shaped;
+-    /** The part of the surface shown, in surface coordinates (an X shape). */
+-    struct wlr_box            shape_box;
++    /** The parts of the surface shown, in surface coordinates (an X shape). */
++    struct wlr_box            *shape_ptr;
++    /** Number of rectangles at @ref shape_ptr. 0: The whole surface. */
++    size_t                    shape_rects;
++    /**
++     * Copies of the surface below @ref wlr_scene_tree_ptr, one for each
++     * rectangle of the shape after the first, each clipped to its own.
++     */
++    struct wlr_scene_tree     **shape_trees_ptr;
++    /** Number of copies at @ref shape_trees_ptr. */
++    size_t                    shape_trees;
+ 
+     /** Listener for the `events.commit` signal of `wlr_surface`. */
+     struct wl_listener        surface_commit_listener;
+@@ -159,8 +167,12 @@ static void _wlmtk_surface_handle_element_pointer_motion(
+ 
+ static bool _wlmtk_surface_clip_box(
+     wlmtk_surface_t *surface_ptr,
++    const struct wlr_box *shape_ptr,
+     struct wlr_box *box_ptr,
+     bool *away_ptr);
++static void _wlmtk_surface_forget_shape_trees(
++    wlmtk_surface_t *surface_ptr,
++    bool destroy);
+ static void _wlmtk_surface_element_apply_clip(wlmtk_element_t *element_ptr);
+ static void _wlmtk_surface_commit_size(
+     wlmtk_surface_t *surface_ptr,
+@@ -431,6 +443,8 @@ void _wlmtk_surface_fini(wlmtk_surface_t *surface_ptr)
+     if (_wlmtk_surface_pressed_ptr == surface_ptr) {
+         _wlmtk_surface_pressed_ptr = NULL;
+     }
++    _wlmtk_surface_forget_shape_trees(surface_ptr, true);
++    if (NULL != surface_ptr->shape_ptr) free(surface_ptr->shape_ptr);
+     if (NULL != surface_ptr->wlr_scene_tree_ptr) {
+         wlmtk_util_disconnect_listener(
+             &surface_ptr->wlr_scene_tree_node_destroy_listener);
+@@ -735,6 +749,8 @@ void _wlmtk_surface_handle_wlr_scene_tree_node_destroy(
+ {
+     wlmtk_surface_t *surface_ptr = BS_CONTAINER_OF(
+         listener_ptr, wlmtk_surface_t, wlr_scene_tree_node_destroy_listener);
++    // The copies of the shape are children: They go with it.
++    _wlmtk_surface_forget_shape_trees(surface_ptr, false);
+     surface_ptr->wlr_scene_tree_ptr = NULL;
+     wlmtk_util_disconnect_listener(&surface_ptr->wlr_scene_tree_node_destroy_listener);
+ }
+@@ -765,9 +781,11 @@ void _wlmtk_surface_handle_surface_commit(
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Computes the part of the surface to show: The XDG window geometry (if
+- * requested), the shape, and the element's clip, all intersected.
++ * requested), a rectangle of the shape, and the element's clip, all
++ * intersected.
+  *
+  * @param surface_ptr
++ * @param shape_ptr           A rectangle of the shape, or NULL.
+  * @param box_ptr             The part, in surface coordinates.
+  * @param away_ptr            Set when the clips leave nothing of the surface.
+  *
+@@ -775,6 +793,7 @@ void _wlmtk_surface_handle_surface_commit(
+  */
+ bool _wlmtk_surface_clip_box(
+     wlmtk_surface_t *surface_ptr,
++    const struct wlr_box *shape_ptr,
+     struct wlr_box *box_ptr,
+     bool *away_ptr)
+ {
+@@ -788,10 +807,9 @@ bool _wlmtk_surface_clip_box(
+     bool crop = surface_ptr->clip_to_geometry && !wlr_box_empty(&geometry);
+     *away_ptr = false;
+     *box_ptr = geometry;
+-    if (surface_ptr->shaped) {
+-        *away_ptr = crop &&
+-            !wlr_box_intersection(box_ptr, box_ptr, &surface_ptr->shape_box);
+-        if (!crop) *box_ptr = surface_ptr->shape_box;
++    if (NULL != shape_ptr) {
++        *away_ptr = crop && !wlr_box_intersection(box_ptr, box_ptr, shape_ptr);
++        if (!crop) *box_ptr = *shape_ptr;
+         crop = true;
+     }
+     if (element_ptr->clipped && !wlr_box_empty(&element_ptr->clip)) {
+@@ -807,10 +825,39 @@ bool _wlmtk_surface_clip_box(
+     return crop;
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * Drops the copies of the surface that show the shape's further rectangles.
++ *
++ * @param surface_ptr
++ * @param destroy             Destroys their scene nodes. False: They are
++ *                            gone already, with @ref wlr_scene_tree_ptr.
++ */
++void _wlmtk_surface_forget_shape_trees(
++    wlmtk_surface_t *surface_ptr,
++    bool destroy)
++{
++    for (size_t i = 0; destroy && i < surface_ptr->shape_trees; ++i) {
++        if (NULL != surface_ptr->shape_trees_ptr[i]) {
++            wlr_scene_node_destroy(&surface_ptr->shape_trees_ptr[i]->node);
++        }
++    }
++    if (NULL != surface_ptr->shape_trees_ptr) {
++        free(surface_ptr->shape_trees_ptr);
++        surface_ptr->shape_trees_ptr = NULL;
++    }
++    surface_ptr->shape_trees = 0;
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Implements @ref wlmtk_element_vmt_t::apply_clip. Crops the surface and its
+- * sub-surfaces as @ref _wlmtk_surface_clip_box computes.
++ * sub-surfaces as @ref _wlmtk_surface_clip_box computes, to the shape's first
++ * rectangle, and each copy to one of the others.
++ *
++ * The copies are children of the surface's scene tree, so they move and hide
++ * with it; clipping that tree also sets the clip of every subsurface tree
++ * below it, so the copies get their own clip after it.
+  *
+  * @param element_ptr
+  */
+@@ -818,22 +865,58 @@ void _wlmtk_surface_element_apply_clip(wlmtk_element_t *element_ptr)
+ {
+     wlmtk_surface_t *surface_ptr = BS_CONTAINER_OF(
+         element_ptr, wlmtk_surface_t, super_element);
+-    if (NULL == surface_ptr->wlr_scene_tree_ptr) return;
++    struct wlr_scene_tree *tree_ptr = surface_ptr->wlr_scene_tree_ptr;
++    if (NULL == tree_ptr) return;
+ 
+     struct wlr_box box;
+     bool away;
+-    bool crop = _wlmtk_surface_clip_box(surface_ptr, &box, &away);
++    bool crop = _wlmtk_surface_clip_box(
++        surface_ptr, surface_ptr->shape_ptr, &box, &away);
+     wlmtk_element_set_clipped_away(element_ptr, away);
+-    wlr_scene_subsurface_tree_set_clip(
+-        &surface_ptr->wlr_scene_tree_ptr->node, crop ? &box : NULL);
++    wlr_scene_subsurface_tree_set_clip(&tree_ptr->node, crop ? &box : NULL);
++
++    if (1 >= surface_ptr->shape_rects) return;
++    if (NULL == surface_ptr->shape_trees_ptr) {
++        surface_ptr->shape_trees_ptr = logged_calloc(
++            surface_ptr->shape_rects - 1, sizeof(struct wlr_scene_tree *));
++        if (NULL == surface_ptr->shape_trees_ptr) return;
++        surface_ptr->shape_trees = surface_ptr->shape_rects - 1;
++        for (size_t i = 0; i < surface_ptr->shape_trees; ++i) {
++            surface_ptr->shape_trees_ptr[i] = wlr_scene_subsurface_tree_create(
++                tree_ptr, surface_ptr->wlr_surface_ptr);
++        }
++    }
++    for (size_t i = 0; i < surface_ptr->shape_trees; ++i) {
++        struct wlr_scene_tree *copy_ptr = surface_ptr->shape_trees_ptr[i];
++        if (NULL == copy_ptr) continue;
++        bool copy_away;
++        _wlmtk_surface_clip_box(
++            surface_ptr, &surface_ptr->shape_ptr[i + 1], &box, &copy_away);
++        // To the scene, an empty clip is none: Nothing to show, no copy.
++        wlr_scene_node_set_enabled(&copy_ptr->node, !copy_away);
++        wlr_scene_subsurface_tree_set_clip(&copy_ptr->node, &box);
++    }
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+ void wlmtk_surface_set_shape(wlmtk_surface_t *surface_ptr,
+-                             const struct wlr_box *box_ptr)
++                             const struct wlr_box *rects_ptr,
++                             size_t rects)
+ {
+-    surface_ptr->shaped = NULL != box_ptr;
+-    if (NULL != box_ptr) surface_ptr->shape_box = *box_ptr;
++    _wlmtk_surface_forget_shape_trees(surface_ptr, true);
++    if (NULL != surface_ptr->shape_ptr) {
++        free(surface_ptr->shape_ptr);
++        surface_ptr->shape_ptr = NULL;
++    }
++    surface_ptr->shape_rects = 0;
++    if (NULL != rects_ptr && 0 < rects) {
++        surface_ptr->shape_ptr = logged_calloc(rects, sizeof(struct wlr_box));
++        if (NULL != surface_ptr->shape_ptr) {
++            memcpy(surface_ptr->shape_ptr, rects_ptr,
++                   rects * sizeof(struct wlr_box));
++            surface_ptr->shape_rects = rects;
++        }
++    }
+     _wlmtk_surface_element_apply_clip(&surface_ptr->super_element);
+ }
+ 
+@@ -1088,31 +1171,49 @@ void test_shape(bs_test_t *test_ptr)
+ {
+     wlmtk_surface_t *s = wlmtk_surface_create(NULL, NULL);
+     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, s);
++    wlmtk_element_t *e = wlmtk_surface_element(s);
+     struct wlr_box box;
+     bool away;
+ 
+-    BS_TEST_VERIFY_FALSE(test_ptr, _wlmtk_surface_clip_box(s, &box, &away));
++    BS_TEST_VERIFY_FALSE(
++        test_ptr, _wlmtk_surface_clip_box(s, s->shape_ptr, &box, &away));
+ 
+     struct wlr_box shape = { .x = 4, .y = 4, .width = 56, .height = 56 };
+-    wlmtk_surface_set_shape(s, &shape);
+-    BS_TEST_VERIFY_TRUE(test_ptr, _wlmtk_surface_clip_box(s, &box, &away));
++    wlmtk_surface_set_shape(s, &shape, 1);
++    BS_TEST_VERIFY_TRUE(
++        test_ptr, _wlmtk_surface_clip_box(s, s->shape_ptr, &box, &away));
+     WLMTK_TEST_VERIFY_WLRBOX_EQ(test_ptr, 4, 4, 56, 56, box);
+     BS_TEST_VERIFY_FALSE(test_ptr, away);
+ 
+     struct wlr_box clip = { .x = 0, .y = 0, .width = 30, .height = 64 };
+-    wlmtk_element_set_clip(wlmtk_surface_element(s), &clip);
+-    BS_TEST_VERIFY_TRUE(test_ptr, _wlmtk_surface_clip_box(s, &box, &away));
++    wlmtk_element_set_clip(e, &clip);
++    BS_TEST_VERIFY_TRUE(
++        test_ptr, _wlmtk_surface_clip_box(s, s->shape_ptr, &box, &away));
+     WLMTK_TEST_VERIFY_WLRBOX_EQ(test_ptr, 4, 4, 26, 56, box);
+     BS_TEST_VERIFY_FALSE(test_ptr, away);
+ 
+     clip = (struct wlr_box){ .x = 61, .y = 0, .width = 3, .height = 64 };
+-    wlmtk_element_set_clip(wlmtk_surface_element(s), &clip);
+-    _wlmtk_surface_clip_box(s, &box, &away);
++    wlmtk_element_set_clip(e, &clip);
++    _wlmtk_surface_clip_box(s, s->shape_ptr, &box, &away);
++    BS_TEST_VERIFY_TRUE(test_ptr, away);
++
++    // Each further rectangle meets the element clip on its own.
++    struct wlr_box rects[2] = {
++        { .x = 0, .y = 0, .width = 10, .height = 10 },
++        { .x = 50, .y = 0, .width = 14, .height = 64 } };
++    wlmtk_surface_set_shape(s, rects, 2);
++    BS_TEST_VERIFY_EQ(test_ptr, 2, s->shape_rects);
++    _wlmtk_surface_clip_box(s, &s->shape_ptr[1], &box, &away);
++    WLMTK_TEST_VERIFY_WLRBOX_EQ(test_ptr, 61, 0, 3, 64, box);
++    BS_TEST_VERIFY_FALSE(test_ptr, away);
++    _wlmtk_surface_clip_box(s, &s->shape_ptr[0], &box, &away);
+     BS_TEST_VERIFY_TRUE(test_ptr, away);
+ 
+-    wlmtk_surface_set_shape(s, NULL);
+-    wlmtk_element_set_clip(wlmtk_surface_element(s), NULL);
+-    BS_TEST_VERIFY_FALSE(test_ptr, _wlmtk_surface_clip_box(s, &box, &away));
++    wlmtk_surface_set_shape(s, NULL, 0);
++    BS_TEST_VERIFY_EQ(test_ptr, NULL, s->shape_ptr);
++    wlmtk_element_set_clip(e, NULL);
++    BS_TEST_VERIFY_FALSE(
++        test_ptr, _wlmtk_surface_clip_box(s, s->shape_ptr, &box, &away));
+ 
+     wlmtk_surface_destroy(s);
+ }
+-- 
+2.56.1
+

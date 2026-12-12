@@ -487,13 +487,16 @@
 #   0216  status --json do zones continua JSON com título que não é UTF-8
 #         (Latin-1 de janelas do X11)
 #   0217  Cabeçalho do overview.h e fim do mirror.c
+#   0218  A superfície guarda as cópias que mostram os outros retângulos da
+#         forma de um dockapp do X11: recortar a superfície de novo recortava
+#         as cópias pelo primeiro retângulo, e o dockapp mostrava só ele
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
 #         lidos de volta; o check() falhava com LANG=pt_BR)
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=20
+pkgrel=21
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -740,6 +743,7 @@ _patches=(
   0215-overview-scroll-Drop-what-a-removed-workspace-or-win.patch
   0216-zones-Keep-the-JSON-replies-valid-for-titles-that-ar.patch
   0217-overview-Fix-the-file-header-text-and-the-end-of-mir.patch
+  0218-toolkit-Let-the-surface-keep-the-copies-for-an-X11-d.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -960,6 +964,7 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             '5e155da4292bbb29d346bfdb6ed9cb97bc8c86f40ea73dce719fffd6ce557685'
             'e5df43dcef8b47a9e634393e4e9e8eaa3ac44aabb769f28ff785a7983097a3f1'
             '6991754213ddf046193d3657f2a292e773718344a810dad58a7aaeb2a08fa3d7'
+            'ade69d890b0424ee1424c8584e8dd6de63707e800603710f05af4a455a0f82d4'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5')

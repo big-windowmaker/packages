@@ -1,6 +1,6 @@
 # Patches do wlmaker e o upstream
 
-O pacote `wlmaker` aplica 210 patches (207 do wlmaker e 3 do `libbase`) sobre o
+O pacote `wlmaker` aplica 211 patches (208 do wlmaker e 3 do `libbase`) sobre o
 commit `5576886` do [phkaeser/wlmaker](https://github.com/phkaeser/wlmaker).
 Cada rebase custa uma rodada inteira, e uma mudança grande no upstream pode
 nos prender a uma versão velha. A meta do
@@ -52,7 +52,7 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 ## 3. Específicos do Big WindowMaker: ficam aqui
 
 - **Zonas e mosaico (wmake-zones):** 0104, 0106, 0107, 0109, 0113, 0117–0121, 0146, 0170, 0183; a faixa contínua, as áreas dinâmicas e a visão geral, 0191–0196 e 0198–0203, 0206–0208, 0210, 0214–0217 (as partes do toolkit, 0191, 0192, 0193, 0195, 0200, 0209 e 0214, podem ir ao upstream com elas; a de 0214 que não ativa a área com a sessão bloqueada também vale sozinha).
-- **Integração com a sessão do big-wm:** 0099, 0105, 0115, 0116, 0184 (`share/`), 0123, 0124, 0130, 0131, 0148 (dockapps do X11 pelo XWayland), 0132, 0212 (borda e forma dos dockapps), 0133 (Spectacle), 0145, 0173 (wlmdock).
+- **Integração com a sessão do big-wm:** 0099, 0105, 0115, 0116, 0184 (`share/`), 0123, 0124, 0130, 0131, 0148 (dockapps do X11 pelo XWayland), 0132, 0212, 0218 (borda e forma dos dockapps), 0133 (Spectacle), 0145, 0173 (wlmdock).
 - **Tradução:** 0047, 0114, 0127.
 
 Os demais (Dock, Clip, configuração, estado) dependem de patches dos grupos 2
