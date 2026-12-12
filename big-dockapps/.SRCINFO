@@ -358,7 +358,7 @@ pkgname = wmcliphist
 	depends = glibc
 	depends = gtk3
 	depends = libx11
-	optdepends = big-wm-session: histórico persistente, busca e favoritos (big-wm-clipboard, Super+V)
+	optdepends = big-wm-session>=1:1.3.0: histórico persistente, busca e favoritos, modo privado e imagens (big-wm-clipboard, Super+V)
 
 pkgname = wmgtemp
 	pkgdesc = Window Maker dockapp showing CPU and system temperatures (lm_sensors)

@@ -75,7 +75,7 @@ para compilar. O CI compila e instala esses antes, pelo arquivo
 | Receita | Compila antes (`.ci-localdeps`) | Por quê |
 |---|---|---|
 | `wmake-zones` | `windowmaker` | o serviço X11 e os testes rodam contra o nosso Window Maker |
-| `wlmaker` | `wmake-zones` | liga no núcleo estático das zonas (`wmake-zones>=0.6.0-2`: a Rolagem contínua e os monitores juntos) |
+| `wlmaker` | `wmake-zones` | liga no núcleo estático das zonas (`wmake-zones>=0.6.0-3`: a Rolagem contínua, os monitores juntos e a vista dentro da faixa) |
 | `big-dockapps` | `windowmaker` | `wmglobe` e `mountapp` ligam na `libwraster`/`libWINGs`, cujas versões de símbolo diferem das do Manjaro |
 | `wdm` | `windowmaker` | o `wdmLogin` liga na `libWINGs` do nosso Window Maker |
 | `thunar-git` | `libxfce4ui` | pede `libxfce4ui >= 4.21.8` |
