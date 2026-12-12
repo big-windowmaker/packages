@@ -4,7 +4,8 @@ The application menu gets "Private mode", the same switch as the
 Clipboard window (big-wm-clipboard --private): while it is on, nothing
 copied is kept and the copy before it is not given back in its place.
 Switching it waits for the helper, and the item then shows the mode the
-session has: a failed switch is not shown as on, and a message says so.
+session has: a failed switch is not shown as on, a message says so, and
+a copy made while it ran is not kept.
 Without XFixes the text read directly is checked too.
 A copy offering an image, files or text/html runs
 big-wm-clipboard --capture, which reads those formats as an
@@ -13,7 +14,7 @@ both land on one item.
 
 --- a/wmcliphist/bigwm.c
 +++ b/wmcliphist/bigwm.c
-@@ -63,6 +63,117 @@ run_with_input(const gchar *arg1, const gchar *arg2, const gchar *content)
+@@ -63,6 +63,145 @@ run_with_input(const gchar *arg1, const gchar *arg2, const gchar *content)
  	close(in);
  }
  
@@ -59,6 +60,20 @@ both land on one item.
 +static GtkWidget *private_item = NULL;
 +
 +/*
++ * X server time at the end of a switch on that failed: a copy made while
++ * the helper ran is announced only after it, and is not kept either.
++ */
++static gboolean	refused = FALSE;
++static guint32	refused_time;
++
++/* An owner change announced at `time` belongs to a refused switch on. */
++gboolean
++bigwm_refused(guint32 time)
++{
++	return refused && (gint32) (time - refused_time) <= 0;
++}
++
++/*
 + * Waited for: until the helper has made its file, a copy would still be
 + * kept. The item then shows the mode the session really has, and a switch
 + * that did not happen is said, not only left as it was.
@@ -80,11 +95,25 @@ both land on one item.
 +			NULL, NULL, NULL, NULL, NULL, &error))
 +		g_clear_error(&error);
 +	bigwm_sync_menu();
-+	if (bigwm_private() != on)
-+		show_message((gchar *) g_dgettext("big-wm",
-+				"Could not change the private mode."),
-+				(char *) g_dgettext("big-wm", "Private mode"),
-+				"OK", NULL, NULL);
++	if (on && !bigwm_private()) {
++		refused = TRUE;
++		refused_time = gdk_x11_get_server_time(
++				gtk_widget_get_window(main_window));
++	}
++	if (bigwm_private() != on) {
++		/* not modal: a modal dialog's grab stops the clipboard
++		 * requests, and copies made meanwhile would be lost */
++		GtkWidget *dialog = gtk_message_dialog_new(NULL, 0,
++				GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s",
++				g_dgettext("big-wm",
++					"Could not change the private mode."));
++
++		gtk_window_set_title(GTK_WINDOW(dialog),
++				g_dgettext("big-wm", "Private mode"));
++		g_signal_connect(dialog, "response",
++				G_CALLBACK(gtk_widget_destroy), NULL);
++		gtk_widget_show(dialog);
++	}
 +}
 +
 +/* "Private mode" in the application menu, in the session's language. */
@@ -131,7 +160,7 @@ both land on one item.
  void
  bigwm_store(const gchar *content)
  {
-@@ -172,6 +283,7 @@ on_sigusr2(gpointer data)
+@@ -172,6 +311,7 @@ on_sigusr2(gpointer data)
  	locked_count = 0;
  	selected = NULL;
  	bigwm_load();
@@ -199,6 +228,18 @@ both land on one item.
  	if (!utf8 && !text) {
  		/* an image or files only: the last copy is not text, and no
  		 * older text replaces it when its application goes away */
+@@ -419,6 +446,11 @@ owner_changed(GtkClipboard *cb, GdkEventOwnerChange *event, gpointer data)
+ 		take_up_last_copy();
+ 		return;
+ 	}
++	if (bigwm_refused(event->time)) {
++		/* copied while the private mode was being switched on */
++		remember_last(NULL);
++		return;
++	}
+ 	gtk_clipboard_request_targets(cb, targets_received, GEN_DATA());
+ }
+ 
 --- a/wmcliphist/gui.c
 +++ b/wmcliphist/gui.c
 @@ -325,6 +325,7 @@ button_press(GtkWidget *widget, GdkEvent *event, gpointer data)
@@ -222,11 +263,12 @@ both land on one item.
  	g_signal_connect(G_OBJECT(menu_app_save),
 --- a/wmcliphist/wmcliphist.h
 +++ b/wmcliphist/wmcliphist.h
-@@ -345,5 +345,9 @@ void bigwm_store(const gchar *content);
+@@ -345,5 +345,10 @@ void bigwm_store(const gchar *content);
  void bigwm_favorite(const gchar *content, gint locked);
  void bigwm_copy(const gchar *content);
  gboolean bigwm_wayland(void);
 +gboolean bigwm_private(void);
++gboolean bigwm_refused(guint32 time);
 +void bigwm_capture(void);
 +void bigwm_menu(GtkWidget *menu);
 +void bigwm_sync_menu(void);
