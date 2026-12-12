@@ -4,10 +4,12 @@ fscanf("%s") copied each field of /etc/mtab into 255- and 512-byte
 stack buffers. The overlay mounts of a container runtime (containerd,
 docker) carry options of several KiB (lowerdir=...): wmfsm overwrote
 its stack and crashed at start. On Linux the list now comes from
-getmntent(3), which takes fields of any length, and holds disks and
-network shares only, one line per device unless ~/.wmfsmrc includes a
-further mount of it: /dev, efivars, cgroup and the other kernel
-filesystems filled the nine lines before.
+getmntent(3), which takes fields of any length, and holds disks, ZFS
+datasets and network shares only, one line per device: /dev, efivars,
+cgroup and the other kernel filesystems filled the nine lines before.
+~/.wmfsmrc is read first, so a mount it includes is always taken, a
+further mount of a device takes a line only then, and repeats never
+use up the list before a later disk.
 
 --- a/wmfsm/wmfsm/wmfsm.c
 +++ b/wmfsm/wmfsm/wmfsm.c
@@ -21,16 +23,36 @@ filesystems filled the nine lines before.
  /*
   *  Delay between refreshes (in microseconds), uses the 10*DELAY_10
   *   coz irix has max of 100000L :(.
-@@ -116,6 +119,8 @@ void print_usage(void);
+@@ -110,12 +113,19 @@
+ void ParseCMDLine(int argc, char *argv[]);
+ void pressEvent(XButtonEvent * xev);
+ void readFileSystems(void);
++void readConfig(void);
++int listed(const char *dir);
+ void excludeFileSystems(void);
+ void print_usage(void);
+ 
  int UpToDate = 0;
  int ForceUpdate = 1;
  char *mp[100];
-+/* mp[i] is a device already at an earlier mp[] (btrfs subvolumes, binds). */
-+int mp_again[100];
++/* ~/.wmfsmrc: the mount points it lists, and whether they are the ones
++ * included (1) or excluded (0). */
++char *mount_points[100];
++int exnumberfs;
++int include;
  int per[9];
  int numberfs;
  int mode = FIRE;
-@@ -510,7 +515,36 @@ readFileSystems()
+@@ -491,6 +501,8 @@ readFileSystems()
+ 		mp[i]=0;
+ 	    }
+ 
++	readConfig();
++
+ 	/* Look for the goods between #if defined(__OpenBSD__) -- tschroed */
+ #if defined(__OpenBSD__) || defined(__FreeBSD__)
+ #define MAXMOUNT	32
+@@ -510,7 +522,40 @@ readFileSystems()
  		}
  		else
  			mp[numberfs] = strdup(sfs[numberfs].f_mntonname);
@@ -38,13 +60,14 @@ filesystems filled the nine lines before.
 +#elif defined(__linux__)
 +	/* getmntent: mount options of any length (overlay mounts of container
 +	 * runtimes list long lowerdir paths that overflowed fscanf's buffers).
-+	 * Only disks and network shares: the kernel's own filesystems and
-+	 * overlays would fill the nine lines. A device mounted again (the
-+	 * subvolumes of one btrfs, the same usage again) is marked, and shown
-+	 * only when ~/.wmfsmrc includes it. */
++	 * Only disks, ZFS datasets and network shares: the kernel's own
++	 * filesystems and overlays would fill the nine lines. A device mounted
++	 * again (the subvolumes of one btrfs, the same usage again) takes no
++	 * line. A mount ~/.wmfsmrc includes is always taken. */
 +	FILE *fp = setmntent("/proc/self/mounts", "r");
 +	struct mntent *ent;
 +	char *source[100];
++	int wanted;
 +
 +	if (!fp) {
 +		fprintf(stderr, "%s:Can't open /proc/self/mounts for reading\n", myName);
@@ -52,12 +75,15 @@ filesystems filled the nine lines before.
 +	}
 +	numberfs = 0;
 +	while (numberfs < 100 && (ent = getmntent(fp))) {
-+		if (strncmp(ent->mnt_fsname, "/dev/", 5) && strncmp(ent->mnt_fsname, "//", 2) &&
-+		    !strchr(ent->mnt_fsname, ':'))
++		wanted = include && listed(ent->mnt_dir);
++		if (!wanted && strncmp(ent->mnt_fsname, "/dev/", 5) &&
++		    strncmp(ent->mnt_fsname, "//", 2) && !strchr(ent->mnt_fsname, ':') &&
++		    strcmp(ent->mnt_type, "zfs"))
 +			continue;
 +		for (i = 0; i < numberfs && strcmp(source[i], ent->mnt_fsname); i++)
 +			;
-+		mp_again[numberfs] = i < numberfs;
++		if (i < numberfs && !wanted)
++			continue;
 +		source[numberfs] = strdup(ent->mnt_fsname);
 +		mp[numberfs++] = strdup(ent->mnt_dir);
 +	}
@@ -68,7 +94,7 @@ filesystems filled the nine lines before.
  
  	FILE *fp;
  	char mountPoint[255], dummy[255], fstype[255], options[512];
-@@ -554,9 +588,9 @@ readFileSystems()
+@@ -554,25 +599,22 @@ readFileSystems()
  			mp[numberfs++] = strdup(mountPoint);
  		}
  	}
@@ -79,7 +105,35 @@ filesystems filled the nine lines before.
  	excludeFileSystems();
  }
  
-@@ -612,14 +646,9 @@ excludeFileSystems()
+ void
+-excludeFileSystems()
++readConfig()
+ {
+ 	char confFileName[255];
+ 	char workString[255];
+ 	char *home;
+-	int i, j, exnumberfs = 0;
+-	int excluded, finalnumberfs = 0;
+-	char *mount_points[100];
+ 	FILE *confFile;
+-	int include = -1;
+-	int included = 0;
+ 
++	include = -1;
++	exnumberfs = 0;
+ 	home = getenv("HOME");
+ 	if (home == NULL) {
+ 		fprintf(stderr, "error: HOME must be defined\n");
+@@ -587,7 +629,7 @@ excludeFileSystems()
+ 	strcat(confFileName, "/.wmfsmrc");
+ 	confFile = fopen(confFileName, "r");
+ 	if (confFile) {
+-		while (!feof(confFile)) {
++		while (!feof(confFile) && exnumberfs < 100) {
+ 			if (fgets(workString, 255, confFile)) {
+ 				if(strstr(workString, "\n")){
+ 					/* This is probably dangerous, but easy */
+@@ -612,24 +654,30 @@ excludeFileSystems()
  		}
  		fclose(confFile);
  	}
@@ -91,22 +145,47 @@ filesystems filled the nine lines before.
 -		numberfs = numberfs > 9 ? 9 : numberfs;
 -		goto CLEANUP;
 -	}
+-	excluded = 0;
 +	/* nothing listed: all, one line per device */
 +	if (!exnumberfs)
 +		include = 0;
- 	excluded = 0;
++}
++
++int
++listed(const char *dir)
++{
++	int j;
++
++	for (j = 0; j < exnumberfs; j++)
++		if (!strcmp(dir, mount_points[j]))
++			return 1;
++	return 0;
++}
++
++void
++excludeFileSystems()
++{
++	int i, j;
++	int finalnumberfs = 0;
++
  	for (i = 0; i < numberfs; i++) {
- 		for (j = 0, excluded = 0; j < exnumberfs; j++) {
-@@ -629,7 +658,7 @@ excludeFileSystems()
- 				included = 1;
- 			}
- 		}
+-		for (j = 0, excluded = 0; j < exnumberfs; j++) {
+-			if (!strcmp(mp[i], mount_points[j]) && !include) {
+-				excluded = 1;
+-			} else if (!strcmp(mp[i], mount_points[j]) && include) {
+-				included = 1;
+-			}
+-		}
 -		if ((!excluded && !include) || (included && include)) {
-+		if ((!excluded && !include && !mp_again[i]) || (included && include)) {
++		if (listed(mp[i]) == include) {
  			if (finalnumberfs == i) {
  				finalnumberfs++;
  			} else {
-@@ -641,7 +670,6 @@ excludeFileSystems()
+@@ -637,11 +685,9 @@ excludeFileSystems()
+ 		    mp[finalnumberfs++] = strdup(mp[i]);
+ 		}
+ 		}
+-		included = excluded = 0;
  	}
  	numberfs = finalnumberfs > 9 ? 9 : finalnumberfs;
  
