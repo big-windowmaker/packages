@@ -1,14 +1,14 @@
 pkgbase = retrothemes-firefox
-	pkgdesc = Classic browser themes for Firefox (Netscape 4, Internet Explorer 5-8) as userChrome.css
-	pkgver = 0.r68.dfc4eea
-	pkgrel = 2
+	pkgdesc = Classic browser themes for Firefox (Netscape 4, Internet Explorer 5-8, Firefox 3 Strata, YouTube Music) as userChrome.css
+	pkgver = 0.r82.eec9095
+	pkgrel = 1
 	url = https://github.com/matthewmx86/RetroThemesFirefox
 	arch = any
 	license = BSD-2-Clause
 	optdepends = firefox
-	source = RetroThemesFirefox-dfc4eeacd2b1dab916f862a33c4af00906d963a8.tar.gz::https://github.com/matthewmx86/RetroThemesFirefox/archive/dfc4eeacd2b1dab916f862a33c4af00906d963a8.tar.gz
+	source = RetroThemesFirefox-eec9095a480ef6c24c60c9943abb417f6d4ee7c6.tar.gz::https://github.com/matthewmx86/RetroThemesFirefox/archive/eec9095a480ef6c24c60c9943abb417f6d4ee7c6.tar.gz
 	source = 0001-Netscape4-Firefox-158.patch
-	sha256sums = eafada76cf1828fc4d39294b7b7bcc98fc84b86575ccc516aec37412053693bb
+	sha256sums = ac22de999fc17afebb83442f2990af04a187c6d45de834096c623f51e72b47b6
 	sha256sums = 835f6fda4aacdee7df0e3257137f524236245a1d3f54513322649672075fc217
 
 pkgname = retrothemes-firefox
