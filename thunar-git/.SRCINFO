@@ -1,6 +1,6 @@
 pkgbase = thunar-git
 	pkgdesc = File manager for Xfce (master branch, pinned commit)
-	pkgver = 4.21.7+r173+gb000cbe01
+	pkgver = 4.21.8+r12+g3aa8e4e96
 	pkgrel = 1
 	url = https://docs.xfce.org/xfce/thunar/start
 	arch = x86_64
@@ -32,10 +32,10 @@ pkgbase = thunar-git
 	optdepends = thunar-archive-plugin: create and deflate archives
 	optdepends = thunar-media-tags-plugin: view/edit id3/ogg tags
 	optdepends = catfish: file search
-	provides = thunar=4.21.7
+	provides = thunar=4.21.8
 	conflicts = thunar
 	replaces = thunar
-	source = thunar::git+https://gitlab.xfce.org/xfce/thunar.git#commit=b000cbe01a71a4749fadec9aadc7e8a36d1bce62
-	sha256sums = e0959be1ea8e86f5ace680a926eb111cc014f189e4d965f1e044becaee0570bb
+	source = thunar::git+https://gitlab.xfce.org/xfce/thunar.git#commit=3aa8e4e9654b72521822087428a0d78182383a0e
+	sha256sums = c99b9632c0a24f648b7359c426a6f92504ccf0f1914375d8fb322f03334c3cb8
 
 pkgname = thunar-git
