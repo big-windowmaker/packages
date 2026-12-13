@@ -126,10 +126,10 @@ sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             'b864d18cac3e2b0622b0a04fecc5dec97a8c9c214b52c991b386a3d1a5bc3bac'
             '860f85dd6ff3bad682584cfccba6004c6c7dead89f3526f9aa8daf572ea30f28'
             '15a36316fae83fe687561e7327e8ce8ad1df1ecc8a62cdb995d111fb02a61208'
-            'f9ada958df0c8c44e82c7b4943f6984f5de9be56ff90a7b92b26226cf9be52ec'
-            'ae7c9febd9c1ea629b9e9e23da86a6e7c79c3a4e2395b2ba9ebdf0754f638aa2'
-            '8336c2e4d3eafc39b82708aa161fa33cfc4d6b677e7b1637fe59c138a94fce1b'
-            '9dbfd92b58bc34afae59c983d6c1e525a94a7acca28dad7b7bc30d8df2238a3f')
+            'ccfab708e596b44869028a41483d0c5abdae26eae86e7fccf131515a46d833d4'
+            '426ac40e0b3e8c37018dab7bff5d03e8cd939d80f90ee82640800338379563bf'
+            '03846c36cf7a6066897621a9fad5648c33fcdc861e75cffd5eaccebd114bbf94'
+            '27a412ea52298b96aef31fff8eb281677b047f7a36178a9c6a288f8196e0a2d3')
 
 prepare() {
   cd wmaker
@@ -305,14 +305,16 @@ prepare() {
   patch -Np1 -i "${srcdir}/0034-startup-manage-a-dockapp-that-is-its-own-icon-window.patch"
 
   # 0035: o líder de grupo de um programa GTK 4 em Python (Ashyterm) tem
-  # WM_CLASS vazio; ele recebe a classe da janela do programa, como o líder sem
-  # WM_CLASS, e o balão do ícone de aplicativo mostra o nome. Enviar ao upstream.
+  # WM_CLASS vazio; ele recebe o WM_CLASS da janela do programa, como o líder
+  # sem WM_CLASS, e o balão do ícone de aplicativo mostra o nome. Enviar ao
+  # upstream.
   patch -Np1 -i "${srcdir}/0035-window-give-an-unnamed-group-leader-the-client-s-cla.patch"
 
-  # 0036: ao reiniciar o Window Maker, o wmsetbg matava o pixmap antigo do
-  # papel de parede e saía antes de o servidor gravar o novo: _XROOTPMAP_ID
-  # ficava com um pixmap morto, o picom pintava o fundo de preto e os wmsetbg
-  # seguintes matavam a si mesmos ou outro cliente X. Enviar ao upstream.
+  # 0036: o Window Maker mata o wmsetbg auxiliar ao reiniciar, e ele matava o
+  # pixmap antigo do papel de parede antes de gravar o novo: morto no meio,
+  # deixava _XROOTPMAP_ID com um pixmap liberado, o picom pintava o fundo de
+  # preto e os wmsetbg seguintes podiam matar a si mesmos ou outro cliente X.
+  # Agora grava as propriedades antes, no mesmo lote. Enviar ao upstream.
   patch -Np1 -i "${srcdir}/0036-wmsetbg-keep-the-root-pixmap-when-Window-Maker-resta.patch"
 
   # O master não define mais X-GDM-SessionRegisters no wmaker.desktop, então o

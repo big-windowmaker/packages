@@ -1,7 +1,7 @@
-From b41f056407aecd15b39bed470846a5993f38a36c Mon Sep 17 00:00:00 2001
+From be8c82910fb8b8730437946e42f640555c39b5f6 Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Sat, 12 Dec 2026 22:13:01 -0300
-Subject: [PATCH 35/35] window: give an unnamed group leader the client's class
+Subject: [PATCH] window: give an unnamed group leader the client's class
 
 GTK 4 programs that open the display before naming themselves (Python
 ones such as Ashyterm) set an empty WM_CLASS on the group leader. The
@@ -10,14 +10,14 @@ the balloon showed no name. fixLeaderProperties() already gives a leader
 without WM_CLASS the class of the client; it now does the same for an
 empty one.
 ---
- src/window.c | 11 ++++++++++-
- 1 file changed, 10 insertions(+), 1 deletion(-)
+ src/window.c | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
 
 diff --git a/src/window.c b/src/window.c
-index befc54a..60155ed 100644
+index befc54a..759fe9f 100644
 --- a/src/window.c
 +++ b/src/window.c
-@@ -590,7 +590,16 @@ static void fixLeaderProperties(WWindow *wwin)
+@@ -590,7 +590,18 @@ static void fixLeaderProperties(WWindow *wwin)
  	for (i = 0; i < 2; i++) {
  		window = leaders[i];
  		if (window) {
@@ -25,9 +25,11 @@ index befc54a..60155ed 100644
 +			Bool named = XGetClassHint(dpy, window, classHint) != 0;
 +
 +			if (named) {
-+				/* GTK 4 leaves the class of the leader empty when the
-+				 * program names itself after opening the display. */
-+				named = classHint->res_class && classHint->res_class[0] != '\0';
++				/* GTK 4 leaves WM_CLASS of the leader empty when the
++				 * program names itself after opening the display; the
++				 * balloon shows the instance, the dock matches both. */
++				named = classHint->res_name && classHint->res_name[0] != '\0' &&
++					classHint->res_class && classHint->res_class[0] != '\0';
 +				XFree(classHint->res_name);
 +				XFree(classHint->res_class);
 +			}
