@@ -1,0 +1,39 @@
+From 35202adabe1f4662b37f857342e341af63533213 Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Sun, 13 Dec 2026 00:18:51 -0300
+Subject: [PATCH] lock_mgr: A new lock closes the open right-click menus
+
+An open right-click menu sees the release, and a press outside of it,
+only through its pointer grab, which the lock cancels. The root menu
+then stayed open after unlocking, and a click outside no longer closed
+it. Closing the menus from the grab cancel itself is not safe: a window
+removed while holding the grab would be unmapped again from within its
+own removal.
+---
+ src/lock_mgr.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/src/lock_mgr.c b/src/lock_mgr.c
+index fe746ec..2103e2d 100644
+--- a/src/lock_mgr.c
++++ b/src/lock_mgr.c
+@@ -280,6 +280,16 @@ void _wlmaker_lock_mgr_handle_new_lock(
+         return;
+     }
+ 
++    // An open right-click menu sees a press outside of it only through its
++    // pointer grab, which the lock cancels: It would stay open past unlock.
++    wlmaker_context_menu_cancel(lock_mgr_ptr->server_ptr, NULL);
++    wlmaker_root_menu_t *root_menu_ptr = lock_mgr_ptr->server_ptr->root_menu_ptr;
++    if (NULL != root_menu_ptr &&
++        WLMTK_MENU_MODE_RIGHTCLICK == wlmtk_menu_get_mode(
++            wlmaker_root_menu_menu(root_menu_ptr))) {
++        wlmtk_menu_set_open(wlmaker_root_menu_menu(root_menu_ptr), false);
++    }
++
+     bs_log(BS_INFO, "Lock manager %p: New lock %p", lock_mgr_ptr, lock_ptr);
+ }
+ /* ------------------------------------------------------------------------- */
+-- 
+2.56.1
+

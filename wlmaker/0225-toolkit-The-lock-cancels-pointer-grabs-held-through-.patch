@@ -1,4 +1,4 @@
-From bcd0a2ac59e66e3796d865dd01774fca7cbac583 Mon Sep 17 00:00:00 2001
+From e7aa62ba296c9372a17d99a94b04bad5d65e7c0d Mon Sep 17 00:00:00 2001
 From: ruscher <rruscher@gmail.com>
 Date: Sat, 12 Dec 2026 23:25:11 -0300
 Subject: [PATCH] toolkit: The lock cancels pointer grabs held through the
@@ -12,12 +12,12 @@ cancels that grab, and while locked each motion cancels one taken since,
 eg. by an X11 menu that waited for its button to be released. A grab
 cancelled at the workspace also reaches the window holding it.
 ---
- src/toolkit/desktop.c   | 81 +++++++++++++++++++++++++++++++++++++++++
- src/toolkit/workspace.c | 43 +++++++++++++++++++++-
- 2 files changed, 123 insertions(+), 1 deletion(-)
+ src/toolkit/desktop.c   | 95 +++++++++++++++++++++++++++++++++++++++++
+ src/toolkit/workspace.c | 43 ++++++++++++++++++-
+ 2 files changed, 137 insertions(+), 1 deletion(-)
 
 diff --git a/src/toolkit/desktop.c b/src/toolkit/desktop.c
-index 4144059..e4962b6 100644
+index 4144059..a0ebdfd 100644
 --- a/src/toolkit/desktop.c
 +++ b/src/toolkit/desktop.c
 @@ -111,6 +111,9 @@ static void _wlmtk_desktop_destroy_workspace(
@@ -48,7 +48,7 @@ index 4144059..e4962b6 100644
      wlmtk_workspace_enable(desktop_ptr->current_workspace_ptr, false);
  
      wlmtk_rectangle_set_size(
-@@ -955,6 +962,31 @@ void _wlmtk_desktop_destroy_workspace(bs_dllist_node_t *dlnode_ptr, void *ud_ptr
+@@ -955,6 +962,36 @@ void _wlmtk_desktop_destroy_workspace(bs_dllist_node_t *dlnode_ptr, void *ud_ptr
      wlmtk_workspace_destroy(workspace_ptr);
  }
  
@@ -58,7 +58,7 @@ index 4144059..e4962b6 100644
 + *
 + * When locked, a grab taken through the desktop since the lock (eg. an X11
 + * menu that waited for the buttons to be released) is cancelled: The pointer
-+ * stays with the lock.
++ * stays with the lock. The lock's own grab (a press on a lock surface) stays.
 + *
 + * @param element_ptr
 + * @param motion_event_ptr
@@ -72,7 +72,12 @@ index 4144059..e4962b6 100644
 +    wlmtk_desktop_t *desktop_ptr = BS_CONTAINER_OF(
 +        element_ptr, wlmtk_desktop_t, container.super_element);
 +
-+    if (desktop_ptr->locked) wlmtk_element_pointer_grab_cancel(element_ptr);
++    wlmtk_element_t *grab_ptr = desktop_ptr->container.pointer_grab_element_ptr;
++    if (desktop_ptr->locked &&
++        NULL != grab_ptr &&
++        desktop_ptr->lock_element_ptr != grab_ptr) {
++        wlmtk_element_pointer_grab_cancel(element_ptr);
++    }
 +    return desktop_ptr->orig_super_element_vmt.pointer_accepts_motion(
 +        element_ptr, motion_event_ptr);
 +}
@@ -80,7 +85,7 @@ index 4144059..e4962b6 100644
  /* ------------------------------------------------------------------------- */
  /**
   * Implements @ref wlmtk_element_vmt_t::pointer_button. Handle button events.
-@@ -1154,6 +1186,7 @@ static void test_output_focus(bs_test_t *test_ptr);
+@@ -1154,6 +1191,7 @@ static void test_output_focus(bs_test_t *test_ptr);
  static void test_layout(bs_test_t *test_ptr);
  static void test_layout_across_layers(bs_test_t *test_ptr);
  static void test_focus_follows_pointer(bs_test_t *test_ptr);
@@ -88,7 +93,7 @@ index 4144059..e4962b6 100644
  
  /** Test cases */
  static const bs_test_case_t _wlmtk_desktop_test_cases[] = {
-@@ -1166,6 +1199,7 @@ static const bs_test_case_t _wlmtk_desktop_test_cases[] = {
+@@ -1166,6 +1204,7 @@ static const bs_test_case_t _wlmtk_desktop_test_cases[] = {
      { 1, "layout", test_layout },
      { 1, "layout_across_layers", test_layout_across_layers },
      { 1, "focus_follows_pointer", test_focus_follows_pointer },
@@ -96,7 +101,7 @@ index 4144059..e4962b6 100644
      BS_TEST_CASE_SENTINEL()
  };
  
-@@ -1885,4 +1919,51 @@ void test_layout_across_layers(bs_test_t *test_ptr)
+@@ -1885,4 +1924,60 @@ void test_layout_across_layers(bs_test_t *test_ptr)
      wlmtk_desktop_destroy(desktop_ptr);
  }
  
@@ -139,6 +144,15 @@ index 4144059..e4962b6 100644
 +    wlmtk_element_pointer_motion(wlmtk_desktop_element(d), &mev);
 +    BS_TEST_VERIFY_TRUE(test_ptr, menu_ptr->pointer_grab_cancel_called);
 +    BS_TEST_VERIFY_TRUE(test_ptr, lock_ptr->pointer_accepts_motion_called);
++
++    // The lock's own grab, from a press on a lock surface, survives a motion.
++    wlmtk_container_pointer_grab(&d->container, &lock_ptr->element);
++    lock_ptr->pointer_grab_cancel_called = false;
++    mev.x = 30;
++    wlmtk_element_pointer_motion(wlmtk_desktop_element(d), &mev);
++    BS_TEST_VERIFY_FALSE(test_ptr, lock_ptr->pointer_grab_cancel_called);
++    BS_TEST_VERIFY_EQ(test_ptr, &lock_ptr->element,
++                      d->container.pointer_grab_element_ptr);
 +
 +    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_desktop_unlock(d, &lock_ptr->element));
 +    wlmtk_element_destroy(&lock_ptr->element);
