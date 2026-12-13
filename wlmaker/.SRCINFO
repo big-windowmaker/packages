@@ -1,7 +1,7 @@
 pkgbase = wlmaker
 	pkgdesc = Wayland compositor inspired by Window Maker
 	pkgver = 0.8.r96.g5576886
-	pkgrel = 24
+	pkgrel = 25
 	epoch = 1
 	url = https://github.com/phkaeser/wlmaker
 	arch = x86_64
@@ -12,7 +12,7 @@ pkgbase = wlmaker
 	makedepends = cmake
 	makedepends = git
 	makedepends = wayland-protocols
-	makedepends = wmake-zones>=0.6.0-3
+	makedepends = wmake-zones>=0.6.1
 	depends = cairo
 	depends = glib2
 	depends = glibc
