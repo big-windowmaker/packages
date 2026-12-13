@@ -19,7 +19,7 @@ pkgname=windowmaker
 epoch=1
 _commit=558e67f30331eb03955d7bf3bf4a55c8520c64b6
 pkgver=0.96.0.r130.g558e67f
-pkgrel=26
+pkgrel=27
 pkgdesc='X11 window manager with a NeXTSTEP look and feel (upstream master snapshot)'
 arch=(x86_64)
 url='https://www.windowmaker.org/'
@@ -88,6 +88,7 @@ source=(
   0030-randr-draw-the-background-again-when-a-monitor-comes.patch
   0031-window-the-frame-of-an-undecorated-window-takes-the-.patch
   0032-Makefile-ignore-enable-jobserver-in-the-configure-do.patch
+  0033-balloon-size-the-appicon-balloon-text-from-what-is-p.patch
 )
 sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             '08c066aabb93d30db14e8cb3a27e8e858393a67e6e8c7e9318b810251e3bd337'
@@ -121,7 +122,8 @@ sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             'b8c08762a2db2a9dcd6fcd3123eb5ff770190e28127b80b47dc4c48c51fe87fc'
             'b864d18cac3e2b0622b0a04fecc5dec97a8c9c214b52c991b386a3d1a5bc3bac'
             '860f85dd6ff3bad682584cfccba6004c6c7dead89f3526f9aa8daf572ea30f28'
-            '15a36316fae83fe687561e7327e8ce8ad1df1ecc8a62cdb995d111fb02a61208')
+            '15a36316fae83fe687561e7327e8ce8ad1df1ecc8a62cdb995d111fb02a61208'
+            'd2a2428a6c88e11a3d06b6bd6b5300ba2b0e5499fa23fa5a3805fe440ed89623')
 
 prepare() {
   cd wmaker
@@ -285,6 +287,11 @@ prepare() {
   # automake (jobserver.m4) passou a acrescentar --enable-jobserver a todo
   # configure, e o check falhava. Enviar ao upstream (lista de ignoradas).
   patch -Np1 -i "${srcdir}/0032-Makefile-ignore-enable-jobserver-in-the-configure-do.patch"
+
+  # 0033: o balão de um ícone de aplicativo (no Dock ou solto) media o texto
+  # pelo nome da classe, mas mostra o da instância: "(big-wm-clock" no lugar de
+  # "(big-wm-clock-calendar)". Enviar ao upstream.
+  patch -Np1 -i "${srcdir}/0033-balloon-size-the-appicon-balloon-text-from-what-is-p.patch"
 
   # O master não define mais X-GDM-SessionRegisters no wmaker.desktop, então o
   # sed que o Arch faz na 0.96.0 não é necessário aqui.
