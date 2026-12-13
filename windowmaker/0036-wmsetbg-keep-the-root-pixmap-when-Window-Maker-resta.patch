@@ -1,0 +1,60 @@
+From 524e522ed4c6cfffea51eb5c5bde5d1eae98ba86 Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Sat, 12 Dec 2026 22:57:43 -0300
+Subject: [PATCH] wmsetbg: keep the root pixmap when Window Maker restarts
+
+The one-shot wmsetbg that Window Maker runs at startup killed the old
+background zombie and exited with the new _XROOTPMAP_ID only flushed.
+During a restart those requests were lost: both properties kept the XID
+of the killed pixmap, and picom drew a black desktop after its next reset.
+
+Every later wmsetbg then got the dead client slot and killed itself or
+another client.  Wait for the server before exiting, and kill the old
+client only while its XID still names a drawable other than ours.
+---
+ util/wmsetbg.c | 18 ++++++++++++++----
+ 1 file changed, 14 insertions(+), 4 deletions(-)
+
+diff --git a/util/wmsetbg.c b/util/wmsetbg.c
+index ae66ea1..f20f7f7 100644
+--- a/util/wmsetbg.c
++++ b/util/wmsetbg.c
+@@ -852,12 +852,19 @@ static void setPixmapProperty(Pixmap pixmap)
+ 	 * _XROOTPMAP_ID may come from a tool that closed in Destroy mode,
+ 	 * in which case the client bits of the stored XID can already be
+ 	 * recycled to a live client, including our own dpy, and killing
+-	 * it produces "X connection broken". */
++	 * it produces "X connection broken".  The same holds for a pair
++	 * whose zombie is already gone: its XID no longer names a drawable,
++	 * or names the pixmap just duplicated into the recycled slot. */
+ 	have_root = getRootPixmapAtom(prop, &old_root);
+ 	have_eset = getRootPixmapAtom(eprop, &old_eset);
+-	if (have_root && have_eset && old_root == old_eset && old_eset != None) {
++	if (have_root && have_eset && old_root == old_eset && old_eset != None && old_eset != pixmap) {
++		Window wroot;
++		int x, y;
++		unsigned int width, height, border, depth;
++
+ 		XSetErrorHandler(dummyErrorHandler);
+-		XKillClient(dpy, old_eset);
++		if (XGetGeometry(dpy, old_eset, &wroot, &x, &y, &width, &height, &border, &depth))
++			XKillClient(dpy, old_eset);
+ 		XSync(dpy, False);
+ 		XSetErrorHandler(NULL);
+ 	}
+@@ -872,8 +879,11 @@ static void setPixmapProperty(Pixmap pixmap)
+ 		XDeleteProperty(dpy, root, eprop);
+ 	}
+ 
++	/* A one-shot wmsetbg exits right after this.  Requests only flushed
++	 * were lost when it ran while Window Maker restarted: the old zombie
++	 * was killed and the properties kept its dead XID. */
+ 	XUngrabServer(dpy);
+-	XFlush(dpy);
++	XSync(dpy, False);
+ }
+ 
+ static void changeTexture(BackgroundTexture * texture)
+-- 
+2.56.1
+
