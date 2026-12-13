@@ -223,11 +223,12 @@ Com `.ci-localdeps`, compile e instale antes o pacote listado. Para o
   `libarchive` (ver `analysis/02-x11-wmaker-dockapps.md`, seção 2.3). O
   `check()` roda o `make check` do upstream. As sonames (`libwraster.so.6`,
   `libWINGs.so.3`, `libWUtil.so.5`, `libWMaker.so.1`) são as mesmas da 0.96.0.
-  Os 37 patches (`git format-patch` da branch `big-wm/missao-2026-11` do
+  Os 38 patches (`git format-patch` da branch `big-wm/missao-2026-11` do
   fork, um commit por mudança, mais o 0032, do `check()`, o 0033, do balão
   dos ícones de aplicativo, o 0034, do `wmcliphist` depois de reiniciar,
   o 0035, do balão dos programas GTK 4 em Python, o 0036, do papel de
-  parede depois de reiniciar, e o 0037, do balão sobre o menu de um dockapp)
+  parede depois de reiniciar, o 0037, do balão sobre o menu de um dockapp,
+  e o 0038, do papel de parede no primeiro login)
   vão do `setstyle` que mantém os caminhos absolutos das texturas (0001) ao
   Dock por monitor, aos dockapps acoplados, ao `IgnoreDecorationChanges`
   (0020-0021), aos catálogos de todos os domínios em pt_BR (0024-0027) e ao
