@@ -89,7 +89,8 @@ source=(
   0031-window-the-frame-of-an-undecorated-window-takes-the-.patch
   0032-Makefile-ignore-enable-jobserver-in-the-configure-do.patch
   0033-balloon-size-the-appicon-balloon-text-from-what-is-p.patch
-  0034-startup-manage-again-a-dockapp-that-is-its-own-icon-.patch
+  0034-startup-manage-a-dockapp-that-is-its-own-icon-window.patch
+  0035-window-give-an-unnamed-group-leader-the-client-s-cla.patch
 )
 sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             '08c066aabb93d30db14e8cb3a27e8e858393a67e6e8c7e9318b810251e3bd337'
@@ -124,8 +125,9 @@ sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             'b864d18cac3e2b0622b0a04fecc5dec97a8c9c214b52c991b386a3d1a5bc3bac'
             '860f85dd6ff3bad682584cfccba6004c6c7dead89f3526f9aa8daf572ea30f28'
             '15a36316fae83fe687561e7327e8ce8ad1df1ecc8a62cdb995d111fb02a61208'
-            'd2a2428a6c88e11a3d06b6bd6b5300ba2b0e5499fa23fa5a3805fe440ed89623'
-            '117ed7ffa1799375974bc4bdaeca8dfa8100a96ded0af06d7ff0ab823dabf949')
+            'f9ada958df0c8c44e82c7b4943f6984f5de9be56ff90a7b92b26226cf9be52ec'
+            'ae7c9febd9c1ea629b9e9e23da86a6e7c79c3a4e2395b2ba9ebdf0754f638aa2'
+            '8336c2e4d3eafc39b82708aa161fa33cfc4d6b677e7b1637fe59c138a94fce1b')
 
 prepare() {
   cd wmaker
@@ -298,7 +300,12 @@ prepare() {
   # 0034: depois de reiniciar o Window Maker, o wmcliphist (a janela principal
   # é o próprio ícone) não voltava ao Dock: o ladrilho ficava com o ícone
   # padrão. Enviar ao upstream.
-  patch -Np1 -i "${srcdir}/0034-startup-manage-again-a-dockapp-that-is-its-own-icon-.patch"
+  patch -Np1 -i "${srcdir}/0034-startup-manage-a-dockapp-that-is-its-own-icon-window.patch"
+
+  # 0035: o líder de grupo de um programa GTK 4 em Python (Ashyterm) tem
+  # WM_CLASS vazio; ele recebe a classe da janela do programa, como o líder sem
+  # WM_CLASS, e o balão do ícone de aplicativo mostra o nome. Enviar ao upstream.
+  patch -Np1 -i "${srcdir}/0035-window-give-an-unnamed-group-leader-the-client-s-cla.patch"
 
   # O master não define mais X-GDM-SessionRegisters no wmaker.desktop, então o
   # sed que o Arch faz na 0.96.0 não é necessário aqui.

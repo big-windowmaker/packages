@@ -1,7 +1,8 @@
-From 6068bfd071cee391b93f0170aec16da0322ee62e Mon Sep 17 00:00:00 2001
+From 210542bbc500535cf59475ccf7709d6b386c3b58 Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Sat, 12 Dec 2026 21:32:19 -0300
-Subject: [PATCH] balloon: size the appicon balloon text from what is printed
+Subject: [PATCH 33/35] balloon: size the appicon balloon text from what is
+ printed
 
 The buffer was sized from the class name, but without a window count the
 balloon prints the instance name. A docked application whose instance is
