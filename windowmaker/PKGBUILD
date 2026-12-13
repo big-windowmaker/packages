@@ -19,7 +19,7 @@ pkgname=windowmaker
 epoch=1
 _commit=558e67f30331eb03955d7bf3bf4a55c8520c64b6
 pkgver=0.96.0.r130.g558e67f
-pkgrel=26
+pkgrel=27
 pkgdesc='X11 window manager with a NeXTSTEP look and feel (upstream master snapshot)'
 arch=(x86_64)
 url='https://www.windowmaker.org/'
@@ -88,6 +88,11 @@ source=(
   0030-randr-draw-the-background-again-when-a-monitor-comes.patch
   0031-window-the-frame-of-an-undecorated-window-takes-the-.patch
   0032-Makefile-ignore-enable-jobserver-in-the-configure-do.patch
+  0033-balloon-size-the-appicon-balloon-text-from-what-is-p.patch
+  0034-startup-manage-a-dockapp-that-is-its-own-icon-window.patch
+  0035-window-give-an-unnamed-group-leader-the-client-s-cla.patch
+  0036-wmsetbg-keep-the-root-pixmap-when-Window-Maker-resta.patch
+  0037-event-hide-the-balloon-when-another-client-grabs-the.patch
 )
 sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             '08c066aabb93d30db14e8cb3a27e8e858393a67e6e8c7e9318b810251e3bd337'
@@ -121,7 +126,12 @@ sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             'b8c08762a2db2a9dcd6fcd3123eb5ff770190e28127b80b47dc4c48c51fe87fc'
             'b864d18cac3e2b0622b0a04fecc5dec97a8c9c214b52c991b386a3d1a5bc3bac'
             '860f85dd6ff3bad682584cfccba6004c6c7dead89f3526f9aa8daf572ea30f28'
-            '15a36316fae83fe687561e7327e8ce8ad1df1ecc8a62cdb995d111fb02a61208')
+            '15a36316fae83fe687561e7327e8ce8ad1df1ecc8a62cdb995d111fb02a61208'
+            'ccfab708e596b44869028a41483d0c5abdae26eae86e7fccf131515a46d833d4'
+            '426ac40e0b3e8c37018dab7bff5d03e8cd939d80f90ee82640800338379563bf'
+            '03846c36cf7a6066897621a9fad5648c33fcdc861e75cffd5eaccebd114bbf94'
+            '4ce97acaa387e7223872022205730716ce927a547bdac792be8a60c8f7b31b86'
+            '19526d3a07606887c1158630376f8cfba6ff15e2d7231193c23e96d149d1f97d')
 
 prepare() {
   cd wmaker
@@ -285,6 +295,35 @@ prepare() {
   # automake (jobserver.m4) passou a acrescentar --enable-jobserver a todo
   # configure, e o check falhava. Enviar ao upstream (lista de ignoradas).
   patch -Np1 -i "${srcdir}/0032-Makefile-ignore-enable-jobserver-in-the-configure-do.patch"
+
+  # 0033: o balão de um ícone de aplicativo (no Dock ou solto) media o texto
+  # pelo nome da classe, mas mostra o da instância: "(big-wm-clock" no lugar de
+  # "(big-wm-clock-calendar)". Enviar ao upstream.
+  patch -Np1 -i "${srcdir}/0033-balloon-size-the-appicon-balloon-text-from-what-is-p.patch"
+
+  # 0034: depois de reiniciar o Window Maker, o wmcliphist (a janela principal
+  # é o próprio ícone) não voltava ao Dock: o ladrilho ficava com o ícone
+  # padrão. Enviar ao upstream.
+  patch -Np1 -i "${srcdir}/0034-startup-manage-a-dockapp-that-is-its-own-icon-window.patch"
+
+  # 0035: o líder de grupo de um programa GTK 4 em Python (Ashyterm) tem
+  # WM_CLASS vazio; ele recebe o WM_CLASS da janela do programa, como o líder
+  # sem WM_CLASS, e o balão do ícone de aplicativo mostra o nome. Enviar ao
+  # upstream.
+  patch -Np1 -i "${srcdir}/0035-window-give-an-unnamed-group-leader-the-client-s-cla.patch"
+
+  # 0036: o Window Maker mata o wmsetbg auxiliar ao reiniciar, e ele matava o
+  # pixmap antigo do papel de parede antes de gravar o novo: morto no meio,
+  # deixava _XROOTPMAP_ID com um pixmap liberado, o picom pintava o fundo de
+  # preto e os wmsetbg seguintes podiam matar a si mesmos ou outro cliente X.
+  # Agora grava as propriedades antes, no mesmo lote. Enviar ao upstream.
+  patch -Np1 -i "${srcdir}/0036-wmsetbg-keep-the-root-pixmap-when-Window-Maker-resta.patch"
+
+  # 0037: um dockapp que abre o próprio menu no botão direito (Relógio e
+  # Calendário, wmcliphist) toma o ponteiro antes de o Window Maker ver o
+  # clique, e o balão do ícone ficava sobre o menu. O balão some quando outro
+  # cliente faz o grab do ponteiro. Enviar ao upstream.
+  patch -Np1 -i "${srcdir}/0037-event-hide-the-balloon-when-another-client-grabs-the.patch"
 
   # O master não define mais X-GDM-SessionRegisters no wmaker.desktop, então o
   # sed que o Arch faz na 0.96.0 não é necessário aqui.

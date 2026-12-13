@@ -1,0 +1,74 @@
+From 347dca02b802dc2290f97dbe922d63228023e6aa Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Sat, 12 Dec 2026 22:57:43 -0300
+Subject: [PATCH] wmsetbg: keep the root pixmap when Window Maker restarts
+
+Window Maker kills its wmsetbg helper when it restarts.  The helper
+killed the old background zombie before it set _XROOTPMAP_ID, so a
+helper killed in between left both properties with the XID of a freed
+pixmap, and picom drew a black desktop after its next reset.
+
+Set the properties first and kill the old zombie in the same batch, so
+a helper killed at any point leaves a valid pair.  A stale pair left by
+an older run is skipped when its XID names no drawable or the new
+pixmap; a recycled slot that names a live client's drawable is not.
+---
+ util/wmsetbg.c | 25 ++++++++++++++++++++-----
+ 1 file changed, 20 insertions(+), 5 deletions(-)
+
+diff --git a/util/wmsetbg.c b/util/wmsetbg.c
+index ae66ea1..df15090 100644
+--- a/util/wmsetbg.c
++++ b/util/wmsetbg.c
+@@ -836,7 +836,7 @@ static void setPixmapProperty(Pixmap pixmap)
+ 	static Atom prop = 0;
+ 	static Atom eprop = 0;
+ 	Pixmap old_root, old_eset;
+-	Bool have_root, have_eset;
++	Bool have_root, have_eset, kill_old;
+ 
+ 	if (!prop) {
+ 		prop = XInternAtom(dpy, "_XROOTPMAP_ID", False);
+@@ -852,13 +852,22 @@ static void setPixmapProperty(Pixmap pixmap)
+ 	 * _XROOTPMAP_ID may come from a tool that closed in Destroy mode,
+ 	 * in which case the client bits of the stored XID can already be
+ 	 * recycled to a live client, including our own dpy, and killing
+-	 * it produces "X connection broken". */
++	 * it produces "X connection broken".  A pair whose zombie is
++	 * already gone is skipped when its XID names no drawable, or names
++	 * the pixmap just duplicated into the recycled slot; a slot recycled
++	 * to a live client with a drawable at that XID is not detected. */
+ 	have_root = getRootPixmapAtom(prop, &old_root);
+ 	have_eset = getRootPixmapAtom(eprop, &old_eset);
+-	if (have_root && have_eset && old_root == old_eset && old_eset != None) {
++	kill_old = have_root && have_eset && old_root == old_eset &&
++		old_eset != None && old_eset != pixmap;
++	if (kill_old) {
++		Window wroot;
++		int x, y;
++		unsigned int width, height, border, depth;
++
+ 		XSetErrorHandler(dummyErrorHandler);
+-		XKillClient(dpy, old_eset);
+-		XSync(dpy, False);
++		kill_old = XGetGeometry(dpy, old_eset, &wroot, &x, &y,
++					&width, &height, &border, &depth) != 0;
+ 		XSetErrorHandler(NULL);
+ 	}
+ 
+@@ -872,6 +881,12 @@ static void setPixmapProperty(Pixmap pixmap)
+ 		XDeleteProperty(dpy, root, eprop);
+ 	}
+ 
++	/* The properties change before the old zombie dies, and both go to
++	 * the server in one batch: a wmsetbg killed meanwhile (Window Maker
++	 * kills its helper when it restarts or exits) leaves the old pair or
++	 * the new one, never the XID of a freed pixmap. */
++	if (kill_old)
++		XKillClient(dpy, old_eset);
+ 	XUngrabServer(dpy);
+ 	XFlush(dpy);
+ }
+-- 
+2.56.1
+

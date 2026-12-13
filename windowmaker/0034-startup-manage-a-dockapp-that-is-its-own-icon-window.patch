@@ -1,0 +1,42 @@
+From 807c76a6c86955fd7f457692cf19756703ba5c0b Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Sat, 12 Dec 2026 22:12:46 -0300
+Subject: [PATCH] startup: manage a dockapp that is its own icon window
+
+wmcliphist sets its main window as its own icon window. When it maps
+after Window Maker started, Window Maker manages that window and
+swallows it into the Dock. At startup, manageAllWindows() drops every
+window named as an icon window, this one included, so after a restart
+(or a start over a running dockapp) the Dock shows the default icon and
+the dockapp stays mapped, unmanaged, on the root window. A window that is
+its own icon window is now managed like any other.
+---
+ src/startup.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/src/startup.c b/src/startup.c
+index 9fc9e4c..5111be3 100644
+--- a/src/startup.c
++++ b/src/startup.c
+@@ -787,9 +787,17 @@ static void manageAllWindows(WScreen * scr, int crashRecovery)
+ 		if (wmhints && (wmhints->flags & IconWindowHint)) {
+ 			for (j = 0; j < nchildren; j++) {
+ 				if (children[j] == wmhints->icon_window) {
++					XWMHints *own = XGetWMHints(dpy, children[j]);
++
++					/* A dockapp that names its main window as its own icon
++					 * window (wmcliphist) is managed, as when it maps after
++					 * the startup. */
++					if (!own || !(own->flags & IconWindowHint) || own->icon_window != children[j])
++						children[j] = None;
++					if (own)
++						XFree(own);
+ 					XFree(wmhints);
+ 					wmhints = NULL;
+-					children[j] = None;
+ 					break;
+ 				}
+ 			}
+-- 
+2.56.1
+
