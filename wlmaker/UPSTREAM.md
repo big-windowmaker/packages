@@ -1,6 +1,6 @@
 # Patches do wlmaker e o upstream
 
-O pacote `wlmaker` aplica 218 patches (215 do wlmaker e 3 do `libbase`) sobre o
+O pacote `wlmaker` aplica 219 patches (216 do wlmaker e 3 do `libbase`) sobre o
 commit `5576886` do [phkaeser/wlmaker](https://github.com/phkaeser/wlmaker).
 Cada rebase custa uma rodada inteira, e uma mudança grande no upstream pode
 nos prender a uma versão velha. A meta do
@@ -38,7 +38,8 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 | 0190 | `workspace`: entrar/sair da tela cheia não desativa a janela (jogos SDL se minimizavam); tela cheia acima das outras só enquanto ativa (EWMH), na ordem entre si; vai ao upstream |
 | 0204, 0205 | `tl_menu`: destrói os itens de área que o submenu troca (ficavam na memória), e só os troca quando as áreas mudam; vão ao upstream |
 | 0211 | `toolkit`: um elemento escondido sob o ponteiro perde o foco dele (cliques perdidos ao sair de uma área de trabalho e voltar); vai ao upstream |
-| 0225 | `desktop`: o bloqueio cancela o grab do ponteiro de um menu deixado aberto (a tela de bloqueio recebia as teclas, mas não os cliques); vai ao upstream |
+| 0225 | `desktop`: o bloqueio cancela o grab do ponteiro de um menu deixado aberto e o que um menu X11 toma durante o bloqueio (a tela de bloqueio recebia as teclas, mas não os cliques); vai ao upstream |
+| 0226 | `menu`: o menu de clique direito fecha quando perde o grab (depois de desbloquear, o menu raiz ficava aberto e o clique fora não o fechava); vai ao upstream |
 | libbase 0001, 0002 | `subprocess`: fecha os pipes de um processo terminado (close-on-exec); inicializa as saídas no teste |
 | libbase 0003 | `plist`: string sem aspas só se for ASCII |
 
