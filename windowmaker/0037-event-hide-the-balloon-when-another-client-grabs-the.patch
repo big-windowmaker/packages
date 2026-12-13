@@ -1,4 +1,4 @@
-From bb4014bfe772b2ed526962d9c5c377b61eed8d71 Mon Sep 17 00:00:00 2001
+From e1beec536a04e023f29388314d22916e94166c1e Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Sun, 13 Dec 2026 00:11:52 -0300
 Subject: [PATCH] event: hide the balloon when another client grabs the pointer
@@ -7,10 +7,29 @@ A dockapp that opens its own menu on a right click takes the pointer
 before Window Maker sees a button press, and the menu is not a window
 Window Maker tracks, so the balloon of the dockapp stayed over the menu
 until the pointer reached another icon or the root window.
----
- src/event.c | 6 ++++++
- 1 file changed, 6 insertions(+)
 
+Hiding a mapped balloon also cancels the one pending to show: entering
+the dockapp from a window title with its balloon shown, the dockapp's
+balloon came up over the menu once its delay ran out.
+---
+ src/balloon.c | 3 ++-
+ src/event.c   | 6 ++++++
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/src/balloon.c b/src/balloon.c
+index 2029d58..800e257 100644
+--- a/src/balloon.c
++++ b/src/balloon.c
+@@ -655,7 +655,8 @@ void wBalloonHide(WScreen *scr)
+ 		if (scr->balloon->mapped) {
+ 			XUnmapWindow(dpy, scr->balloon->window);
+ 			scr->balloon->mapped = 0;
+-		} else if (scr->balloon->timer) {
++		}
++		if (scr->balloon->timer) {
+ 			WMDeleteTimerHandler(scr->balloon->timer);
+ 			scr->balloon->timer = NULL;
+ 		}
 diff --git a/src/event.c b/src/event.c
 index c04b346..a6bd287 100644
 --- a/src/event.c
