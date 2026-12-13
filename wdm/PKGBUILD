@@ -37,6 +37,8 @@
 #         digitado); depois de sair, a tela aparece. Usado na sessão live.
 #   0007  papel de parede da tela de login preenchendo cada monitor (como o
 #         "fill" da área de trabalho), não o do primeiro repetido no segundo.
+#   0008  wdmLogin: o botão Entrar na etapa do nome só passa para a senha,
+#         como o Enter, sem enviar a senha vazia ao PAM.
 # A configuração (wdm-config, Xservers, Xsession, Wsession, PAM, unidade do
 # systemd) fica neste diretório, fora dos patches.
 #
@@ -46,7 +48,7 @@ pkgname=wdm
 pkgver=1.28
 _debrel=27
 _snapshot=20230829T151102Z
-pkgrel=17
+pkgrel=18
 pkgdesc='WINGs Display Manager: login screen with the NeXT look, X11 and Wayland sessions'
 arch=(x86_64)
 url='https://github.com/raorn/wdm'
@@ -95,6 +97,7 @@ source=(
   0005-wdmLogin-user-list.patch
   0006-wdm-autologin-first-greeting.patch
   0007-wdmLogin-background-per-monitor.patch
+  0008-wdmLogin-go-button-asks-password.patch
   wdm-config
   wdmLogin-config
   Xservers
@@ -119,6 +122,7 @@ sha256sums=('dbd4a1fe635592bda8ff748f6c071ba29141c7ea41c80477a64bf672c5d072b7'
             '97569ffba2864e8e7c74173181f27ed0a8f10a15269c6f550691025381839245'
             '7e7f4e54a10722f38c85013eb4aac48fc391dd3105bd7d4d5923196dbb885fa9'
             'fe3a31d8dd98b7b9ac846cc86eb579fdcd7ae2010fbfe0944cc3f6e679c0caef'
+            '5300e38ad7068bd77a80ee302634c95511cb803ea563991ae1df64fcdd7ee0c6'
             '4ce62e85e6773d33b7604e18fa4fb6da9acd33d66143e13544d8196f1f48eede'
             '5894cdcf5c6149f79c3f4833533a152371a9ecb0acec9de7b24f67e0a57779fb'
             '2307e89b459169f00a7ef000de7bf4e39d8124ca060edaadcffa552f8fccabee'
