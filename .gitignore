@@ -5,6 +5,7 @@
 /*/*.pkg.tar.*
 /*/*.log
 /*/*.tar.gz
+/*/*.tar.xz
 # Saída do build local com podman
 /out/
 # Clones das fontes git (updpkgsums/makepkg rodados no diretório do pacote)
