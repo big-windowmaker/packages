@@ -512,13 +512,27 @@
 #         nada); o grab da própria tela de bloqueio fica
 #   0226  Um novo bloqueio fecha os menus de clique direito abertos (depois de
 #         desbloquear, o menu raiz ficava aberto e o clique fora não o fechava)
+#   0227  "Restaurar lançadores padrão" só repõe os que faltam: trocava a
+#         lista inteira, e os ícones do usuário sumiam sem pergunta
+#   0228  Os painéis de um dock ficam juntos em qualquer lugar da saída, e
+#         podem ser mostrados fora do lugar durante um arraste
+#   0229  Arrastar o Clip e o Dock leva tudo junto (lançadores, dockapps,
+#         faixas, gavetas), para qualquer lugar e qualquer monitor: antes só
+#         uma prévia andava, e ao soltar iam para um canto
+#   0230  "Auto raise & lower" volta a abaixar, não cancela um arraste e não
+#         acorda o compositor a cada 600 ms com o ponteiro longe
+#   0231  Publica onde estão o Dock e o Clip, para os balões e menus da
+#         bandeja (big-wm-tray)
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
 #         lidos de volta; o check() falhava com LANG=pt_BR)
+#   libbase-0004  Abrir um programa que não existe termina o processo filho com
+#         127, como um shell: com abort(), o coredumpctl mostrava uma queda do
+#         wlmaker
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=25
+pkgrel=27
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -774,6 +788,11 @@ _patches=(
   0224-root_menu-Generated-items-take-the-menu-s-current-st.patch
   0225-toolkit-The-lock-cancels-pointer-grabs-held-through-.patch
   0226-lock_mgr-A-new-lock-closes-the-open-right-click-menu.patch
+  0227-dock_launchers-Restoring-the-defaults-keeps-the-othe.patch
+  0228-toolkit-Panels-can-be-docked-and-shown-at-a-drag-off.patch
+  0229-clip-Drag-the-Clip-and-the-Dock-anywhere-with-all-th.patch
+  0230-clip-Auto-raise-lower-lowers-again-and-leaves-drags-.patch
+  0231-clip-Publish-where-the-Dock-and-the-Clip-are.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -783,6 +802,7 @@ source=(
   libbase-0001-subprocess-close-pipes.patch
   libbase-0002-subprocess-test-initializes-outputs.patch
   libbase-0003-plist-writes-unquoted-only-ascii-identifiers.patch
+  libbase-0004-subprocess-exits-127-when-exec-fails.patch
 )
 sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             '88572c2010681c59fb7079c454d0a95184c1b44d499aa13266b6d95f5da45643'
@@ -1003,9 +1023,15 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             '4a87647c084ca11eb0031cb0e8d82b0825d24153166154be18eacceb517be050'
             '2556b25dc72d63ca2f7cabd0714dc147ce3077f2ca34d96e9f6e84e0132d61a3'
             '411248cce83af2d4e9b959f1a1cdb5aeef0df13b30a87941994cb50361374386'
+            '07080eaf93d142af41ec254563850f3edc258dddba4db502fa331891c2072da1'
+            'e881793bffd7add40293c014f7cfd55b47f5a6ecedbed51337306880823ccb35'
+            '68181efa0c397b1f053ba68bb3e73cd68c2f5a163d7b7ca8910fe8756d7f1298'
+            'e9ccba48ff3c78e34a2b208a2857f1d36561eea940e3fcbd84ebe83d19adc89b'
+            '014809c902189690c5ff5ca79f8fce0ce85e2d7f7f48728f767a931f047f2c1b'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
-            'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5')
+            'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5'
+            'ba8427359b8599047259f38d2b145dc39dafd1f4a8bbb89f3916abf78e23718c')
 
 prepare() {
   cd wlmaker
@@ -1033,6 +1059,8 @@ prepare() {
   # libbase: uma string só vai sem aspas com bytes de identificador ASCII
   # (a regex [a-z] casava "á" no pt_BR.UTF-8 e o menu do wlmtool não lia).
   git -C submodules/libbase apply "${srcdir}/libbase-0003-plist-writes-unquoted-only-ascii-identifiers.patch"
+  # libbase: um programa que não existe não conta como queda do wlmaker.
+  git -C submodules/libbase apply "${srcdir}/libbase-0004-subprocess-exits-127-when-exec-fails.patch"
 
   local _patch
   for _patch in "${_patches[@]}"; do
