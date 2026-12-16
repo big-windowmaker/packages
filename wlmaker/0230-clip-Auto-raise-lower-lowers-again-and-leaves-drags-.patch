@@ -1,0 +1,146 @@
+From 84d423a4b205d4cd3677cc1dddfd5f8be35bf01e Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Tue, 15 Dec 2026 22:05:37 -0300
+Subject: [PATCH] clip: Auto raise & lower lowers again, and leaves drags alone
+
+Moving the docks to another layer cancelled the pointer grab: a dock or
+an icon dragged within 600 ms of the pointer's arrival was dropped. The
+level now changes once the grab is gone.
+
+The Dock and its dock-apps also reported the pointer when it was
+elsewhere, as their surfaces changed. That stopped the timer which
+lowers a raised dock, so it stayed above the windows, and woke up the
+compositor every 600 ms.
+---
+ include/toolkit/desktop.h |  3 +++
+ src/clip.c                | 17 +++++++----------
+ src/icon_manager.c        |  7 +++++--
+ src/layer_panel.c         |  3 ++-
+ src/toolkit/desktop.c     |  8 ++++++++
+ 5 files changed, 25 insertions(+), 13 deletions(-)
+
+diff --git a/include/toolkit/desktop.h b/include/toolkit/desktop.h
+index 8f04d1d..14bd643 100644
+--- a/include/toolkit/desktop.h
++++ b/include/toolkit/desktop.h
+@@ -427,6 +427,9 @@ struct wlr_box wlmtk_desktop_get_dock_area(
+     wlmtk_desktop_t *desktop_ptr,
+     struct wlr_output *wlr_output_ptr);
+ 
++/** @return Whether an element of the desktop holds a pointer grab. */
++bool wlmtk_desktop_pointer_is_grabbed(wlmtk_desktop_t *desktop_ptr);
++
+ /**
+  * Returns the area of `wlr_output_ptr` that is usable for windows: The output's
+  * extents, minus the exclusive zones of panels (eg. docks, layer shells) in
+diff --git a/src/clip.c b/src/clip.c
+index f8478d7..05295fb 100644
+--- a/src/clip.c
++++ b/src/clip.c
+@@ -1846,15 +1846,9 @@ void wlmaker_clip_dock_hovered(
+ {
+     wlmaker_clip_t *clip_ptr = server_ptr->clip_ptr;
+     int i = dock ? 1 : 0;
+-    if (NULL == clip_ptr ||
++    // Once raised, the timer finds out when the pointer is away.
++    if (NULL == clip_ptr || clip_ptr->raised[i] ||
+         WLMAKER_DOCK_LEVEL_AUTO_RAISE_LOWER != clip_ptr->level[i]) return;
+-    if (clip_ptr->raised[i]) {
+-        // Stays raised.
+-        if (NULL != clip_ptr->level_timer_ptr[i]) {
+-            wl_event_source_timer_update(clip_ptr->level_timer_ptr[i], 0);
+-        }
+-        return;
+-    }
+     if (NULL == clip_ptr->level_timer_ptr[i]) {
+         clip_ptr->level_timer_ptr[i] = wl_event_loop_add_timer(
+             wl_display_get_event_loop(server_ptr->wl_display_ptr),
+@@ -3463,14 +3457,17 @@ static void _wlmaker_clip_level_timer(wlmaker_clip_t *clip_ptr, bool dock)
+         clip_ptr->level_timer_ptr[i] = NULL;
+     }
+     if (WLMAKER_DOCK_LEVEL_AUTO_RAISE_LOWER != clip_ptr->level[i]) return;
++    // Changing the layer takes the pointer's grab away, and ends a drag: Waits.
++    bool grabbed = wlmtk_desktop_pointer_is_grabbed(
++        clip_ptr->server_ptr->desktop_ptr);
+     bool on = _wlmaker_clip_pointer_on(clip_ptr, dock);
+-    if (on != clip_ptr->raised[i]) {
++    if (!grabbed && on != clip_ptr->raised[i]) {
+         clip_ptr->raised[i] = on;
+         _wlmaker_clip_put_panels(clip_ptr, dock);
+     }
+     // Raised: Moving the surfaces to the other layer may lose the pointer's
+     // "leave". Checks again, to lower it once the pointer is away.
+-    if (clip_ptr->raised[i]) {
++    if (grabbed || clip_ptr->raised[i]) {
+         clip_ptr->level_timer_ptr[i] = wl_event_loop_add_timer(
+             wl_display_get_event_loop(clip_ptr->server_ptr->wl_display_ptr),
+             dock ? _wlmaker_clip_handle_level_timer_dock :
+diff --git a/src/icon_manager.c b/src/icon_manager.c
+index 795a681..d06bbbb 100644
+--- a/src/icon_manager.c
++++ b/src/icon_manager.c
+@@ -1383,6 +1383,10 @@ bool _wlmaker_toplevel_icon_element_pointer_accepts_motion(
+         }
+     } else {
+         _wlmaker_toplevel_icon_balloon(toplevel_icon_ptr, motion_event_ptr);
++    }
++    bool rv = toplevel_icon_ptr->orig_element_vmt.pointer_accepts_motion(
++        element_ptr, motion_event_ptr);
++    if (rv && !toplevel_icon_ptr->dragging) {
+         int column = wlmaker_clip_dockapps_column_of(
+             server_ptr, &toplevel_icon_ptr->super_tile);
+         if (0 <= column) {
+@@ -1392,8 +1396,7 @@ bool _wlmaker_toplevel_icon_element_pointer_accepts_motion(
+         wlmaker_drawer_t *drawer_ptr = wlmaker_clip_drawer(server_ptr, column);
+         if (NULL != drawer_ptr) wlmaker_drawer_hovered(drawer_ptr);
+     }
+-    return toplevel_icon_ptr->orig_element_vmt.pointer_accepts_motion(
+-        element_ptr, motion_event_ptr);
++    return rv;
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+diff --git a/src/layer_panel.c b/src/layer_panel.c
+index 365bcd9..75fc66f 100644
+--- a/src/layer_panel.c
++++ b/src/layer_panel.c
+@@ -960,7 +960,8 @@ bool _wlmaker_layer_panel_element_pointer_accepts_motion(
+ 
+     bool rv = layer_panel_ptr->orig_element_vmt.pointer_accepts_motion(
+         element_ptr, motion_event_ptr);
+-    if (layer_panel_ptr->is_dock || layer_panel_ptr->is_clip_launchers) {
++    if (rv && (layer_panel_ptr->is_dock ||
++               layer_panel_ptr->is_clip_launchers)) {
+         wlmaker_clip_dock_hovered(server_ptr, layer_panel_ptr->is_dock);
+     }
+     if ((layer_panel_ptr->is_dock || layer_panel_ptr->is_clip_launchers ||
+diff --git a/src/toolkit/desktop.c b/src/toolkit/desktop.c
+index 57b15ac..26ab99c 100644
+--- a/src/toolkit/desktop.c
++++ b/src/toolkit/desktop.c
+@@ -820,6 +820,12 @@ struct wlr_box wlmtk_desktop_get_dock_area(
+     return area;
+ }
+ 
++/* ------------------------------------------------------------------------- */
++bool wlmtk_desktop_pointer_is_grabbed(wlmtk_desktop_t *desktop_ptr)
++{
++    return NULL != desktop_ptr->container.pointer_grab_element_ptr;
++}
++
+ /* == Local (static) methods =============================================== */
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -1973,7 +1979,9 @@ void test_lock_cancels_pointer_grab(bs_test_t *test_ptr)
+ 
+     // A grab taken while locked (an X11 menu waiting for the release) yields
+     // to the lock at the next motion.
++    BS_TEST_VERIFY_FALSE(test_ptr, wlmtk_desktop_pointer_is_grabbed(d));
+     wlmtk_container_pointer_grab(&d->container, &menu_ptr->element);
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_desktop_pointer_is_grabbed(d));
+     menu_ptr->pointer_grab_cancel_called = false;
+     lock_ptr->pointer_accepts_motion_called = false;
+     mev.x = 20;
+-- 
+2.56.1
+

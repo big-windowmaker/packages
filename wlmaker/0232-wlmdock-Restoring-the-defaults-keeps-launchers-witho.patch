@@ -1,0 +1,112 @@
+From f434bd6ebfb7a1435408438ce1ceea283385ce80 Mon Sep 17 00:00:00 2001
+From: ruscher <rruscher@gmail.com>
+Date: Tue, 15 Dec 2026 23:09:28 -0300
+Subject: [PATCH] wlmdock: Restoring the defaults keeps launchers without icon
+
+The Dock leaves out a launcher whose icon can't be loaded, and wlmdock
+stored what it shows: A launcher whose icon was missing for a while was
+gone from the state. Stores the merged launchers instead.
+---
+ src/wlmdock.c | 63 +++++++++++++++++++++++++++++++--------------------
+ 1 file changed, 39 insertions(+), 24 deletions(-)
+
+diff --git a/src/wlmdock.c b/src/wlmdock.c
+index 57d4d45..b056789 100644
+--- a/src/wlmdock.c
++++ b/src/wlmdock.c
+@@ -1007,6 +1007,37 @@ void _wlmdock_set_positioning(
+     }
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Stores `array_ptr` as the dock's launchers in the state. */
++static void _wlmdock_store_launchers_array(
++    wlmdock_t *dock_ptr,
++    bspl_array_t *array_ptr)
++{
++    bspl_dict_t *values_ptr = bspl_dict_create();
++    bool rv = NULL != values_ptr &&
++        bspl_dict_add(values_ptr, "Launchers",
++                      bspl_object_from_array(array_ptr)) &&
++        wlmaker_state_store_section(
++            dock_ptr->files_ptr, dock_ptr->state_fname_ptr,
++            dock_ptr->section_ptr, values_ptr);
++    if (!rv) bs_log(BS_WARNING, "wlmdock: Failed to store the launchers.");
++    if (NULL != values_ptr) bspl_dict_unref(values_ptr);
++
++    // The Clip leaves room for its launchers: Tell the compositor (signals
++    // SIGUSR1) to update it.
++    struct ucred ucred;
++    socklen_t len = sizeof(ucred);
++    if (rv && dock_ptr->clip &&
++        0 == getsockopt(wl_display_get_fd(dock_ptr->remote_display_ptr),
++                        SOL_SOCKET, SO_PEERCRED, &ucred, &len) &&
++        1 < ucred.pid && getpid() != ucred.pid) {
++        if (0 != kill(ucred.pid, SIGUSR1)) {
++            bs_log(BS_WARNING | BS_ERRNO, "Failed kill(%d, SIGUSR1)",
++                   (int)ucred.pid);
++        }
++    }
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** Stores the launchers, in their order from the anchor, in the state. */
+ static void _wlmdock_store_launchers(wlmdock_t *dock_ptr)
+@@ -1019,37 +1050,20 @@ static void _wlmdock_store_launchers(wlmdock_t *dock_ptr)
+         wlmdock_tilebox_tiles(dock_ptr->tilebox_ptr, tiles_ptr, n);
+     }
+     bspl_array_t *array_ptr = bspl_array_create();
+-    bspl_dict_t *values_ptr = bspl_dict_create();
+-    bool rv = NULL != array_ptr && NULL != values_ptr;
++    bool rv = NULL != array_ptr;
+     for (size_t i = 0; rv && i < n; ++i) {
+         wlmdock_launcher_t *l_ptr = wlmdock_launcher_from_tile(tiles_ptr[i]);
+         if (NULL == l_ptr) continue;
+         rv = bspl_array_push_back(
+             array_ptr, bspl_object_from_dict(wlmdock_launcher_dict(l_ptr)));
+     }
+-    rv = rv && bspl_dict_add(values_ptr, "Launchers",
+-                             bspl_object_from_array(array_ptr));
+-    rv = rv && wlmaker_state_store_section(
+-        dock_ptr->files_ptr, dock_ptr->state_fname_ptr,
+-        dock_ptr->section_ptr, values_ptr);
+-    if (!rv) bs_log(BS_WARNING, "wlmdock: Failed to store the launchers.");
++    if (rv) {
++        _wlmdock_store_launchers_array(dock_ptr, array_ptr);
++    } else {
++        bs_log(BS_WARNING, "wlmdock: Failed to store the launchers.");
++    }
+     if (NULL != array_ptr) bspl_array_unref(array_ptr);
+-    if (NULL != values_ptr) bspl_dict_unref(values_ptr);
+     if (NULL != tiles_ptr) free(tiles_ptr);
+-
+-    // The Clip leaves room for its launchers: Tell the compositor (signals
+-    // SIGUSR1) to update it.
+-    struct ucred ucred;
+-    socklen_t len = sizeof(ucred);
+-    if (rv && dock_ptr->clip &&
+-        0 == getsockopt(wl_display_get_fd(dock_ptr->remote_display_ptr),
+-                        SOL_SOCKET, SO_PEERCRED, &ucred, &len) &&
+-        1 < ucred.pid && getpid() != ucred.pid) {
+-        if (0 != kill(ucred.pid, SIGUSR1)) {
+-            bs_log(BS_WARNING | BS_ERRNO, "Failed kill(%d, SIGUSR1)",
+-                   (int)ucred.pid);
+-        }
+-    }
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -1387,8 +1401,9 @@ static void _wlmdock_restore_launchers(wlmdock_t *dock_ptr)
+     bspl_array_unref(defaults_ptr);
+     if (NULL == a) return;
+     _wlmdock_set_launchers(dock_ptr, a);
++    // Not those on the dock: It leaves out launchers without icon.
++    _wlmdock_store_launchers_array(dock_ptr, a);
+     bspl_array_unref(a);
+-    _wlmdock_store_launchers(dock_ptr);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+-- 
+2.56.1
+
