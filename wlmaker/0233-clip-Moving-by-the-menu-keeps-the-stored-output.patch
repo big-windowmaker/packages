@@ -8,10 +8,10 @@ with the primary one, so the Clip or the Dock did not return to it. Only
 a drag picks an output. Also, a drawer opens away from the Dock's edge
 next to a panel wider than half the output, too.
 ---
- src/clip.c   | 34 +++++++++++++++++++++++++++-------
+ src/clip.c   | 35 +++++++++++++++++++++++++++--------
  src/clip.h   |  3 +++
- src/drawer.c | 21 ++-------------------
- 3 files changed, 32 insertions(+), 26 deletions(-)
+ src/drawer.c |  9 ++-------
+ 3 files changed, 32 insertions(+), 15 deletions(-)
 
 diff --git a/src/clip.c b/src/clip.c
 index 7a3edda..91c0900 100644
@@ -26,7 +26,7 @@ index 7a3edda..91c0900 100644
  } wlmaker_clip_drag_t;
  
  /** Clip handle. */
-@@ -844,8 +846,16 @@ void wlmaker_clip_move_dock(
+@@ -845,8 +847,16 @@ void wlmaker_clip_move_dock(
  {
      wlmaker_clip_t *clip_ptr = server_ptr->clip_ptr;
      if (NULL == clip_ptr) return;
@@ -45,7 +45,7 @@ index 7a3edda..91c0900 100644
  }
  
  /* ------------------------------------------------------------------------- */
-@@ -891,6 +901,10 @@ void wlmaker_clip_drag_motion(
+@@ -892,6 +902,10 @@ void wlmaker_clip_drag_motion(
      if (NULL == clip_ptr ||
          !_wlmaker_clip_dragged_tile(
              clip_ptr, x, y, &tile_x, &tile_y, &wlr_output_ptr)) return;
@@ -56,7 +56,7 @@ index 7a3edda..91c0900 100644
      _wlmaker_clip_set_drag_offset(
          clip_ptr,
          tile_x - clip_ptr->drag.from_x,
-@@ -925,6 +939,7 @@ void wlmaker_clip_drag_cancel(wlmaker_server_t *server_ptr)
+@@ -926,6 +940,7 @@ void wlmaker_clip_drag_cancel(wlmaker_server_t *server_ptr)
  {
      wlmaker_clip_t *clip_ptr = server_ptr->clip_ptr;
      if (NULL == clip_ptr || !clip_ptr->drag.active) return;
@@ -64,7 +64,7 @@ index 7a3edda..91c0900 100644
      _wlmaker_clip_set_drag_offset(clip_ptr, 0, 0);
      clip_ptr->drag.active = false;
      // What changed meanwhile.
-@@ -2977,6 +2992,7 @@ wlmaker_dock_place_t _wlmaker_clip_place_at(
+@@ -2978,6 +2993,7 @@ wlmaker_dock_place_t _wlmaker_clip_place_at(
   * Puts the Clip (or the Dock) at `place` of the output, and keeps it off the
   * other one: It moves aside; without room, or if put right onto the other
   * one's first tile, they swap. Stores both, and moves all that is part of them.
@@ -72,7 +72,7 @@ index 7a3edda..91c0900 100644
   */
  void _wlmaker_clip_put(
      wlmaker_clip_t *clip_ptr,
-@@ -2986,8 +3002,10 @@ void _wlmaker_clip_put(
+@@ -2987,8 +3003,10 @@ void _wlmaker_clip_put(
  {
      const wlmaker_clip_spot_t *spot_ptr = &clip_ptr->spots[dock ? 1 : 0];
      const wlmaker_clip_spot_t *other_ptr = &clip_ptr->spots[dock ? 0 : 1];
@@ -84,37 +84,51 @@ index 7a3edda..91c0900 100644
  
      bool swap = false;
      if (0 != other_ptr->put.edge &&
-@@ -3024,9 +3042,9 @@ void _wlmaker_clip_put(
-         _wlmaker_clip_store_spot(
+@@ -3026,20 +3044,20 @@ void _wlmaker_clip_put(
+         stored = _wlmaker_clip_store_spot(
              clip_ptr, !dock,
              _wlmaker_clip_place_at(clip_ptr, !dock, from_ptr, tile.x, tile.y),
--            from_ptr);
-+            from_ptr == wlr_output_ptr ? NULL : from_ptr);
+-            from_ptr, false);
++            from_ptr == wlr_output_ptr ? NULL : from_ptr, false);
      }
--    _wlmaker_clip_store_spot(clip_ptr, dock, place, wlr_output_ptr);
-+    _wlmaker_clip_store_spot(clip_ptr, dock, place, stored_ptr);
+     if (stored && !_wlmaker_clip_store_spot(
+-            clip_ptr, dock, place, wlr_output_ptr, false)) {
++            clip_ptr, dock, place, stored_ptr, false)) {
+         stored = false;
+         // Put the other one back where it was put, on its output, so the
+         // stored places stay consistent. Its output is written again: The
+         // swap stored the other output over it, and the cached description
+         // still matches, so it would be left out.
+         if (swap) _wlmaker_clip_store_spot(
+             clip_ptr, !dock, other_ptr->put, wlr_output_ptr,
+             from_ptr != wlr_output_ptr);
+     }
+     if (!stored) return;
      _wlmaker_clip_reload_launchers(clip_ptr);
      _wlmaker_clip_signal_wlmdock(clip_ptr->server_ptr);
  }
-@@ -3034,7 +3052,8 @@ void _wlmaker_clip_put(
+@@ -3047,8 +3065,9 @@ void _wlmaker_clip_put(
  /* ------------------------------------------------------------------------- */
  /**
   * Stores where the Clip (or the Dock) is put. The output only if it's not the
-- * one stored: The default is whichever is the primary output.
+- * one stored: The default is whichever is the primary output. With
+- * `force_output`, the output is stored even if it is the one stored.
 + * one stored: The default is whichever is the primary output. NULL keeps the
-+ * one stored, also while that is gone.
++ * one stored, also while that is gone. With `force_output`, the output is
++ * stored even if it is the one stored.
   */
  bool _wlmaker_clip_store_spot(
      wlmaker_clip_t *clip_ptr,
-@@ -3044,7 +3063,8 @@ bool _wlmaker_clip_store_spot(
+@@ -3062,9 +3081,9 @@ bool _wlmaker_clip_store_spot(
+     bool force_output)
  {
      bspl_dict_t *dict_ptr = wlmaker_dock_place_encode(place);
      bool rv = NULL != dict_ptr;
--    if (rv && wlr_output_ptr != wlmbe_output_description_first_fnmatch(
-+    if (rv && NULL != wlr_output_ptr &&
-+        wlr_output_ptr != wlmbe_output_description_first_fnmatch(
-             &clip_ptr->spots[dock ? 1 : 0].output_description,
-             clip_ptr->server_ptr->wlr_output_layout_ptr)) {
+-    if (rv && (force_output ||
++    if (rv && NULL != wlr_output_ptr && (force_output ||
+             wlr_output_ptr != wlmbe_output_description_first_fnmatch(
+                 &clip_ptr->spots[dock ? 1 : 0].output_description,
+                 clip_ptr->server_ptr->wlr_output_layout_ptr))) {
          bspl_dict_t *output_dict_ptr = bspl_dict_create();
 diff --git a/src/clip.h b/src/clip.h
 index a664c06..bbff14b 100644
@@ -134,28 +148,16 @@ diff --git a/src/drawer.c b/src/drawer.c
 index dd09941..05f7b54 100644
 --- a/src/drawer.c
 +++ b/src/drawer.c
-@@ -329,25 +329,8 @@ void wlmaker_drawer_update_position(wlmaker_drawer_t *drawer_ptr)
+@@ -329,13 +329,8 @@ void wlmaker_drawer_update_position(wlmaker_drawer_t *drawer_ptr)
      int margin_width = drawer_ptr->server_ptr->style_ptr->dock.margin.width;
      wlmtk_dock_positioning_t pos = *wlmtk_dock_get_positioning(
          drawer_ptr->row_ptr);
 -    wlmaker_dock_place_t place;
 -    if (wlmaker_clip_get_place(drawer_ptr->server_ptr, true, &place)) {
+-        // Away from the Dock's edge, wherever it is parked: Comparing the
+-        // tile to the middle of the whole output picks the wrong side when
+-        // a shelf takes part of the output.
 -        pos.anchor = place.edge;
--        // While dragged, the Dock may be at the other side, or output.
--        struct wlr_output_layout *layout_ptr =
--            drawer_ptr->server_ptr->wlr_output_layout_ptr;
--        int x = column.x + column.size / 2, y = column.y + column.size / 2;
--        struct wlr_output *wlr_output_ptr = wlr_output_layout_output_at(
--            layout_ptr, x, y);
--        struct wlr_box box;
--        wlr_output_layout_get_box(layout_ptr, wlr_output_ptr, &box);
--        if (NULL != wlr_output_ptr && wlmaker_dock_place_vertical(place)) {
--            pos.anchor = x < box.x + box.width / 2 ?
--                WLR_EDGE_LEFT : WLR_EDGE_RIGHT;
--        } else if (NULL != wlr_output_ptr) {
--            pos.anchor = y < box.y + box.height / 2 ?
--                WLR_EDGE_TOP : WLR_EDGE_BOTTOM;
--        }
 -    }
 +    uint32_t side = wlmaker_clip_dock_side(drawer_ptr->server_ptr);
 +    if (0 != side) pos.anchor = side;
