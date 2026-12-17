@@ -17,21 +17,21 @@ dock moves to the primary one, and back once the output returns. The row
 of a drawer follows the Dock's side, and the menus of a Clip away from
 the edges open next to it instead of below it.
 ---
- src/clip.c           | 1318 ++++++++++++++++++++++++------------------
+ src/clip.c           | 1326 ++++++++++++++++++++++++------------------
  src/clip.h           |   82 ++-
  src/clip_grid.c      |    6 +-
  src/dock_launchers.c |    6 +-
  src/dock_menu.c      |   23 +-
  src/dock_position.c  |  494 +++++++++++++---
  src/dock_position.h  |  132 ++++-
- src/drawer.c         |   61 +-
+ src/drawer.c         |   49 +-
  src/drawer.h         |    4 +-
  src/layer_panel.c    |  156 +++--
  src/layer_panel.h    |   11 +
  src/layer_shell.c    |    8 +-
  src/tile_drag.c      |    6 +-
  src/wlmdock.c        |   12 +-
- 14 files changed, 1511 insertions(+), 808 deletions(-)
+ 14 files changed, 1507 insertions(+), 808 deletions(-)
 
 diff --git a/src/clip.c b/src/clip.c
 index bf92ebf..f8478d7 100644
@@ -951,7 +951,7 @@ index bf92ebf..f8478d7 100644
      }
  }
  
-@@ -2751,49 +2805,342 @@ bool _wlmaker_clip_update_spacers(
+@@ -2751,49 +2805,350 @@ bool _wlmaker_clip_update_spacers(
  }
  
  /* ------------------------------------------------------------------------- */
@@ -1195,18 +1195,26 @@ index bf92ebf..f8478d7 100644
 +           dock ? "Dock" : "Clip", wlmaker_dock_place_corner(place),
 +           place.offset, place.inset, wlr_output_ptr->name,
 +           swap ? ", swapping with the other dock" : "");
++    bool stored = true;
 +    if (swap) {
 +        struct wlr_box area = wlmtk_desktop_get_dock_area(
 +            clip_ptr->server_ptr->desktop_ptr, from_ptr);
 +        int size = clip_ptr->super_tile.style.size;
 +        struct wlr_box tile = wlmaker_dock_place_box(
 +            spot_ptr->place, &area, size, size);
-+        _wlmaker_clip_store_spot(
++        stored = _wlmaker_clip_store_spot(
 +            clip_ptr, !dock,
 +            _wlmaker_clip_place_at(clip_ptr, !dock, from_ptr, tile.x, tile.y),
 +            from_ptr);
 +    }
-+    _wlmaker_clip_store_spot(clip_ptr, dock, place, wlr_output_ptr);
++    if (stored && !_wlmaker_clip_store_spot(
++            clip_ptr, dock, place, wlr_output_ptr)) {
++        stored = false;
++        // Put the other one back, so the stored places stay consistent.
++        if (swap) _wlmaker_clip_store_spot(
++            clip_ptr, !dock, other_ptr->place, wlr_output_ptr);
++    }
++    if (!stored) return;
 +    _wlmaker_clip_reload_launchers(clip_ptr);
 +    _wlmaker_clip_signal_wlmdock(clip_ptr->server_ptr);
 +}
@@ -1321,7 +1329,7 @@ index bf92ebf..f8478d7 100644
   */
  bool _wlmaker_clip_pointer_accepts_motion(
      wlmtk_element_t *element_ptr,
-@@ -2808,52 +3155,20 @@ bool _wlmaker_clip_pointer_accepts_motion(
+@@ -2808,52 +3163,20 @@ bool _wlmaker_clip_pointer_accepts_motion(
              clip_ptr->server_ptr->input_manager_ptr);
          double dx = c->x - clip_ptr->drag_start_x;
          double dy = c->y - clip_ptr->drag_start_y;
@@ -1379,7 +1387,7 @@ index bf92ebf..f8478d7 100644
  /* ------------------------------------------------------------------------- */
  /** Implements @ref wlmtk_element_vmt_t::pointer_grab_cancel. Ends a drag. */
  void _wlmaker_clip_pointer_grab_cancel(wlmtk_element_t *element_ptr)
-@@ -2861,8 +3176,10 @@ void _wlmaker_clip_pointer_grab_cancel(wlmtk_element_t *element_ptr)
+@@ -2861,8 +3184,10 @@ void _wlmaker_clip_pointer_grab_cancel(wlmtk_element_t *element_ptr)
      wlmaker_clip_t *clip_ptr = BS_CONTAINER_OF(
          element_ptr, wlmaker_clip_t,
          super_tile.super_container.super_element);
@@ -1392,7 +1400,7 @@ index bf92ebf..f8478d7 100644
      clip_ptr->orig_super_element_vmt.pointer_grab_cancel(element_ptr);
  }
  
-@@ -2872,11 +3189,6 @@ void _wlmaker_clip_end_drag(wlmaker_clip_t *clip_ptr)
+@@ -2872,11 +3197,6 @@ void _wlmaker_clip_end_drag(wlmaker_clip_t *clip_ptr)
  {
      wlmtk_element_t *element_ptr = wlmtk_tile_element(&clip_ptr->super_tile);
      clip_ptr->drag_pending = false;
@@ -1404,7 +1412,7 @@ index bf92ebf..f8478d7 100644
      if (NULL != element_ptr->parent_container_ptr) {
          wlmtk_container_pointer_grab_release(
              element_ptr->parent_container_ptr, element_ptr);
-@@ -2906,9 +3218,8 @@ int _wlmaker_clip_handle_sigusr1(__UNUSED__ int signal_number, void *data_ptr)
+@@ -2906,9 +3226,8 @@ int _wlmaker_clip_handle_sigusr1(__UNUSED__ int signal_number, void *data_ptr)
  
  /* ------------------------------------------------------------------------- */
  /**
@@ -1416,7 +1424,7 @@ index bf92ebf..f8478d7 100644
   */
  void _wlmaker_clip_reload_launchers(wlmaker_clip_t *clip_ptr)
  {
-@@ -2921,12 +3232,11 @@ void _wlmaker_clip_reload_launchers(wlmaker_clip_t *clip_ptr)
+@@ -2921,12 +3240,11 @@ void _wlmaker_clip_reload_launchers(wlmaker_clip_t *clip_ptr)
          server_ptr, "Clip");
      size_t spacers = NULL != launchers_ptr ? bspl_array_size(launchers_ptr) : 0;
      if (NULL != launchers_ptr) bspl_array_unref(launchers_ptr);
@@ -1433,7 +1441,7 @@ index bf92ebf..f8478d7 100644
  
      bs_log(BS_INFO, "Clip %p: Room for %zu launchers.", clip_ptr, spacers);
      clip_ptr->clip_launchers = spacers;
-@@ -2938,11 +3248,8 @@ void _wlmaker_clip_reload_launchers(wlmaker_clip_t *clip_ptr)
+@@ -2938,11 +3256,8 @@ void _wlmaker_clip_reload_launchers(wlmaker_clip_t *clip_ptr)
              _wlmaker_clip_set_spacers(clip_ptr, true, clip_ptr->dock_launchers,
                                        &server_ptr->style_ptr->tile);
          }
@@ -1445,7 +1453,7 @@ index bf92ebf..f8478d7 100644
      }
      _wlmaker_clip_arrange(clip_ptr);
  }
-@@ -3010,19 +3317,15 @@ void _wlmaker_clip_sync_drawers(
+@@ -3010,19 +3325,15 @@ void _wlmaker_clip_sync_drawers(
  bool _wlmaker_clip_create_dock_side(
      wlmaker_clip_t *clip_ptr,
      bspl_dict_t *state_dict_ptr,
@@ -1470,7 +1478,7 @@ index bf92ebf..f8478d7 100644
      wlmtk_element_set_visible(
          wlmtk_dock_element(clip_ptr->dock_side_ptr), true);
      clip_ptr->dock_dockapps_ptr = wlmaker_dockapps_create_with_key(
-@@ -3039,6 +3342,7 @@ bool _wlmaker_clip_create_dock_side(
+@@ -3039,6 +3350,7 @@ bool _wlmaker_clip_create_dock_side(
  
      wlmtk_layer_t *layer_ptr = wlmtk_desktop_get_layer(
          clip_ptr->server_ptr->desktop_ptr, WLMTK_DESKTOP_LAYER_TOP);
@@ -1478,7 +1486,7 @@ index bf92ebf..f8478d7 100644
      if (NULL != wlr_output_ptr &&
          !wlmtk_layer_add_panel(layer_ptr,
                                 wlmtk_dock_panel(clip_ptr->dock_side_ptr),
-@@ -3050,57 +3354,21 @@ bool _wlmaker_clip_create_dock_side(
+@@ -3050,57 +3362,21 @@ bool _wlmaker_clip_create_dock_side(
          clip_ptr->dock_launchers = bspl_array_size(a);
          bspl_array_unref(a);
      }
@@ -1542,7 +1550,7 @@ index bf92ebf..f8478d7 100644
  }
  
  /* ------------------------------------------------------------------------- */
-@@ -3117,53 +3385,32 @@ wlmaker_dock_level_t _wlmaker_clip_decode_level(bspl_dict_t *dict_ptr)
+@@ -3117,53 +3393,32 @@ wlmaker_dock_level_t _wlmaker_clip_decode_level(bspl_dict_t *dict_ptr)
  }
  
  /* ------------------------------------------------------------------------- */
@@ -1618,7 +1626,7 @@ index bf92ebf..f8478d7 100644
      }
  }
  
-@@ -3175,6 +3422,7 @@ bool _wlmaker_clip_pointer_on(wlmaker_clip_t *clip_ptr, bool dock)
+@@ -3175,6 +3430,7 @@ bool _wlmaker_clip_pointer_on(wlmaker_clip_t *clip_ptr, bool dock)
      if (NULL == server_ptr->input_manager_ptr) return false;
      struct wlr_cursor *c = wlmim_wlr_cursor(server_ptr->input_manager_ptr);
      wlmaker_dock_column_t column;
@@ -1626,7 +1634,7 @@ index bf92ebf..f8478d7 100644
      if (!wlmaker_clip_column(server_ptr, dock, &column)) return false;
      // The Clip's grid: On the Clip, or on any of its icons.
      if (column.grid) {
-@@ -3218,7 +3466,7 @@ static void _wlmaker_clip_level_timer(wlmaker_clip_t *clip_ptr, bool dock)
+@@ -3218,7 +3474,7 @@ static void _wlmaker_clip_level_timer(wlmaker_clip_t *clip_ptr, bool dock)
      bool on = _wlmaker_clip_pointer_on(clip_ptr, dock);
      if (on != clip_ptr->raised[i]) {
          clip_ptr->raised[i] = on;
@@ -1635,7 +1643,7 @@ index bf92ebf..f8478d7 100644
      }
      // Raised: Moving the surfaces to the other layer may lose the pointer's
      // "leave". Checks again, to lower it once the pointer is away.
-@@ -3321,36 +3569,6 @@ bool _wlmaker_clip_set_spacers(
+@@ -3321,36 +3577,6 @@ bool _wlmaker_clip_set_spacers(
      return rv && *n_ptr == spacers;
  }
  
@@ -1672,7 +1680,7 @@ index bf92ebf..f8478d7 100644
  /* ------------------------------------------------------------------------- */
  /**
   * Computes the Clip's grid (see @ref wlmaker_clip_t::grid): The cells
-@@ -3411,17 +3629,21 @@ void _wlmaker_clip_update_grid(wlmaker_clip_t *clip_ptr)
+@@ -3411,17 +3637,21 @@ void _wlmaker_clip_update_grid(wlmaker_clip_t *clip_ptr)
          order_ptr[p] = dockapp ? nl + index : index;
      }
  
@@ -1704,7 +1712,7 @@ index bf92ebf..f8478d7 100644
      }
      wlmaker_clip_grid_resolve(&grid, stored_ptr, order_ptr, NULL);
      free(order_ptr);
-@@ -3432,6 +3654,16 @@ void _wlmaker_clip_update_grid(wlmaker_clip_t *clip_ptr)
+@@ -3432,6 +3662,16 @@ void _wlmaker_clip_update_grid(wlmaker_clip_t *clip_ptr)
      // Kept as: Whether each icon has a cell of its own stored.
      clip_ptr->grid_derived_ptr = stored_ptr;
      for (size_t i = 0; i < n; ++i) stored_ptr[i] = !stored_ptr[i];
@@ -1721,7 +1729,7 @@ index bf92ebf..f8478d7 100644
  }
  
  /* ------------------------------------------------------------------------- */
-@@ -3560,47 +3792,6 @@ void _wlmaker_clip_destroy_lane(
+@@ -3560,47 +3800,6 @@ void _wlmaker_clip_destroy_lane(
      lane_ptr->dock_ptr = NULL;
  }
  
@@ -1769,7 +1777,7 @@ index bf92ebf..f8478d7 100644
  /* ------------------------------------------------------------------------- */
  /** Creates the dock of lane `lane` (1 ..): Beside the Clip's, `lane` away. */
  static bool _wlmaker_clip_create_lane(
-@@ -3609,28 +3800,14 @@ static bool _wlmaker_clip_create_lane(
+@@ -3609,28 +3808,14 @@ static bool _wlmaker_clip_create_lane(
      int lane)
  {
      wlmaker_server_t *server_ptr = clip_ptr->server_ptr;
@@ -1803,7 +1811,7 @@ index bf92ebf..f8478d7 100644
      return true;
  }
  
-@@ -3644,6 +3821,9 @@ void _wlmaker_clip_arrange_grid(wlmaker_clip_t *clip_ptr)
+@@ -3644,6 +3829,9 @@ void _wlmaker_clip_arrange_grid(wlmaker_clip_t *clip_ptr)
  {
      if (NULL == clip_ptr->dockapps_ptr) return;
      _wlmaker_clip_update_grid(clip_ptr);
@@ -1813,7 +1821,7 @@ index bf92ebf..f8478d7 100644
      const wlmaker_clip_grid_t *g_ptr = &clip_ptr->grid;
      size_t nl = clip_ptr->clip_launchers;
      size_t nd = g_ptr->n - nl;
-@@ -3678,18 +3858,11 @@ void _wlmaker_clip_arrange_grid(wlmaker_clip_t *clip_ptr)
+@@ -3678,18 +3866,11 @@ void _wlmaker_clip_arrange_grid(wlmaker_clip_t *clip_ptr)
              !_wlmaker_clip_create_lane(clip_ptr, lane_ptr, l)) {
              bs_log(BS_ERROR, "Failed to create lane %zu of the Clip.", l);
          }
@@ -1836,7 +1844,7 @@ index bf92ebf..f8478d7 100644
          }
      }
  
-@@ -3777,8 +3950,12 @@ void _wlmaker_clip_arrange_grid(wlmaker_clip_t *clip_ptr)
+@@ -3777,8 +3958,12 @@ void _wlmaker_clip_arrange_grid(wlmaker_clip_t *clip_ptr)
   */
  void _wlmaker_clip_arrange(wlmaker_clip_t *clip_ptr)
  {
@@ -1850,7 +1858,7 @@ index bf92ebf..f8478d7 100644
      // The Clip: On its grid, as Window Maker's.
      _wlmaker_clip_arrange_grid(clip_ptr);
      for (int dock = 1; dock < 2; ++dock) {
-@@ -3811,6 +3988,15 @@ void _wlmaker_clip_arrange(wlmaker_clip_t *clip_ptr)
+@@ -3811,6 +3996,15 @@ void _wlmaker_clip_arrange(wlmaker_clip_t *clip_ptr)
              }
          }
      }
@@ -2902,33 +2910,21 @@ index b426775..dd09941 100644
      bs_log(BS_INFO, "Created drawer %p, Id \"%s\".", drawer_ptr, id_ptr);
      return drawer_ptr;
  }
-@@ -337,6 +329,25 @@ void wlmaker_drawer_update_position(wlmaker_drawer_t *drawer_ptr)
+@@ -337,6 +329,13 @@ void wlmaker_drawer_update_position(wlmaker_drawer_t *drawer_ptr)
      int margin_width = drawer_ptr->server_ptr->style_ptr->dock.margin.width;
      wlmtk_dock_positioning_t pos = *wlmtk_dock_get_positioning(
          drawer_ptr->row_ptr);
 +    wlmaker_dock_place_t place;
 +    if (wlmaker_clip_get_place(drawer_ptr->server_ptr, true, &place)) {
++        // Away from the Dock's edge, wherever it is parked: Comparing the
++        // tile to the middle of the whole output picks the wrong side when
++        // a shelf takes part of the output.
 +        pos.anchor = place.edge;
-+        // While dragged, the Dock may be at the other side, or output.
-+        struct wlr_output_layout *layout_ptr =
-+            drawer_ptr->server_ptr->wlr_output_layout_ptr;
-+        int x = column.x + column.size / 2, y = column.y + column.size / 2;
-+        struct wlr_output *wlr_output_ptr = wlr_output_layout_output_at(
-+            layout_ptr, x, y);
-+        struct wlr_box box;
-+        wlr_output_layout_get_box(layout_ptr, wlr_output_ptr, &box);
-+        if (NULL != wlr_output_ptr && wlmaker_dock_place_vertical(place)) {
-+            pos.anchor = x < box.x + box.width / 2 ?
-+                WLR_EDGE_LEFT : WLR_EDGE_RIGHT;
-+        } else if (NULL != wlr_output_ptr) {
-+            pos.anchor = y < box.y + box.height / 2 ?
-+                WLR_EDGE_TOP : WLR_EDGE_BOTTOM;
-+        }
 +    }
      // Next to the drawer's tile, away from the Dock's edge.
      switch (pos.anchor) {
      case WLR_EDGE_RIGHT:
-@@ -360,7 +371,7 @@ void wlmaker_drawer_update_position(wlmaker_drawer_t *drawer_ptr)
+@@ -360,7 +359,7 @@ void wlmaker_drawer_update_position(wlmaker_drawer_t *drawer_ptr)
      }
      const wlmtk_dock_positioning_t *cur_ptr = wlmtk_dock_get_positioning(
          drawer_ptr->row_ptr);
@@ -2937,7 +2933,7 @@ index b426775..dd09941 100644
          cur_ptr->edge_offset == pos.edge_offset) return;
      wlmtk_dock_set_positioning(drawer_ptr->row_ptr, &pos);
  }
-@@ -486,20 +497,10 @@ void wlmaker_drawer_left(wlmaker_drawer_t *drawer_ptr)
+@@ -486,20 +485,10 @@ void wlmaker_drawer_left(wlmaker_drawer_t *drawer_ptr)
  }
  
  /* ------------------------------------------------------------------------- */
@@ -2961,7 +2957,7 @@ index b426775..dd09941 100644
  }
  
  /* ------------------------------------------------------------------------- */
-@@ -524,7 +525,7 @@ bool wlmaker_drawer_column(
+@@ -524,7 +513,7 @@ bool wlmaker_drawer_column(
          drawer_ptr->row_ptr);
      *column_ptr = (wlmaker_dock_column_t){
          .id = wlmaker_clip_drawer_column(drawer_ptr->server_ptr, drawer_ptr),
