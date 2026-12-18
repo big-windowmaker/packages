@@ -84,7 +84,7 @@ index 7a3edda..91c0900 100644
  
      bool swap = false;
      if (0 != other_ptr->put.edge &&
-@@ -3026,20 +3044,20 @@ void _wlmaker_clip_put(
+@@ -3026,21 +3044,21 @@ void _wlmaker_clip_put(
          stored = _wlmaker_clip_store_spot(
              clip_ptr, !dock,
              _wlmaker_clip_place_at(clip_ptr, !dock, from_ptr, tile.x, tile.y),
@@ -95,19 +95,20 @@ index 7a3edda..91c0900 100644
 -            clip_ptr, dock, place, wlr_output_ptr, false)) {
 +            clip_ptr, dock, place, stored_ptr, false)) {
          stored = false;
-         // Put the other one back where it was put, on its output, so the
-         // stored places stay consistent. Its output is written again: The
-         // swap stored the other output over it, and the cached description
-         // still matches, so it would be left out.
+         // Put the other one back where it was put, so the stored places
+         // stay consistent. Across outputs, its output is written again:
+         // The swap stored the other output over it, and the cached
+         // description still matches, so it would be left out. On the same
+         // output, NULL keeps its stored output, also while that is gone.
          if (swap) _wlmaker_clip_store_spot(
-             clip_ptr, !dock, other_ptr->put, wlr_output_ptr,
-             from_ptr != wlr_output_ptr);
+             clip_ptr, !dock, other_ptr->put,
+             from_ptr == wlr_output_ptr ? NULL : wlr_output_ptr, true);
      }
      if (!stored) return;
      _wlmaker_clip_reload_launchers(clip_ptr);
      _wlmaker_clip_signal_wlmdock(clip_ptr->server_ptr);
  }
-@@ -3047,8 +3065,9 @@ void _wlmaker_clip_put(
+@@ -3048,8 +3066,9 @@ void _wlmaker_clip_put(
  /* ------------------------------------------------------------------------- */
  /**
   * Stores where the Clip (or the Dock) is put. The output only if it's not the
@@ -119,7 +120,7 @@ index 7a3edda..91c0900 100644
   */
  bool _wlmaker_clip_store_spot(
      wlmaker_clip_t *clip_ptr,
-@@ -3062,9 +3081,9 @@ bool _wlmaker_clip_store_spot(
+@@ -3063,9 +3082,9 @@ bool _wlmaker_clip_store_spot(
      bool force_output)
  {
      bspl_dict_t *dict_ptr = wlmaker_dock_place_encode(place);
