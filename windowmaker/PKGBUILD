@@ -19,7 +19,7 @@ pkgname=windowmaker
 epoch=1
 _commit=558e67f30331eb03955d7bf3bf4a55c8520c64b6
 pkgver=0.96.0.r130.g558e67f
-pkgrel=28
+pkgrel=29
 pkgdesc='X11 window manager with a NeXTSTEP look and feel (upstream master snapshot)'
 arch=(x86_64)
 url='https://www.windowmaker.org/'
@@ -94,6 +94,8 @@ source=(
   0036-wmsetbg-keep-the-root-pixmap-when-Window-Maker-resta.patch
   0037-event-hide-the-balloon-when-another-client-grabs-the.patch
   0038-wmsetbg-wait-for-the-server-before-exiting.patch
+  0039-CommandKeys-keys-that-run-a-command.patch
+  0040-Fix-the-compiler-warnings-unknown-gravity-and-const-.patch
 )
 sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             '08c066aabb93d30db14e8cb3a27e8e858393a67e6e8c7e9318b810251e3bd337'
@@ -133,7 +135,9 @@ sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             '03846c36cf7a6066897621a9fad5648c33fcdc861e75cffd5eaccebd114bbf94'
             '4ce97acaa387e7223872022205730716ce927a547bdac792be8a60c8f7b31b86'
             '19526d3a07606887c1158630376f8cfba6ff15e2d7231193c23e96d149d1f97d'
-            '83163c8e7d00e8eb35f58aed3317c3731f2f7d5a23eb0e0b9409bc84ce214cf0')
+            '83163c8e7d00e8eb35f58aed3317c3731f2f7d5a23eb0e0b9409bc84ce214cf0'
+            '5c0ed993b09413dbf1f8d3a687e08b75a2b800fc81aa4d08d47bf41d18413957'
+            '4dc49c54e6144fc70189e17b7d1aad82fa8411b7f8469d5f047ac0e8e465eb92')
 
 prepare() {
   cd wmaker
@@ -332,6 +336,19 @@ prepare() {
   # ficou na fila: no primeiro login, com o servidor ocupado, _XROOTPMAP_ID
   # não era gravado e o picom pintava o fundo de preto. Enviar ao upstream.
   patch -Np1 -i "${srcdir}/0038-wmsetbg-wait-for-the-server-before-exiting.patch"
+
+  # 0039: as teclas de função do teclado (volume, brilho, bloquear e as do
+  # lado esquerdo do Sun Type 6) executam comandos sem um item no menu raiz
+  # (CommandKeys, que o big-wm preenche). Enviar ao upstream.
+  patch -Np1 -i "${srcdir}/0039-CommandKeys-keys-that-run-a-command.patch"
+
+  # 0040: os avisos do compilador. Uma gravidade desconhecida nas dicas da
+  # janela (WM_NORMAL_HINTS vem do cliente) deixava os deslocamentos sem
+  # valor e a janela era posta com lixo; agora vale como StaticGravity. Com
+  # a glibc nova, o strchr() de uma string const é const: o FindImage()
+  # escrevia no nome do arquivo recebido como const e agora usa uma cópia;
+  # os outros lugares só leem. Enviar ao upstream.
+  patch -Np1 -i "${srcdir}/0040-Fix-the-compiler-warnings-unknown-gravity-and-const-.patch"
 
   # O master não define mais X-GDM-SessionRegisters no wmaker.desktop, então o
   # sed que o Arch faz na 0.96.0 não é necessário aqui.

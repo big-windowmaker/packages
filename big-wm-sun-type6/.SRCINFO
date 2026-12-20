@@ -1,0 +1,20 @@
+pkgbase = big-wm-sun-type6
+	pkgdesc = Big WindowMaker: teclado Sun Type 6 USB (a lua bloqueia a tela em vez de desligar; Compose e euro no X11)
+	pkgver = 1.0.1
+	pkgrel = 1
+	url = https://github.com/big-windowmaker/keyboard-sun-microsystem-model-type-6
+	install = big-wm-sun-type6.install
+	arch = any
+	license = GPL-2.0-or-later
+	checkdepends = xkeyboard-config
+	checkdepends = shellcheck
+	makedepends = git
+	depends = systemd
+	optdepends = xorg-server: Compose e euro (AltGr+4) neste teclado na sessão X11
+	optdepends = big-wm-session: o que cada tecla faz nas sessões do Big WindowMaker (volume, brilho, Copiar, Colar, Desfazer, Ajuda...)
+	optdepends = wlmaker: as teclas na sessão Wayland (1:0.8.r96.g5576886-29 ou mais novo)
+	optdepends = windowmaker: as teclas na sessão X11 (1:0.96.0.r130.g558e67f-29 ou mais novo)
+	source = big-wm-sun-type6::git+https://github.com/big-windowmaker/keyboard-sun-microsystem-model-type-6.git#tag=v1.0.1
+	sha256sums = SKIP
+
+pkgname = big-wm-sun-type6

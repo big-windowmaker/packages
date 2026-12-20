@@ -1,7 +1,7 @@
 pkgbase = windowmaker
 	pkgdesc = X11 window manager with a NeXTSTEP look and feel (upstream master snapshot)
 	pkgver = 0.96.0.r130.g558e67f
-	pkgrel = 28
+	pkgrel = 29
 	epoch = 1
 	url = https://www.windowmaker.org/
 	arch = x86_64
@@ -73,6 +73,8 @@ pkgbase = windowmaker
 	source = 0036-wmsetbg-keep-the-root-pixmap-when-Window-Maker-resta.patch
 	source = 0037-event-hide-the-balloon-when-another-client-grabs-the.patch
 	source = 0038-wmsetbg-wait-for-the-server-before-exiting.patch
+	source = 0039-CommandKeys-keys-that-run-a-command.patch
+	source = 0040-Fix-the-compiler-warnings-unknown-gravity-and-const-.patch
 	sha256sums = a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf
 	sha256sums = 08c066aabb93d30db14e8cb3a27e8e858393a67e6e8c7e9318b810251e3bd337
 	sha256sums = 077b2a6e5274420751a8e9ae40bed7ea3b944e7b0e16d29fbf461afed1d3e685
@@ -112,5 +114,7 @@ pkgbase = windowmaker
 	sha256sums = 4ce97acaa387e7223872022205730716ce927a547bdac792be8a60c8f7b31b86
 	sha256sums = 19526d3a07606887c1158630376f8cfba6ff15e2d7231193c23e96d149d1f97d
 	sha256sums = 83163c8e7d00e8eb35f58aed3317c3731f2f7d5a23eb0e0b9409bc84ce214cf0
+	sha256sums = 5c0ed993b09413dbf1f8d3a687e08b75a2b800fc81aa4d08d47bf41d18413957
+	sha256sums = 4dc49c54e6144fc70189e17b7d1aad82fa8411b7f8469d5f047ac0e8e465eb92
 
 pkgname = windowmaker

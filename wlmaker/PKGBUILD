@@ -527,6 +527,25 @@
 #   0233  Mover pelo menu não troca o monitor guardado enquanto ele está
 #         desligado, e a gaveta abre para o lado certo ao lado de um painel
 #         mais largo que meia tela
+#   0234  WindowRaise e WindowLower (Alt+seta para cima/baixo) funcionam, e
+#         WindowRaiseLower (tecla Front) faz como o Window Maker: sobe se
+#         outra janela por cima a cobre, senão desce; tela cheia não conta
+#   0235  Teclas de função por aplicativo (Copiar, Colar, Desfazer, Ajuda...
+#         do Sun Type 6: ação AppKey e big-wm/app-keys.conf; a seção do
+#         usuário soma os padrões aos do sistema; os modificadores saem pelas
+#         teclas do mapa, como no ctrl:swapcaps, e a letra que falta no
+#         layout atual vem de outro layout; Hyper, Meta e Level5 seguros
+#         são soltos durante o envio); mapa de teclado próprio de um
+#         aparelho (Keyboard.Devices); ´c é ç também no Chromium e no
+#         Electron, inclusive Flatpak e Snap (Keyboard.AcuteCedilla; o acento
+#         guardado é do assento, não de um teclado, e o programa não recebe
+#         a soltura de uma tecla que não viu apertar); volume
+#         e brilho repetem com a tecla segurada, só pelo teclado que a
+#         segura; com a tela bloqueada, só o bloqueio, os terminais virtuais,
+#         o volume e o brilho respondem, também com bind_with_logo, e nenhum
+#         atalho da roda do mouse (os outros agiam por trás do bloqueio); "all"
+#         vale também em [default] e [desktop]; a tecla de bloquear (XF86ScreenSaver) pode ser usada num
+#         atalho
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
@@ -536,7 +555,7 @@
 #         wlmaker
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=28
+pkgrel=29
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -799,6 +818,8 @@ _patches=(
   0231-clip-Publish-where-the-Dock-and-the-Clip-are.patch
   0232-wlmdock-Restoring-the-defaults-keeps-launchers-witho.patch
   0233-clip-Moving-by-the-menu-keeps-the-stored-output.patch
+  0234-toolkit-Lowers-a-window-and-raises-or-lowers-it.patch
+  0235-Function-keys-by-application-and-keymaps-by-keyboard.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -1036,6 +1057,8 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             '014809c902189690c5ff5ca79f8fce0ce85e2d7f7f48728f767a931f047f2c1b'
             '1338af3b410c1472fb5ade4bd1e0531dfa7d54bf6d97e62a2409bc8633cdd4e4'
             '5db221f3767f3f02476a2e0c44581511ffd47d7bcb31d2d03e2476e42cca3a16'
+            '06cbb4a6bab4d2d27c6c82aea824cb164876339526d0e7509eb1e883a57ad2a2'
+            '4ff4ecd4f2c66a80625d8069692af239174d7c4b4eb07746a6322bd1106f7143'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5'
