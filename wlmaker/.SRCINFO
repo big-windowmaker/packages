@@ -1,7 +1,7 @@
 pkgbase = wlmaker
 	pkgdesc = Wayland compositor inspired by Window Maker
 	pkgver = 0.8.r96.g5576886
-	pkgrel = 27
+	pkgrel = 28
 	epoch = 1
 	url = https://github.com/phkaeser/wlmaker
 	arch = x86_64
