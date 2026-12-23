@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/big-windowmaker/packages/actions/workflows/build.yml"><img src="https://github.com/big-windowmaker/packages/actions/workflows/build.yml/badge.svg" alt="build"></a>
-  <img src="https://img.shields.io/badge/receitas-15-2d85c6" alt="15 receitas">
+  <img src="https://img.shields.io/badge/receitas-16-2d85c6" alt="16 receitas">
   <img src="https://img.shields.io/badge/pacotes-48-2d85c6" alt="48 pacotes">
   <img src="https://img.shields.io/badge/PKGBUILDs-0BSD-blue" alt="Licença 0BSD">
 </p>
@@ -65,6 +65,7 @@ Versões lidas das `.SRCINFO` desta revisão (`pkgver-pkgrel`).
 | [`retrothemes-firefox/`](retrothemes-firefox/PKGBUILD) | `retrothemes-firefox` | `0.r82.eec9095-1` | Temas retrô do Firefox (`userChrome.css`): Netscape 4, Internet Explorer 5-8, Firefox 3 Strata, YouTube Music. | [matthewmx86/RetroThemesFirefox](https://github.com/matthewmx86/RetroThemesFirefox) no commit `eec9095`; 1 patch para o Firefox 158. |
 | [`thunar-git/`](thunar-git/PKGBUILD) | `thunar-git` | `4.21.8+r12+g3aa8e4e96-1` | O gerenciador de arquivos padrão; `provides`/`conflicts`/`replaces` `thunar`, então os plugins continuam valendo. | `master` do [Thunar](https://gitlab.xfce.org/xfce/thunar) no commit `3aa8e4e`, a partir do PKGBUILD do AUR (twa022). |
 | [`libxfce4ui/`](libxfce4ui/PKGBUILD) | `libxfce4ui` | `4.21.9-1` | A série 4.21 que o `thunar-git` pede (`>= 4.21.8`); mesmo soname da 4.20 do Manjaro, que substitui. | Tag `libxfce4ui-4.21.9` do [Xfce](https://gitlab.xfce.org/xfce/libxfce4ui), fixada no commit. |
+| [`labwc/`](labwc/PKGBUILD) | `labwc` | `0.20.3-2.1` | O compositor da sessão "Recuperação do sistema" (`big-recovery`) na tela de login. Os programas do X11, como as preferências do Window Maker, abriam ali sem janela em parte das vezes: o XWayland desenhava antes de avisar qual era a superfície, e ela nunca aparecia. Substitui o `extra/labwc` 0.20.3; sai daqui quando o Manjaro tiver o `wlroots0.20` 0.20.3. | Tag `0.20.3` do [labwc/labwc](https://github.com/labwc/labwc), a partir do PKGBUILD do Arch; **1 patch**, a mesma correção que o `wlroots` 0.20.3 traz para os seus usuários. |
 | [`biglinux-livecd/`](biglinux-livecd/PKGBUILD) | `biglinux-livecd` | `26.10.26-24` | **Temporário**, só para as ISOs de teste: sessão live, assistente e Calamares com o perfil `bigwindowmaker` (NeuroDefender, visual do Window Maker, wdm; o sistema instalado habilita só as unidades desta edição, sem o dnsmasq). Sai daqui quando a mudança estiver no `biglinux-stable`. | `main` do [big-windowmaker/biglinux-livecd](https://github.com/big-windowmaker/biglinux-livecd) fixado no commit `9de3455`. |
 
 ## Dependências entre as receitas
@@ -447,7 +448,7 @@ cada pacote.
 PKGBUILDs of the Big WindowMaker packages: Window Maker and wlmaker from
 pinned upstream commits plus the Big WindowMaker patches, 33 curated
 dockapps, wmpulsemixer, wmake-zones, the Sun Type 6 USB keyboard support,
-the wdm login screen, Thunar from the Xfce
+the wdm login screen, the labwc of the recovery session, Thunar from the Xfce
 master (with libxfce4ui 4.21), gtk-nocsd, retro themes and the
 live-session/installer package. Every push
 builds the changed packages in a clean Manjaro container (makepkg with

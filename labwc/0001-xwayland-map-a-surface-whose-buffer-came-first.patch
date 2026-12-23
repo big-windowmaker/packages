@@ -1,0 +1,40 @@
+Subject: [PATCH] xwayland: map a surface whose buffer came before its association
+
+wlroots talks to Xwayland over an X11 and a Wayland socket with nothing
+ordering one against the other. When the first buffer of a window is
+committed before its WL_SURFACE_SERIAL message is read, the window never
+shows. wlroots 0.20.3 maps it at association (08a9f9f1); 0.20.2 does not.
+---
+--- a/src/xwayland.c
++++ b/src/xwayland.c
+@@ -393,6 +393,16 @@
+ 		view_set_layer(view, xsurface->above
+ 		? VIEW_LAYER_ALWAYS_ON_TOP : VIEW_LAYER_NORMAL);
+ 	}
++
++	/*
++	 * Nothing orders the X11 message that associates the surface against
++	 * the commit of its first buffer. When the buffer comes first, the
++	 * surface stays unmapped: Xwayland only commits again after a frame
++	 * callback, which an unmapped surface never gets.
++	 */
++	if (wlr_surface_has_buffer(xsurface->surface)) {
++		wlr_surface_map(xsurface->surface);
++	}
+ }
+ 
+ static void
+--- a/src/xwayland-unmanaged.c
++++ b/src/xwayland-unmanaged.c
+@@ -156,6 +156,11 @@
+ 	mappable_connect(&unmanaged->mappable,
+ 		unmanaged->xwayland_surface->surface,
+ 		handle_map, handle_unmap);
++
++	/* See handle_associate() in xwayland.c */
++	if (wlr_surface_has_buffer(unmanaged->xwayland_surface->surface)) {
++		wlr_surface_map(unmanaged->xwayland_surface->surface);
++	}
+ }
+ 
+ static void
