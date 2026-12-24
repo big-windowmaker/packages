@@ -10,7 +10,7 @@ BigLinux greeter: the next login goes back to the desktop it repaired.
 ---
 --- a/src/wdm/session.c
 +++ b/src/wdm/session.c
-@@ -84,6 +84,17 @@ static	int	runAndWait (char **args, char
+@@ -84,6 +84,17 @@
   * so the user sees why the login screen came back. */
  #define SHORT_SESSION_SECONDS 10
  
@@ -28,19 +28,25 @@ BigLinux greeter: the next login goes back to the desktop it repaired.
  #ifdef HAVE_SHADOW_H
  #include <shadow.h>
  #endif
-@@ -464,7 +475,10 @@ ManageSession (struct display *d)
-     {
- 	if (wdmSessionStateDir && *wdmSessionStateDir)
+@@ -466,9 +477,14 @@
  	    WDMSaveLastUser (wdmSessionStateDir, greet.name);	/* preselected in the list */
--	if (verify.sessionKey && wdmSessionStateDir && *wdmSessionStateDir) {
-+	/* big-recovery: a session with this DesktopNames repairs the
-+	 * desktop; the next login goes back to the one used before */
-+	if (verify.sessionKey && wdmSessionStateDir && *wdmSessionStateDir
-+	    && strcmp (verify.sessionDesktop, "BigRecovery") != 0) {
+ 	if (verify.sessionKey && wdmSessionStateDir && *wdmSessionStateDir) {
  	    previousKey = WDMLoadUserSession (wdmSessionStateDir, greet.name);
- 	    savedKey = WDMSaveUserSession (wdmSessionStateDir, greet.name, verify.sessionKey);
- 	    if (!savedKey)
-@@ -481,7 +495,7 @@ ManageSession (struct display *d)
+-	    savedKey = WDMSaveUserSession (wdmSessionStateDir, greet.name, verify.sessionKey);
+-	    if (!savedKey)
+-		WDMDebug ("could not save the session of %s\n", greet.name);
++	    /* big-recovery: a session with this DesktopNames repairs the
++	     * desktop; the next login goes back to the one used before */
++	    if (strcmp (verify.sessionDesktop, "BigRecovery") != 0) {
++		savedKey = WDMSaveUserSession (wdmSessionStateDir, greet.name, verify.sessionKey);
++		if (!savedKey)
++		    WDMDebug ("could not save the session of %s\n", greet.name);
++	    } else if (previousKey && strcmp (previousKey, verify.sessionKey) == 0)
++		WDMSaveUserSession (wdmSessionStateDir, greet.name, NULL);	/* stored by wdm 1.28-18 */
+ 	}
+ 	if (verify.sessionType == WDM_SESSION_WAYLAND) {
+ 	    if (!StopServerForWayland (d, dpy)) {
+@@ -481,7 +497,7 @@
  	    }
  	    SetTTYOwner (DisplayVT (d), verify.uid);
  	}
@@ -49,7 +55,7 @@ BigLinux greeter: the next login goes back to the desktop it repaired.
  	clientPid = 0;
  	if (!Setjmp (abortSession)) {
  	    (void) Signal (SIGTERM, catchTerm);
-@@ -536,7 +550,7 @@ ManageSession (struct display *d)
+@@ -536,7 +552,7 @@
  	}
      }
      if (sessionStart && verify.sessionType >= 0) {
