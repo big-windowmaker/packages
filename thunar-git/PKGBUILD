@@ -5,14 +5,14 @@
 
 _pkgname=thunar
 pkgname=thunar-git
-_commit=3aa8e4e9654b72521822087428a0d78182383a0e
-pkgver=4.21.8+r12+g3aa8e4e96
+_commit=fe0938a20e7774ef4f04c61bfc00aae4f01645d2
+pkgver=4.21.9+r21+gfe0938a2
 pkgrel=1
 pkgdesc='File manager for Xfce (master branch, pinned commit)'
 arch=('x86_64')
 license=('GPL-2.0-or-later')
 url='https://docs.xfce.org/xfce/thunar/start'
-depends=('desktop-file-utils' 'gtk3' 'hicolor-icon-theme' 'libgudev' 'libgexiv2'
+depends=('desktop-file-utils' 'gtk3' 'hicolor-icon-theme' 'libgudev' 'gexiv2'
          'libnotify' 'libpng' 'libxfce4ui>=4.21.8' 'libxfce4util' 'pcre2'
          'libcanberra' 'polkit' 'vte3' 'xfconf')
 makedepends=('git' 'meson' 'glib2-devel' 'xfce4-dev-tools' 'xfce4-panel' 'gobject-introspection')
@@ -27,11 +27,11 @@ provides=("${_pkgname}=${pkgver%%+*}")
 conflicts=("${_pkgname}")
 replaces=("${_pkgname}")
 source=("${_pkgname}::git+https://gitlab.xfce.org/xfce/${_pkgname}.git#commit=${_commit}")
-sha256sums=('c99b9632c0a24f648b7359c426a6f92504ccf0f1914375d8fb322f03334c3cb8')
+sha256sums=('41ba9d201f30449827ebb325045d4f55a24e002e1ba9d7f62097bd29abd027a8')
 
 pkgver() {
   cd "${_pkgname}"
-  git describe --long --tags | sed -r "s:^${_pkgname}.::;s/^v//;s/^xfce-//;s/-([0-9]+)-/+r\1+/;s/-/+/g"
+  git describe --long --tags --match "${_pkgname}-*" | sed -r "s:^${_pkgname}.::;s/-([0-9]+)-/+r\1+/;s/-/+/g"
 }
 
 build() {
