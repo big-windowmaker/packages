@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/big-windowmaker/packages/actions/workflows/build.yml"><img src="https://github.com/big-windowmaker/packages/actions/workflows/build.yml/badge.svg" alt="build"></a>
   <img src="https://img.shields.io/badge/receitas-16-2d85c6" alt="16 receitas">
-  <img src="https://img.shields.io/badge/pacotes-48-2d85c6" alt="48 pacotes">
+  <img src="https://img.shields.io/badge/pacotes-49-2d85c6" alt="49 pacotes">
   <img src="https://img.shields.io/badge/PKGBUILDs-0BSD-blue" alt="Licença 0BSD">
 </p>
 
