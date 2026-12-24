@@ -12,7 +12,7 @@ pkgdesc='File manager for Xfce (master branch, pinned commit)'
 arch=('x86_64')
 license=('GPL-2.0-or-later')
 url='https://docs.xfce.org/xfce/thunar/start'
-depends=('desktop-file-utils' 'gtk3' 'hicolor-icon-theme' 'libgudev' 'libgexiv2'
+depends=('desktop-file-utils' 'gtk3' 'hicolor-icon-theme' 'libgudev' 'gexiv2'
          'libnotify' 'libpng' 'libxfce4ui>=4.21.8' 'libxfce4util' 'pcre2'
          'libcanberra' 'polkit' 'vte3' 'xfconf')
 makedepends=('git' 'meson' 'glib2-devel' 'xfce4-dev-tools' 'xfce4-panel' 'gobject-introspection')
