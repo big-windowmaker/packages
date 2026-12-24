@@ -2,7 +2,8 @@
 # Based on the Arch Linux labwc PKGBUILD (Peter Jung, Lex Black).
 # The recovery session (big-recovery) runs on labwc. The patch makes X11
 # windows always show with wlroots 0.20.2; wlroots 0.20.3 has its own fix, and
-# this package can go when the distribution ships it.
+# this package can go when the distribution ships it, once big-recovery stops
+# requiring labwc>=0.20.3-2.1.
 
 pkgname=labwc
 pkgver=0.20.3
