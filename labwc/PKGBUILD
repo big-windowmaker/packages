@@ -1,0 +1,65 @@
+# Maintainer: Big WindowMaker <https://github.com/big-windowmaker>
+# Based on the Arch Linux labwc PKGBUILD (Peter Jung, Lex Black).
+# The recovery session (big-recovery) runs on labwc. The patch makes X11
+# windows always show with wlroots 0.20.2; wlroots 0.20.3 has its own fix, and
+# this package can go when the distribution ships it, once big-recovery stops
+# requiring labwc>=0.20.3-2.1.
+
+pkgname=labwc
+pkgver=0.20.3
+pkgrel=2.1
+pkgdesc='stacking wayland compositor with look and feel from openbox'
+url="https://github.com/labwc/labwc"
+arch=('x86_64')
+license=('GPL-2.0-only')
+depends=(
+  cairo
+  glib2
+  glibc
+  hicolor-icon-theme
+  libinput
+  libpng
+  librsvg
+  libsfdo
+  libwlroots-0.20.so
+  libxcb
+  libxkbcommon
+  libxml2
+  pango
+  pixman
+  seatd
+  ttf-font
+  wayland
+  xcb-util-wm
+)
+makedepends=(
+  git
+  libcap
+  meson
+  scdoc
+  wayland-protocols
+  xorg-xwayland
+)
+optdepends=(
+  "bemenu: default launcher via Alt+F3"
+  "xorg-xwayland: X11 application support"
+)
+source=("git+https://github.com/labwc/labwc#tag=${pkgver}"
+        0001-xwayland-map-a-surface-whose-buffer-came-first.patch)
+b2sums=('9fc8149b66f27e7cfe62ccdf69c78e50346483d5d884cfd71971b16f86322b68c43cbb0551f415b59b7dbce127200e248965c2d5a6e212d7bf8a650d80265756'
+        '66d3da2bc0e8336937f1886649017e1b0b50bc2322afc45b3a4e33d84fa4ee5782eabe7d2e652d618c0e5d99675f1d52981b8970b1257fd9b9d8e8bab22dbee7')
+
+prepare() {
+  patch -d "$pkgname" -Np1 -i "$srcdir/0001-xwayland-map-a-surface-whose-buffer-came-first.patch"
+}
+
+build() {
+  arch-meson -Dman-pages=enabled "$pkgname" build
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir"
+  # Allow high-priority Vulkan queues (and future SCHED_RR) without root
+  setcap cap_sys_nice=+ep "$pkgdir/usr/bin/labwc"
+}
