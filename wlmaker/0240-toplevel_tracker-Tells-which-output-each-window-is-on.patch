@@ -1,0 +1,591 @@
+From 49b0c40e94eed22a8383eaa81bb49c2916cd6ad7 Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Fri, 25 Dec 2026 20:37:41 -0300
+Subject: [PATCH] toplevel_tracker: Tells which output each window is on
+
+The foreign-toplevel handles never sent output_enter and output_leave, so a
+dock or a task bar on each monitor could not show only the windows there. The
+output is the one holding the window's center: It is updated when the window
+is mapped, moves, changes size or workspace, and when an output comes or goes.
+
+Adds the window's size_changed event. An output preferred by a window counts
+only while it is in the layout: It was used after it had been destroyed.
+---
+ include/toolkit/window.h |   4 +
+ src/server.c             |   3 +-
+ src/toolkit/test.c       |   1 +
+ src/toolkit/window.c     |  33 +++--
+ src/toplevel_tracker.c   | 280 ++++++++++++++++++++++++++++++++++++++-
+ src/toplevel_tracker.h   |   5 +-
+ src/xdg_toplevel.c       |   3 +-
+ 7 files changed, 316 insertions(+), 13 deletions(-)
+
+diff --git a/include/toolkit/window.h b/include/toolkit/window.h
+index b8eea6c7..8e14ec19 100644
+--- a/include/toolkit/window.h
++++ b/include/toolkit/window.h
+@@ -102,6 +102,9 @@ typedef struct {
+      */
+     struct wl_signal          position_changed;
+ 
++    /** Signals that the window, with its decoration, has another size. */
++    struct wl_signal          size_changed;
++
+     /**
+      * Signals that the window's tiled edges changed (snapped to a zone or
+      * tiled: the client may drop its shadows and rounded corners). Takes a
+@@ -307,6 +310,7 @@ const wlmtk_util_client_t *wlmtk_window_get_client_ptr(
+  * @param window_ptr
+  * @param wlr_output_ptr      Output to consider when requesting a window as
+  *                            fullscreen. Can be NULL to indicate no preference.
++ *                            Ignored once it is not in the output layout.
+  */
+ void wlmtk_window_set_preferred_wlr_output(
+     wlmtk_window_t *window_ptr,
+diff --git a/src/server.c b/src/server.c
+index 90ac6f1a..a347d9c5 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -440,7 +440,8 @@ wlmaker_server_t *wlmaker_server_create(
+     }
+ 
+     server_ptr->toplevel_tracker_ptr = wlmaker_toplevel_tracker_create(
+-        server_ptr->wl_display_ptr);
++        server_ptr->wl_display_ptr,
++        server_ptr->wlr_output_layout_ptr);
+     if (NULL == server_ptr->toplevel_tracker_ptr) {
+         wlmaker_server_destroy(server_ptr);
+         return NULL;
+diff --git a/src/toolkit/test.c b/src/toolkit/test.c
+index a0dee6dc..14d20344 100644
+--- a/src/toolkit/test.c
++++ b/src/toolkit/test.c
+@@ -38,6 +38,7 @@ void wlmtk_test_wlr_output_init(struct wlr_output *wlr_output_ptr)
+     wl_list_init(&wlr_output_ptr->WLR_PRIVATE.display_destroy.link);
+     wl_list_init(&wlr_output_ptr->modes);
+     wl_list_init(&wlr_output_ptr->resources);
++    wl_signal_init(&wlr_output_ptr->events.bind);
+     wl_signal_init(&wlr_output_ptr->events.commit);
+     wl_signal_init(&wlr_output_ptr->events.damage);
+     wl_signal_init(&wlr_output_ptr->events.destroy);
+diff --git a/src/toolkit/window.c b/src/toolkit/window.c
+index f1fd4dcf..b6fc618c 100644
+--- a/src/toolkit/window.c
++++ b/src/toolkit/window.c
+@@ -262,6 +262,7 @@ wlmtk_window_t *wlmtk_window_create(
+     wlmtk_menu_style_ref_retain(menu_style_ref_ptr);
+     wl_signal_init(&window_ptr->events.state_changed);
+     wl_signal_init(&window_ptr->events.position_changed);
++    wl_signal_init(&window_ptr->events.size_changed);
+     wl_signal_init(&window_ptr->events.tiled_changed);
+     wl_signal_init(&window_ptr->events.title_changed);
+     wl_signal_init(&window_ptr->events.request_close);
+@@ -543,17 +544,22 @@ void wlmtk_window_set_preferred_wlr_output(
+ /* ------------------------------------------------------------------------- */
+ struct wlr_output *wlmtk_window_get_wlr_output(wlmtk_window_t *window_ptr)
+ {
+-    // Preference had been indicated earlier. Use that.
+-    if (NULL != window_ptr->preferred_wlr_output_ptr)  {
+-        return window_ptr->preferred_wlr_output_ptr;
++    wlmtk_workspace_t *ws = wlmtk_window_get_workspace(window_ptr);
++    if (NULL == ws) return window_ptr->preferred_wlr_output_ptr;
++
++    // Preference had been indicated earlier. Use that, unless the output left:
++    // It may be gone, so it is only compared.
++    struct wlr_output_layout_output *olo_ptr;
++    wl_list_for_each(
++        olo_ptr, &wlmtk_workspace_get_wlr_output_layout(ws)->outputs, link) {
++        if (olo_ptr->output == window_ptr->preferred_wlr_output_ptr) {
++            return olo_ptr->output;
++        }
+     }
+ 
+-    wlmtk_workspace_t *ws = wlmtk_window_get_workspace(window_ptr);
+-    if (NULL == ws) return NULL;
+     struct wlr_output *ws_output_ptr = wlmtk_workspace_get_wlr_output(ws);
+     if (NULL != ws_output_ptr) return ws_output_ptr;
+     struct wlr_output_layout *ol = wlmtk_workspace_get_wlr_output_layout(ws);
+-    if (NULL == ol) return NULL;
+ 
+     struct wlr_box wbox = wlmtk_window_get_bounding_box(window_ptr);
+     double layout_x, layout_y;
+@@ -1342,10 +1348,13 @@ void _wlmtk_window_element_layout(
+         wlmtk_bordered_element(&window_ptr->bordered), &old_x, &old_y);
+     wlmtk_element_set_position(
+         wlmtk_bordered_element(&window_ptr->bordered), x, y);
++    bool resized = window_ptr->old_box.width != new_box.width ||
++        window_ptr->old_box.height != new_box.height;
+     window_ptr->old_box = new_box;
+     if (old_x != x || old_y != y) {
+         wl_signal_emit(&window_ptr->events.position_changed, window_ptr);
+     }
++    if (resized) wl_signal_emit(&window_ptr->events.size_changed, window_ptr);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -1741,9 +1750,15 @@ void test_create_destroy(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_EQ(test_ptr, 0, l.calls);
+ 
+     BS_TEST_VERIFY_EQ(test_ptr, NULL, wlmtk_window_get_wlr_output(w));
+-    struct wlr_output empty = {};
+-    wlmtk_window_set_preferred_wlr_output(w, &empty);
+-    BS_TEST_VERIFY_EQ(test_ptr, &empty, wlmtk_window_get_wlr_output(w));
++    // The preferred output counts only while it is in the layout.
++    struct wlr_output output = { .width = 1024, .height = 768, .scale = 1 };
++    wlmtk_test_wlr_output_init(&output);
++    wlmtk_window_set_preferred_wlr_output(w, &output);
++    BS_TEST_VERIFY_EQ(test_ptr, NULL, wlmtk_window_get_wlr_output(w));
++    wlr_output_layout_add(wlr_output_layout_ptr, &output, 0, 0);
++    BS_TEST_VERIFY_EQ(test_ptr, &output, wlmtk_window_get_wlr_output(w));
++    wlr_output_layout_remove(wlr_output_layout_ptr, &output);
++    BS_TEST_VERIFY_EQ(test_ptr, NULL, wlmtk_window_get_wlr_output(w));
+ 
+     wlmtk_workspace_destroy(workspace_ptr);
+     wl_display_destroy(display_ptr);
+diff --git a/src/toplevel_tracker.c b/src/toplevel_tracker.c
+index 9a354de9..4e758fa5 100644
+--- a/src/toplevel_tracker.c
++++ b/src/toplevel_tracker.c
+@@ -28,9 +28,11 @@
+ #define WLR_USE_UNSTABLE
+ #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
+ #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
++#include <wlr/types/wlr_output_layout.h>
+ #undef WLR_USE_UNSTABLE
+ 
+ #include "toolkit/toolkit.h"
++#include "toolkit/test.h"
+ 
+ /* == Declarations ========================================================= */
+ 
+@@ -44,8 +46,17 @@ struct wlmaker_toplevel_tracker {
+     /** Handle for `wlr-foreign-toplevel-management-unstable-v1` (docks, taskbars). */
+     struct wlr_foreign_toplevel_manager_v1 *wlr_foreign_toplevel_manager_ptr;
+ 
++    /** The event loop, for @ref idle_wl_event_source_ptr. */
++    struct wl_event_loop      *wl_event_loop_ptr;
++    /** Updates each toplevel's output. NULL if nothing is pending. */
++    struct wl_event_source    *idle_wl_event_source_ptr;
++
+     /** Connects to a `struct wl_display` destroy notification. */
+     struct wl_listener        display_destroy_listener;
++    /** Listener for `wlr_output_layout::events.change`. */
++    struct wl_listener        output_layout_change_listener;
++    /** Listener for `wlr_output_layout::events.destroy`. */
++    struct wl_listener        output_layout_destroy_listener;
+ };
+ 
+ /** Handle of one tracked toplevel. */
+@@ -81,8 +92,14 @@ struct wlmaker_toplevel_tracker_handle {
+      * Dock's or an application icon's "Hide"), mirrored as `minimized`.
+      */
+     struct wl_listener        window_state_changed_listener;
++    /** Window position changes: It may be on another output. */
++    struct wl_listener        window_position_changed_listener;
++    /** Window size changes: Its center may be on another output. */
++    struct wl_listener        window_size_changed_listener;
+ };
+ 
++static void _wlmaker_toplevel_tracker_handle_update_output(
++    struct wlmaker_toplevel_tracker_handle *handle_ptr);
+ static void _wlmaker_toplevel_tracker_handle_request_activate(
+     struct wl_listener *listener_ptr, void *data_ptr);
+ static void _wlmaker_toplevel_tracker_handle_request_minimize(
+@@ -93,12 +110,23 @@ static void _wlmaker_toplevel_tracker_handle_window_set_activated(
+     struct wl_listener *listener_ptr, void *data_ptr);
+ static void _wlmaker_toplevel_tracker_handle_window_state_changed(
+     struct wl_listener *listener_ptr, void *data_ptr);
++static void _wlmaker_toplevel_tracker_handle_window_position_changed(
++    struct wl_listener *listener_ptr, void *data_ptr);
++static void _wlmaker_toplevel_tracker_handle_window_size_changed(
++    struct wl_listener *listener_ptr, void *data_ptr);
+ 
+ static void _wlmaker_toplevel_tracker_destroy(
+     struct wlmaker_toplevel_tracker *toplevel_tracker_ptr);
+ static void _wlmaker_toplevel_tracker_handle_display_destroy(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
++static void _wlmaker_toplevel_tracker_handle_output_layout_change(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmaker_toplevel_tracker_handle_output_layout_destroy(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmaker_toplevel_tracker_idle_update_outputs(void *data_ptr);
+ 
+ /* == Data ================================================================= */
+ 
+@@ -106,11 +134,14 @@ static void _wlmaker_toplevel_tracker_handle_display_destroy(
+ 
+ /* ------------------------------------------------------------------------- */
+ struct wlmaker_toplevel_tracker *wlmaker_toplevel_tracker_create(
+-    struct wl_display *wl_display_ptr)
++    struct wl_display *wl_display_ptr,
++    struct wlr_output_layout *wlr_output_layout_ptr)
+ {
+     struct wlmaker_toplevel_tracker *toplevel_tracker_ptr = logged_calloc(
+         1, sizeof(*toplevel_tracker_ptr));
+     if (NULL == toplevel_tracker_ptr) return NULL;
++    toplevel_tracker_ptr->wl_event_loop_ptr = wl_display_get_event_loop(
++        wl_display_ptr);
+ 
+     // Note: Will automatically be destroyed when wl_display_ptr destroys.
+     toplevel_tracker_ptr->ext_foreign_toplevel_list_ptr =
+@@ -122,6 +153,14 @@ struct wlmaker_toplevel_tracker *wlmaker_toplevel_tracker_create(
+         _wlmaker_toplevel_tracker_handle_display_destroy;
+     wl_display_add_destroy_listener(
+         wl_display_ptr, &toplevel_tracker_ptr->display_destroy_listener);
++    wlmtk_util_connect_listener_signal(
++        &wlr_output_layout_ptr->events.change,
++        &toplevel_tracker_ptr->output_layout_change_listener,
++        _wlmaker_toplevel_tracker_handle_output_layout_change);
++    wlmtk_util_connect_listener_signal(
++        &wlr_output_layout_ptr->events.destroy,
++        &toplevel_tracker_ptr->output_layout_destroy_listener,
++        _wlmaker_toplevel_tracker_handle_output_layout_destroy);
+     return toplevel_tracker_ptr;
+ }
+ 
+@@ -167,6 +206,14 @@ struct wlmaker_toplevel_tracker_handle *wlmaker_toplevel_tracker_handle_create(
+                 &wlmtk_window_events(window_ptr)->state_changed,
+                 &handle_ptr->window_state_changed_listener,
+                 _wlmaker_toplevel_tracker_handle_window_state_changed);
++            wlmtk_util_connect_listener_signal(
++                &wlmtk_window_events(window_ptr)->position_changed,
++                &handle_ptr->window_position_changed_listener,
++                _wlmaker_toplevel_tracker_handle_window_position_changed);
++            wlmtk_util_connect_listener_signal(
++                &wlmtk_window_events(window_ptr)->size_changed,
++                &handle_ptr->window_size_changed_listener,
++                _wlmaker_toplevel_tracker_handle_window_size_changed);
+         }
+     }
+ 
+@@ -190,6 +237,10 @@ void wlmaker_toplevel_tracker_handle_destroy(
+                 &handle_ptr->window_set_activated_listener);
+             wlmtk_util_disconnect_listener(
+                 &handle_ptr->window_state_changed_listener);
++            wlmtk_util_disconnect_listener(
++                &handle_ptr->window_position_changed_listener);
++            wlmtk_util_disconnect_listener(
++                &handle_ptr->window_size_changed_listener);
+         }
+         wlr_foreign_toplevel_handle_v1_destroy(handle_ptr->wlr_handle_ptr);
+         handle_ptr->wlr_handle_ptr = NULL;
+@@ -283,6 +334,55 @@ bool wlmaker_toplevel_tracker_handle_set_app_id(
+ 
+ /* == Local (static) methods =============================================== */
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * Tells the clients which output the window is on: The one holding its center.
++ *
++ * A window that is not mapped, or without any output left, is on none.
++ */
++void _wlmaker_toplevel_tracker_handle_update_output(
++    struct wlmaker_toplevel_tracker_handle *handle_ptr)
++{
++    if (NULL == handle_ptr->window_ptr || NULL == handle_ptr->wlr_handle_ptr) {
++        return;
++    }
++
++    // The workspace may still be bound to an output that is being destroyed.
++    // Only one of the layout can be entered.
++    struct wlr_output *wlr_output_ptr = NULL;
++    wlmtk_workspace_t *workspace_ptr = wlmtk_window_get_workspace(
++        handle_ptr->window_ptr);
++    if (NULL != workspace_ptr) {
++        struct wlr_output *window_output_ptr = wlmtk_window_get_wlr_output(
++            handle_ptr->window_ptr);
++        struct wlr_output_layout_output *olo_ptr;
++        wl_list_for_each(
++            olo_ptr,
++            &wlmtk_workspace_get_wlr_output_layout(workspace_ptr)->outputs,
++            link) {
++            if (olo_ptr->output == window_output_ptr) {
++                wlr_output_ptr = window_output_ptr;
++            }
++        }
++    }
++
++    bool entered = false;
++    struct wlr_foreign_toplevel_handle_v1_output *o_ptr, *tmp_ptr;
++    wl_list_for_each_safe(
++        o_ptr, tmp_ptr, &handle_ptr->wlr_handle_ptr->outputs, link) {
++        if (o_ptr->output == wlr_output_ptr) {
++            entered = true;
++        } else {
++            wlr_foreign_toplevel_handle_v1_output_leave(
++                handle_ptr->wlr_handle_ptr, o_ptr->output);
++        }
++    }
++    if (!entered && NULL != wlr_output_ptr) {
++        wlr_foreign_toplevel_handle_v1_output_enter(
++            handle_ptr->wlr_handle_ptr, wlr_output_ptr);
++    }
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** Handles `request_activate`: raises and activates, restoring if minimized. */
+ void _wlmaker_toplevel_tracker_handle_request_activate(
+@@ -351,6 +451,32 @@ void _wlmaker_toplevel_tracker_handle_window_state_changed(
+     wlr_foreign_toplevel_handle_v1_set_minimized(
+         handle_ptr->wlr_handle_ptr,
+         wlmtk_window_is_minimized(handle_ptr->window_ptr));
++    // Also when the window is mapped, unmapped or changes the workspace.
++    _wlmaker_toplevel_tracker_handle_update_output(handle_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** The window moved. */
++void _wlmaker_toplevel_tracker_handle_window_position_changed(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    struct wlmaker_toplevel_tracker_handle *handle_ptr = BS_CONTAINER_OF(
++        listener_ptr, struct wlmaker_toplevel_tracker_handle,
++        window_position_changed_listener);
++    _wlmaker_toplevel_tracker_handle_update_output(handle_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** The window has another size. */
++void _wlmaker_toplevel_tracker_handle_window_size_changed(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    struct wlmaker_toplevel_tracker_handle *handle_ptr = BS_CONTAINER_OF(
++        listener_ptr, struct wlmaker_toplevel_tracker_handle,
++        window_size_changed_listener);
++    _wlmaker_toplevel_tracker_handle_update_output(handle_ptr);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -376,6 +502,14 @@ void _wlmaker_toplevel_tracker_handle_window_set_activated(
+ void _wlmaker_toplevel_tracker_destroy(
+     struct wlmaker_toplevel_tracker *toplevel_tracker_ptr)
+ {
++    if (NULL != toplevel_tracker_ptr->idle_wl_event_source_ptr) {
++        wl_event_source_remove(toplevel_tracker_ptr->idle_wl_event_source_ptr);
++        toplevel_tracker_ptr->idle_wl_event_source_ptr = NULL;
++    }
++    wlmtk_util_disconnect_listener(
++        &toplevel_tracker_ptr->output_layout_destroy_listener);
++    wlmtk_util_disconnect_listener(
++        &toplevel_tracker_ptr->output_layout_change_listener);
+     wlmtk_util_disconnect_listener(
+         &toplevel_tracker_ptr->display_destroy_listener);
+ 
+@@ -395,6 +529,57 @@ void _wlmaker_toplevel_tracker_handle_display_destroy(
+     _wlmaker_toplevel_tracker_destroy(toplevel_tracker_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * An output came, left or moved: The windows may be on another one, once the
++ * workspaces followed the change too.
++ */
++void _wlmaker_toplevel_tracker_handle_output_layout_change(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    struct wlmaker_toplevel_tracker *toplevel_tracker_ptr = BS_CONTAINER_OF(
++        listener_ptr,
++        struct wlmaker_toplevel_tracker,
++        output_layout_change_listener);
++    if (NULL != toplevel_tracker_ptr->idle_wl_event_source_ptr) return;
++    toplevel_tracker_ptr->idle_wl_event_source_ptr = wl_event_loop_add_idle(
++        toplevel_tracker_ptr->wl_event_loop_ptr,
++        _wlmaker_toplevel_tracker_idle_update_outputs,
++        toplevel_tracker_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Updates the output of each toplevel. */
++void _wlmaker_toplevel_tracker_idle_update_outputs(void *data_ptr)
++{
++    struct wlmaker_toplevel_tracker *toplevel_tracker_ptr = data_ptr;
++    toplevel_tracker_ptr->idle_wl_event_source_ptr = NULL;
++    for (bs_dllist_node_t *dlnode_ptr = toplevel_tracker_ptr->toplevels.head_ptr;
++         NULL != dlnode_ptr;
++         dlnode_ptr = dlnode_ptr->next_ptr) {
++        _wlmaker_toplevel_tracker_handle_update_output(
++            BS_CONTAINER_OF(
++                dlnode_ptr, struct wlmaker_toplevel_tracker_handle, dlnode));
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/** The layout goes first when the display is destroyed. */
++void _wlmaker_toplevel_tracker_handle_output_layout_destroy(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    struct wlmaker_toplevel_tracker *toplevel_tracker_ptr = BS_CONTAINER_OF(
++        listener_ptr,
++        struct wlmaker_toplevel_tracker,
++        output_layout_destroy_listener);
++    wlmtk_util_disconnect_listener(
++        &toplevel_tracker_ptr->output_layout_destroy_listener);
++    wlmtk_util_disconnect_listener(
++        &toplevel_tracker_ptr->output_layout_change_listener);
++}
++
+ /* ------------------------------------------------------------------------- */
+ size_t wlmaker_toplevel_tracker_for_each_app_window(
+     struct wlmaker_toplevel_tracker *toplevel_tracker_ptr,
+@@ -447,11 +632,13 @@ size_t wlmaker_toplevel_tracker_for_each_window(
+ 
+ static void _wlmaker_toplevel_tracker_test_handle(bs_test_t *test_ptr);
+ static void _wlmaker_toplevel_tracker_test_app_windows(bs_test_t *test_ptr);
++static void _wlmaker_toplevel_tracker_test_output(bs_test_t *test_ptr);
+ 
+ /** Unit test cases. */
+ const bs_test_case_t _wlmaker_toplevel_tracker_test_cases[] = {
+     { true, "handle", _wlmaker_toplevel_tracker_test_handle },
+     { true, "app_windows", _wlmaker_toplevel_tracker_test_app_windows },
++    { true, "output", _wlmaker_toplevel_tracker_test_output },
+     BS_TEST_CASE_SENTINEL()
+ };
+ 
+@@ -529,4 +716,95 @@ void _wlmaker_toplevel_tracker_test_app_windows(bs_test_t *test_ptr)
+                           NULL, _test_count_firefox, &firefox));
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Returns the only output the toplevel is on. NULL if on none or several. */
++static struct wlr_output *_test_output(
++    struct wlmaker_toplevel_tracker_handle *handle_ptr)
++{
++    struct wl_list *outputs_ptr = &handle_ptr->wlr_handle_ptr->outputs;
++    if (1 != wl_list_length(outputs_ptr)) return NULL;
++    struct wlr_foreign_toplevel_handle_v1_output *o_ptr = BS_CONTAINER_OF(
++        outputs_ptr->next, struct wlr_foreign_toplevel_handle_v1_output, link);
++    return o_ptr->output;
++}
++
++/** Tests that the toplevel follows the output holding the window's center. */
++void _wlmaker_toplevel_tracker_test_output(bs_test_t *test_ptr)
++{
++    struct wl_display *display_ptr = wl_display_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, display_ptr);
++    struct wlr_output_layout *layout_ptr = wlr_output_layout_create(
++        display_ptr);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, layout_ptr);
++    struct wlr_output o1 = { .width = 1000, .height = 800, .scale = 1 };
++    wlmtk_test_wlr_output_init(&o1);
++    wlr_output_layout_add(layout_ptr, &o1, 0, 0);
++    struct wlr_output o2 = { .width = 1000, .height = 800, .scale = 1 };
++    wlmtk_test_wlr_output_init(&o2);
++    wlr_output_layout_add(layout_ptr, &o2, 1000, 0);
++
++    struct wlmaker_toplevel_tracker *tracker_ptr =
++        wlmaker_toplevel_tracker_create(display_ptr, layout_ptr);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, tracker_ptr);
++    struct wlmtk_tile_style ts = {};
++    wlmtk_workspace_t *ws_ptr = wlmtk_workspace_create(layout_ptr, "t", &ts);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ws_ptr);
++    wlmtk_workspace_enable(ws_ptr, true);
++    wlmtk_fake_element_t *fe_ptr = wlmtk_fake_element_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, fe_ptr);
++    wlmtk_window_t *w = wlmtk_test_window_create(&fe_ptr->element);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, w);
++    wlmtk_fake_element_set_dimensions(fe_ptr, 200, 100);
++
++    struct wlmaker_toplevel_tracker_handle *h =
++        wlmaker_toplevel_tracker_handle_create(tracker_ptr, w);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, h);
++    BS_TEST_VERIFY_EQ(test_ptr, NULL, _test_output(h));
++
++    // Mapped, then moved: The center decides, not the corner.
++    wlmtk_workspace_map_window(ws_ptr, w);
++    wlmtk_workspace_set_window_position(ws_ptr, w, 850, 10);
++    BS_TEST_VERIFY_EQ(test_ptr, &o1, _test_output(h));
++    wlmtk_workspace_set_window_position(ws_ptr, w, 950, 10);
++    BS_TEST_VERIFY_EQ(test_ptr, &o2, _test_output(h));
++
++    // Resized at the right edge: Same position, other center.
++    wlmtk_fake_element_set_dimensions(fe_ptr, 60, 100);
++    wlmtk_window_commit_size(w, 60, 100);
++    BS_TEST_VERIFY_EQ(test_ptr, &o1, _test_output(h));
++    wlmtk_fake_element_set_dimensions(fe_ptr, 200, 100);
++    wlmtk_window_commit_size(w, 200, 100);
++    BS_TEST_VERIFY_EQ(test_ptr, &o2, _test_output(h));
++
++    // The output leaves, also when it is the one preferred, and comes back.
++    struct wl_event_loop *loop_ptr = wl_display_get_event_loop(display_ptr);
++    wlr_output_layout_remove(layout_ptr, &o2);
++    wl_event_loop_dispatch_idle(loop_ptr);
++    BS_TEST_VERIFY_EQ(test_ptr, &o1, _test_output(h));
++    wlr_output_layout_add(layout_ptr, &o2, 1000, 0);
++    wlmtk_window_set_preferred_wlr_output(w, &o2);
++    wl_event_loop_dispatch_idle(loop_ptr);
++    BS_TEST_VERIFY_EQ(test_ptr, &o2, _test_output(h));
++    wlr_output_layout_remove(layout_ptr, &o2);
++    wl_event_loop_dispatch_idle(loop_ptr);
++    BS_TEST_VERIFY_EQ(test_ptr, &o1, _test_output(h));
++
++    // No output at all, then one.
++    wlr_output_layout_remove(layout_ptr, &o1);
++    wl_event_loop_dispatch_idle(loop_ptr);
++    BS_TEST_VERIFY_EQ(test_ptr, NULL, _test_output(h));
++    wlr_output_layout_add(layout_ptr, &o1, 0, 0);
++    wl_event_loop_dispatch_idle(loop_ptr);
++    BS_TEST_VERIFY_EQ(test_ptr, &o1, _test_output(h));
++
++    wlmtk_workspace_unmap_window(ws_ptr, w);
++    BS_TEST_VERIFY_EQ(test_ptr, NULL, _test_output(h));
++
++    wlmaker_toplevel_tracker_handle_destroy(h);
++    wlmtk_window_destroy(w);
++    wlmtk_element_destroy(&fe_ptr->element);
++    wlmtk_workspace_destroy(ws_ptr);
++    wl_display_destroy(display_ptr);
++}
++
+ /* == End of toplevel_tracker.c ============================================ */
+diff --git a/src/toplevel_tracker.h b/src/toplevel_tracker.h
+index 6c87442f..1f96e18b 100644
+--- a/src/toplevel_tracker.h
++++ b/src/toplevel_tracker.h
+@@ -32,6 +32,7 @@ extern "C" {
+ #endif  // __cplusplus
+ 
+ struct wl_display;
++struct wlr_output_layout;
+ 
+ struct wlmaker_toplevel_tracker;
+ struct wlmaker_toplevel_tracker_handle;
+@@ -40,12 +41,14 @@ struct wlmaker_toplevel_tracker_handle;
+  * Creates a toplevel tracker.
+  *
+  * @param wl_display_ptr
++ * @param wlr_output_layout_ptr
+  *
+  * @return The toplevel tracker handle, or NULL on error. The toplevel tracker
+  *     will be automatically destroyed when `wl_display_ptr` is destroyed.
+  */
+ struct wlmaker_toplevel_tracker *wlmaker_toplevel_tracker_create(
+-    struct wl_display *wl_display_ptr);
++    struct wl_display *wl_display_ptr,
++    struct wlr_output_layout *wlr_output_layout_ptr);
+ 
+ /**
+  * Creates a toplevel handle.
+diff --git a/src/xdg_toplevel.c b/src/xdg_toplevel.c
+index 9c80e752..5d87e850 100644
+--- a/src/xdg_toplevel.c
++++ b/src/xdg_toplevel.c
+@@ -1288,7 +1288,8 @@ void *_wlmaker_xdg_toplevel_test_setup(void)
+         &td_ptr->test_layout.wlr_output);
+ 
+     td_ptr->server.toplevel_tracker_ptr = wlmaker_toplevel_tracker_create(
+-        td_ptr->test_layout.wl_display_ptr);
++        td_ptr->test_layout.wl_display_ptr,
++        td_ptr->test_layout.wlr_output_layout_ptr);
+     td_ptr->server.wlr_output_layout_ptr =
+         td_ptr->test_layout.wlr_output_layout_ptr;
+     td_ptr->server.style_ptr = &td_ptr->style;
+-- 
+2.56.1
+

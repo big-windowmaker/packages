@@ -41,6 +41,7 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 | 0225 | `desktop`: o bloqueio cancela o grab do ponteiro de um menu deixado aberto e o que um menu X11 toma durante o bloqueio (a tela de bloqueio recebia as teclas, mas não os cliques), sem cancelar o grab da própria tela de bloqueio; vai ao upstream |
 | 0226 | `lock_mgr`: um novo bloqueio fecha os menus de clique direito abertos (depois de desbloquear, o menu raiz ficava aberto e o clique fora não o fechava); vai ao upstream |
 | 0239 | `output`: o modo guardado usa os tempos do próprio monitor quando ele o anuncia (com o CVT calculado, um monitor HDMI religado ficava apagado); vai ao upstream |
+| 0240 | `toplevel_tracker`: diz em que saída cada janela está (`output_enter` e `output_leave` do wlr-foreign-toplevel, da 0042), e a saída preferida de uma janela deixa de valer quando sai do layout (era usada depois de liberada); vai ao upstream com a 0042 |
 | libbase 0001, 0002 | `subprocess`: fecha os pipes de um processo terminado (close-on-exec); inicializa as saídas no teste |
 | libbase 0003 | `plist`: string sem aspas só se for ASCII |
 
