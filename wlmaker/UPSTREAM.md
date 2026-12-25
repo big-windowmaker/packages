@@ -1,6 +1,6 @@
 # Patches do wlmaker e o upstream
 
-O pacote `wlmaker` aplica 219 patches (216 do wlmaker e 3 do `libbase`) sobre o
+O pacote `wlmaker` aplica 232 patches (228 do wlmaker e 4 do `libbase`) sobre o
 commit `5576886` do [phkaeser/wlmaker](https://github.com/phkaeser/wlmaker).
 Cada rebase custa uma rodada inteira, e uma mudança grande no upstream pode
 nos prender a uma versão velha. A meta do
@@ -28,7 +28,7 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 | 0085, 0147 | `popups`: dispensar popups com grab; menus do XWayland e `xdg_popup` no lugar certo |
 | 0100, 0101, 0102 | renderização por pixman quando o GLES seria software; buffers dos menus |
 | 0103 | `keyboard`: atalhos também pela tecla sem modificador de nível |
-| 0150, 0151, 0154, 0155, 0156, 0166 | XWayland: diálogos do Steam, saída primária, tela cheia pedida antes de mapear, surface destruída, ponteiro preso ao clique, restaurar |
+| 0150, 0151, 0154, 0155, 0156, 0166, 0238 | XWayland: diálogos do Steam, janela desenhada antes de ser associada (0238 vai junto com a 0150), saída primária, tela cheia pedida antes de mapear, surface destruída, ponteiro preso ao clique, restaurar |
 | 0159 | `server`: ignora pedidos de ativação sem entrada do usuário (roubo de foco) |
 | 0160, 0163, 0164, 0165 | `wlmaker`: limite de arquivos, sinais bloqueados em todas as threads, programas do Autostart sem zumbis, SIGTERM como Sair |
 | 0161, 0162, 0168 | testes do refactor do layout, avisos do compilador, erros de protocolo no log |
@@ -54,7 +54,7 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 ## 3. Específicos do Big WindowMaker: ficam aqui
 
 - **Zonas e mosaico (wmake-zones):** 0104, 0106, 0107, 0109, 0113, 0117–0121, 0146, 0170, 0183; a faixa contínua, as áreas dinâmicas e a visão geral, 0191–0196 e 0198–0203, 0206–0208, 0210, 0214–0217, 0219–0223 (as partes do toolkit, 0191, 0192, 0193, 0195, 0200, 0209, 0214, 0219 e 0220, podem ir ao upstream com elas; a de 0214 que não ativa a área com a sessão bloqueada também vale sozinha).
-- **Integração com a sessão do big-wm:** 0099, 0105, 0115, 0116, 0184 (`share/`), 0123, 0124, 0130, 0131, 0148 (dockapps do X11 pelo XWayland), 0132, 0212, 0218 (borda e forma dos dockapps), 0133 (Spectacle), 0145, 0173 (wlmdock).
+- **Integração com a sessão do big-wm:** 0099, 0105, 0115, 0116, 0184 (`share/`), 0123, 0124, 0130, 0131, 0148 (dockapps do X11 pelo XWayland), 0132, 0212, 0218 (borda e forma dos dockapps), 0236, 0237 (dockapp já desenhado ou já mapeado quando é adotado; a leitura do tamanho em `surface.c` pode ir ao upstream sozinha), 0133 (Spectacle), 0145, 0173 (wlmdock).
 - **Tradução:** 0047, 0114, 0127.
 
 Os demais (Dock, Clip, configuração, estado) dependem de patches dos grupos 2

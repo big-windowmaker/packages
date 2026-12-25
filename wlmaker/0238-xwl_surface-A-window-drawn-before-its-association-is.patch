@@ -1,0 +1,92 @@
+From 577c7ecd55a0285e2488f4a478cb7040f19a93da Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Fri, 25 Dec 2026 02:47:07 -0300
+Subject: [PATCH] xwl_surface: A window drawn before its association is shown
+
+_xwl_surface_map_if_committed() maps such a surface at its association, but
+the window has the size of a commit only, and waited for the next one. A
+window that draws once never appeared: 19 of 40, with wlmaker paused now and
+then while they opened. The commit is handled before mapping.
+---
+ src/xwl_surface.c | 27 +++++++++++++++++++++------
+ 1 file changed, 21 insertions(+), 6 deletions(-)
+
+diff --git a/src/xwl_surface.c b/src/xwl_surface.c
+index b7f67dae..0db19c8b 100644
+--- a/src/xwl_surface.c
++++ b/src/xwl_surface.c
+@@ -2027,6 +2027,8 @@ void _xwl_surface_map_if_committed(wlmaker_xwl_surface_t *xs_ptr)
+         !wlr_surface_has_buffer(surface_ptr)) return;
+     bs_log(BS_INFO, "XWL surface %p: Committed before its association, "
+            "mapping it now.", xs_ptr);
++    // The window takes its size from a commit, and is not mapped without one.
++    _xwl_surface_handle_surface_commit(&xs_ptr->surface_commit_listener, NULL);
+     wlr_surface_map(surface_ptr);
+ }
+ 
+@@ -2626,7 +2628,7 @@ void _xwl_surface_place_child(wlmaker_xwl_surface_t *xwl_surface_ptr)
+ static void test_create_destroy(bs_test_t *test_ptr);
+ static void test_nested(bs_test_t *test_ptr);
+ static void test_transient_then_modal(bs_test_t *test_ptr);
+-static void test_dissociate_mapped(bs_test_t *test_ptr);
++static void test_map_committed(bs_test_t *test_ptr);
+ 
+ static void fake_init_wlr_xwayland_surface(
+     struct wlr_xwayland_surface* wlr_xwayland_surface_ptr);
+@@ -2636,7 +2638,7 @@ static const bs_test_case_t wlmaker_xwl_surface_test_cases[] = {
+     { true, "create_destroy", test_create_destroy },
+     { true, "nested", test_nested },
+     { true, "transient_then_modal", test_transient_then_modal },
+-    { true, "dissociate_mapped", test_dissociate_mapped },
++    { true, "map_committed", test_map_committed },
+     BS_TEST_CASE_SENTINEL()
+ };
+ 
+@@ -2808,8 +2810,8 @@ void test_transient_then_modal(bs_test_t *test_ptr)
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+-/** A surface dissociated while its window is mapped: Leaves the workspace. */
+-void test_dissociate_mapped(bs_test_t *test_ptr)
++/** Committed before its association: Mapped. Dissociated: Leaves again. */
++void test_map_committed(bs_test_t *test_ptr)
+ {
+     struct wlr_scene *scene_ptr = wlr_scene_create();
+     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, scene_ptr);
+@@ -2830,7 +2832,7 @@ void test_dissociate_mapped(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, workspace_ptr);
+     wlmtk_desktop_add_workspace(desktop_ptr, workspace_ptr);
+ 
+-    wlmaker_server_t server = {};
++    wlmaker_server_t server = { .desktop_ptr = desktop_ptr };
+     wl_signal_init(&server.window_destroyed_event);
+     struct wlr_xwayland_surface surface;
+     fake_init_wlr_xwayland_surface(&surface);
+@@ -2839,10 +2841,23 @@ void test_dissociate_mapped(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, xs_ptr);
+     xs_ptr->window_ptr = wlmtk_test_window_create(NULL);
+     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, xs_ptr->window_ptr);
+-    wlmtk_workspace_map_window(workspace_ptr, xs_ptr->window_ptr);
++    struct wlr_surface wlr_surface = { .current = {
++        .width = 90, .height = 50, .buffer_width = 90, .buffer_height = 50 } };
++    wl_list_init(&wlr_surface.current.subsurfaces_below);
++    wl_list_init(&wlr_surface.current.subsurfaces_above);
++    wl_signal_init(&wlr_surface.events.map);
++    wlmtk_util_connect_listener_signal(
++        &wlr_surface.events.map,
++        &xs_ptr->surface_map_listener,
++        _xwl_surface_handle_surface_map);
++    surface.surface = &wlr_surface;
+     bs_dllist_t *windows_ptr = wlmtk_workspace_get_windows_dllist(
+         workspace_ptr);
++
++    _xwl_surface_map_if_committed(xs_ptr);
+     BS_TEST_VERIFY_EQ(test_ptr, 1, bs_dllist_size(windows_ptr));
++    BS_TEST_VERIFY_EQ(
++        test_ptr, 90, wlmtk_window_get_size(xs_ptr->window_ptr).width);
+ 
+     wl_signal_emit_mutable(&surface.events.dissociate, NULL);
+     BS_TEST_VERIFY_EQ(test_ptr, NULL, xs_ptr->window_ptr);
+-- 
+2.56.1
+

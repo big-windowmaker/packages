@@ -546,6 +546,13 @@
 #         atalho da roda do mouse (os outros agiam por trás do bloqueio); "all"
 #         vale também em [default] e [desktop]; a tecla de bloquear (XF86ScreenSaver) pode ser usada num
 #         atalho
+#   0236  Um dockapp do X11 já desenhado quando o wlmaker o adota fica no
+#         centro do tile (o relógio, que desenha uma vez por minuto, aparecia
+#         meio tile para a direita e para baixo até o minuto seguinte)
+#   0237  Um dockapp que mostra a janela do ícone antes da principal vai para
+#         o tile, sem derrubar a sessão
+#   0238  Uma janela do X11 que se desenha uma vez só não fica mais invisível
+#         quando o desenho chega antes de o wlmaker saber de que janela é
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
@@ -555,7 +562,7 @@
 #         wlmaker
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=29
+pkgrel=30
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -820,6 +827,9 @@ _patches=(
   0233-clip-Moving-by-the-menu-keeps-the-stored-output.patch
   0234-toolkit-Lowers-a-window-and-raises-or-lowers-it.patch
   0235-Function-keys-by-application-and-keymaps-by-keyboard.patch
+  0236-toolkit-A-surface-drawn-already-has-its-size-at-once.patch
+  0237-xwl_surface-Dissociating-unmaps-the-window-first.patch
+  0238-xwl_surface-A-window-drawn-before-its-association-is.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -1059,6 +1069,9 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             '5db221f3767f3f02476a2e0c44581511ffd47d7bcb31d2d03e2476e42cca3a16'
             '06cbb4a6bab4d2d27c6c82aea824cb164876339526d0e7509eb1e883a57ad2a2'
             '4ff4ecd4f2c66a80625d8069692af239174d7c4b4eb07746a6322bd1106f7143'
+            'c0c556aa332972ae8a5bd79060887fa6dca4fa30ef19b4af6c886be7ac09d1f3'
+            'fe10de03303d0a7e86a0583872f19525e11671f626558a1dd87ef9e6e1dbbcdc'
+            '925cbfda0329a3ec09c9e98b814fbaabc42e1ac2bc157f1eeab412fa32bb106c'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5'
