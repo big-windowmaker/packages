@@ -1,0 +1,119 @@
+From b1f89241b71d857845abaf483f8191ff571eb852 Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Fri, 25 Dec 2026 02:40:00 -0300
+Subject: [PATCH] xwl_surface: Dissociating unmaps the window first
+
+A dock-app that maps its icon window before the leader got a window for it,
+that is dissociated when the leader comes. If the icon was drawn by then, the
+window was destroyed while on its workspace: BS_ASSERT, the session ended.
+---
+ src/xwl_surface.c | 58 ++++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 57 insertions(+), 1 deletion(-)
+
+diff --git a/src/xwl_surface.c b/src/xwl_surface.c
+index bb08cd92..b7f67dae 100644
+--- a/src/xwl_surface.c
++++ b/src/xwl_surface.c
+@@ -35,6 +35,7 @@
+ #include <wlr/types/wlr_compositor.h>
+ #include <wlr/types/wlr_cursor.h>
+ #include <wlr/types/wlr_output_layout.h>
++#include <wlr/types/wlr_scene.h>
+ #include <wlr/types/wlr_seat.h>
+ #include <wlr/util/box.h>
+ #include <wlr/util/edges.h>
+@@ -1345,6 +1346,11 @@ void _xwl_surface_handle_dissociate(
+     }
+     if (xwl_surface_ptr->dockapp_leader) return;
+ 
++    // Still mapped, when a dock-app's leader claims an icon window that has
++    // been shown as a window: The window must leave its workspace first.
++    _xwl_surface_handle_surface_unmap(
++        &xwl_surface_ptr->surface_unmap_listener, NULL);
++
+     if (NULL != xwl_surface_ptr->window_ptr) {
+         wlmtk_util_disconnect_listener(
+             &xwl_surface_ptr->window_request_close_listener);
+@@ -1379,7 +1385,6 @@ void _xwl_surface_handle_dissociate(
+     }
+ 
+     if (xwl_surface_ptr->overlay) {
+-        _xwl_surface_overlay_unmap(xwl_surface_ptr);
+         wlmtk_element_t *e_ptr = wlmtk_base_element(&xwl_surface_ptr->base);
+         if (NULL != e_ptr->parent_container_ptr) {
+             wlmtk_container_remove_element(
+@@ -2621,6 +2626,7 @@ void _xwl_surface_place_child(wlmaker_xwl_surface_t *xwl_surface_ptr)
+ static void test_create_destroy(bs_test_t *test_ptr);
+ static void test_nested(bs_test_t *test_ptr);
+ static void test_transient_then_modal(bs_test_t *test_ptr);
++static void test_dissociate_mapped(bs_test_t *test_ptr);
+ 
+ static void fake_init_wlr_xwayland_surface(
+     struct wlr_xwayland_surface* wlr_xwayland_surface_ptr);
+@@ -2630,6 +2636,7 @@ static const bs_test_case_t wlmaker_xwl_surface_test_cases[] = {
+     { true, "create_destroy", test_create_destroy },
+     { true, "nested", test_nested },
+     { true, "transient_then_modal", test_transient_then_modal },
++    { true, "dissociate_mapped", test_dissociate_mapped },
+     BS_TEST_CASE_SENTINEL()
+ };
+ 
+@@ -2800,6 +2807,55 @@ void test_transient_then_modal(bs_test_t *test_ptr)
+     wlmaker_xwl_surface_destroy(parent_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** A surface dissociated while its window is mapped: Leaves the workspace. */
++void test_dissociate_mapped(bs_test_t *test_ptr)
++{
++    struct wlr_scene *scene_ptr = wlr_scene_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, scene_ptr);
++    struct wl_display *display_ptr = wl_display_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, display_ptr);
++    struct wlr_output_layout *layout_ptr = wlr_output_layout_create(
++        display_ptr);
++    struct wlr_output output = { .width = 1024, .height = 768, .scale = 1 };
++    wlmtk_test_wlr_output_init(&output);
++    wlr_output_layout_add(layout_ptr, &output, 0, 0);
++    struct wlmtk_desktop_style desktop_style = {};
++    wlmtk_desktop_t *desktop_ptr = wlmtk_desktop_create(
++        scene_ptr, &desktop_style, layout_ptr);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, desktop_ptr);
++    struct wlmtk_tile_style tile_style = { .size = 64 };
++    wlmtk_workspace_t *workspace_ptr = wlmtk_workspace_create(
++        layout_ptr, "test", &tile_style);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, workspace_ptr);
++    wlmtk_desktop_add_workspace(desktop_ptr, workspace_ptr);
++
++    wlmaker_server_t server = {};
++    wl_signal_init(&server.window_destroyed_event);
++    struct wlr_xwayland_surface surface;
++    fake_init_wlr_xwayland_surface(&surface);
++    wlmaker_xwl_surface_t *xs_ptr = wlmaker_xwl_surface_create(
++        &surface, NULL, &server);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, xs_ptr);
++    xs_ptr->window_ptr = wlmtk_test_window_create(NULL);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, xs_ptr->window_ptr);
++    wlmtk_workspace_map_window(workspace_ptr, xs_ptr->window_ptr);
++    bs_dllist_t *windows_ptr = wlmtk_workspace_get_windows_dllist(
++        workspace_ptr);
++    BS_TEST_VERIFY_EQ(test_ptr, 1, bs_dllist_size(windows_ptr));
++
++    wl_signal_emit_mutable(&surface.events.dissociate, NULL);
++    BS_TEST_VERIFY_EQ(test_ptr, NULL, xs_ptr->window_ptr);
++    BS_TEST_VERIFY_EQ(test_ptr, 0, bs_dllist_size(windows_ptr));
++
++    wlmaker_xwl_surface_destroy(xs_ptr);
++    wlmtk_desktop_remove_workspace(desktop_ptr, workspace_ptr);
++    wlmtk_workspace_destroy(workspace_ptr);
++    wlmtk_desktop_destroy(desktop_ptr);
++    wl_display_destroy(display_ptr);
++    wlr_scene_node_destroy(&scene_ptr->tree.node);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** Fake-initializes the `wlr_xwayland_surface_ptr`. */
+ void fake_init_wlr_xwayland_surface(
+-- 
+2.56.1
+

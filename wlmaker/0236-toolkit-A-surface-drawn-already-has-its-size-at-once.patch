@@ -1,0 +1,73 @@
+From f0158fd207adacb48de5269de98018ecdd3ef921 Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Fri, 25 Dec 2026 02:40:00 -0300
+Subject: [PATCH] toolkit: A surface drawn already has its size at once
+
+XWayland associates an X11 window with its wlr_surface over another socket
+than the one its commits come from: The surface may have its buffer by then.
+wlmtk_surface_t took its size with the next commit only. A dock-app that
+draws once a minute (big-wm-clock-calendar) was centered on its tile as if
+it had no size: Half a tile too far right and down, until the next minute.
+
+- The size is read when the wlmtk_surface_t is created.
+- Adopting an icon window drawn already does what a commit does. That tells
+  the X11 client where its tile is, too.
+---
+ src/icon_manager.c    |  9 ++++-----
+ src/toolkit/surface.c | 13 +++++++++++++
+ 2 files changed, 17 insertions(+), 5 deletions(-)
+
+diff --git a/src/icon_manager.c b/src/icon_manager.c
+index d06bbbbc..21075228 100644
+--- a/src/icon_manager.c
++++ b/src/icon_manager.c
+@@ -1736,11 +1736,10 @@ wlmaker_toplevel_icon_t *wlmaker_icon_manager_adopt_xwayland_surface(
+         &toplevel_icon_ptr->wlr_surface_ptr->events.destroy,
+         &toplevel_icon_ptr->surface_destroy_listener,
+         handle_surface_destroy);
+-    if (NULL != toplevel_icon_ptr->wlr_surface_ptr->buffer) {
+-        wlmtk_tile_set_content(
+-            &toplevel_icon_ptr->super_tile,
+-            wlmtk_surface_element(toplevel_icon_ptr->content_surface_ptr));
+-    }
++    // Drawn already: As for a commit, which may not come for a while.
++    handle_surface_commit(
++        &toplevel_icon_ptr->surface_commit_listener,
++        toplevel_icon_ptr->wlr_surface_ptr);
+     return toplevel_icon_ptr;
+ #else  // defined(WLMAKER_HAVE_XWAYLAND)
+     (void)icon_manager_ptr;
+diff --git a/src/toolkit/surface.c b/src/toolkit/surface.c
+index baa0ba5b..1c5628df 100644
+--- a/src/toolkit/surface.c
++++ b/src/toolkit/surface.c
+@@ -372,6 +372,11 @@ bool _wlmtk_surface_init(
+             &surface_ptr->surface_unmap_listener,
+             _wlmtk_surface_handle_surface_unmap);
+         surface_ptr->wlr_surface_ptr->data = surface_ptr;
++
++        // XWayland associates a window with a surface that may have been
++        // drawn already: The next commit can be a long time away.
++        surface_ptr->committed_width = wlr_surface_ptr->current.width;
++        surface_ptr->committed_height = wlr_surface_ptr->current.height;
+     }
+ 
+     return true;
+@@ -1163,6 +1168,14 @@ void test_dimensions(bs_test_t *test_ptr)
+         wlmtk_element_get_dimensions_box(wlmtk_surface_element(s)));
+ 
+     wlmtk_surface_destroy(s);
++
++    // The wlr_surface has its size already, and may not commit again.
++    s = wlmtk_surface_create(&wlr_surface, NULL);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, s);
++    WLMTK_TEST_VERIFY_WLRBOX_EQ(
++        test_ptr, 0, 0, 640, 480,
++        wlmtk_element_get_dimensions_box(wlmtk_surface_element(s)));
++    wlmtk_surface_destroy(s);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+-- 
+2.56.1
+
