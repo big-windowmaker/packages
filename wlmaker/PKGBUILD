@@ -553,6 +553,9 @@
 #         o tile, sem derrubar a sessão
 #   0238  Uma janela do X11 que se desenha uma vez só não fica mais invisível
 #         quando o desenho chega antes de o wlmaker saber de que janela é
+#   0239  Um monitor que volta usa o modo que ele mesmo anuncia: com o CVT
+#         calculado, 3440x1440 a 85 Hz passava do limite do HDMI 2.0 e o
+#         monitor ficava apagado até a próxima sessão
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
@@ -562,7 +565,7 @@
 #         wlmaker
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=30
+pkgrel=31
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -830,6 +833,7 @@ _patches=(
   0236-toolkit-A-surface-drawn-already-has-its-size-at-once.patch
   0237-xwl_surface-Dissociating-unmaps-the-window-first.patch
   0238-xwl_surface-A-window-drawn-before-its-association-is.patch
+  0239-backend-A-configured-mode-uses-the-output-s-own-timi.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -1072,6 +1076,7 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             'c0c556aa332972ae8a5bd79060887fa6dca4fa30ef19b4af6c886be7ac09d1f3'
             'fe10de03303d0a7e86a0583872f19525e11671f626558a1dd87ef9e6e1dbbcdc'
             '925cbfda0329a3ec09c9e98b814fbaabc42e1ac2bc157f1eeab412fa32bb106c'
+            'fd30044ee452a8114fafe15c834d8ec54bbe1aa98df0285682b2ffeaa478f7a7'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5'
