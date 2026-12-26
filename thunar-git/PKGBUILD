@@ -1,4 +1,6 @@
-# Maintainer: Big WindowMaker <https://github.com/big-windowmaker>
+# Maintainer: Rafael Ruscher <rruscher@gmail.com>
+# Maintainer: Barnabé Di Kartola <barnabedikartola@gmail.com>
+# Big WindowMaker: https://github.com/big-windowmaker
 # Based on the AUR thunar-git PKGBUILD (twa022; contributors Alad Wenter,
 # Limao Luo, Evangelos Foutras, Andrew Simmons), pinned to one commit of the
 # master branch so the build is reproducible; update _commit to move on.
@@ -6,8 +8,8 @@
 _pkgname=thunar
 pkgname=thunar-git
 _commit=fe0938a20e7774ef4f04c61bfc00aae4f01645d2
-pkgver=4.21.9+r21+gfe0938a2
-pkgrel=1
+pkgver=4.21.9+r21+gfe0938a20
+pkgrel=2
 pkgdesc='File manager for Xfce (master branch, pinned commit)'
 arch=('x86_64')
 license=('GPL-2.0-or-later')
@@ -31,7 +33,9 @@ sha256sums=('41ba9d201f30449827ebb325045d4f55a24e002e1ba9d7f62097bd29abd027a8')
 
 pkgver() {
   cd "${_pkgname}"
-  git describe --long --tags --match "${_pkgname}-*" | sed -r "s:^${_pkgname}.::;s/-([0-9]+)-/+r\1+/;s/-/+/g"
+  # --abbrev fixo: o tamanho padrão cresce com o repositório e o pacote saía
+  # com outra versão que a declarada acima.
+  git describe --long --tags --abbrev=9 --match "${_pkgname}-*" | sed -r "s:^${_pkgname}.::;s/-([0-9]+)-/+r\1+/;s/-/+/g"
 }
 
 build() {
