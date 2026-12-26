@@ -1,11 +1,13 @@
-# Maintainer: Big WindowMaker <https://github.com/big-windowmaker>
+# Maintainer: Rafael Ruscher <rruscher@gmail.com>
+# Maintainer: Barnabé Di Kartola <barnabedikartola@gmail.com>
+# Big WindowMaker: https://github.com/big-windowmaker
 # Based on the Arch Linux libxfce4ui PKGBUILD (Evangelos Foutras, Robin Candau,
 # Xavier Devlamynck). 4.21 development series: thunar-git needs >= 4.21.8.
 # Same soname (libxfce4ui-2.so.0) as the 4.20 it replaces.
 
 pkgname=libxfce4ui
 pkgver=4.21.9
-pkgrel=1
+pkgrel=2
 pkgdesc="Widgets library for the Xfce desktop environment (4.21 series, for thunar-git)"
 arch=('x86_64')
 url="https://docs.xfce.org/xfce/libxfce4ui/start"
