@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Fri, 25 Dec 2026 23:45:00 -0300
+Subject: [PATCH] xdg_toplevel: The last size requested is sent
+
+A size requested before the client had answered the one before was dropped. A
+window out of view (scrolling layout) or covered does not draw, hence does not
+answer: It kept the size from before the dock had unfolded. The limit is for
+interactive resizing: It applies only then, and the latest size is kept.
+---
+ src/xdg_toplevel.c |   38 +++++++++++++++++++++++++++++++-------
+ 1 file changed, 31 insertions(+), 7 deletions(-)
+
+diff --git a/src/xdg_toplevel.c b/src/xdg_toplevel.c
+--- a/src/xdg_toplevel.c
++++ b/src/xdg_toplevel.c
+@@ -570,7 +570,12 @@
+             wxt_ptr->pending.fullscreen);
+     }
+ 
+-    if (wxt_ptr->pending.properties & WXT_PROP_SIZE) {
++    // While the user resizes, one size at a time: The latest goes out when the
++    // client has caught up.
++    const bool hold_size =
++        0 != wlmtk_window_get_resize_edges(wxt_ptr->window_ptr) &&
++        wxt_ptr->set_size_serial > wxt_ptr->committed_serial;
++    if (wxt_ptr->pending.properties & WXT_PROP_SIZE && !hold_size) {
+         wxt_ptr->set_size_serial = wxt_ptr->_set_size(
+             wxt_ptr->wlr_xdg_toplevel_ptr,
+             wxt_ptr->pending.width,
+@@ -582,7 +587,7 @@
+             wxt_ptr->wlr_xdg_toplevel_ptr,
+             wxt_ptr->pending.activated);
+     }
+-    wxt_ptr->pending.properties = 0;
++    wxt_ptr->pending.properties &= hold_size ? WXT_PROP_SIZE : 0;
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -977,14 +982,13 @@
+         if (wxt_ptr->forced_frame) _wlmaker_xdg_toplevel_send_tiled(wxt_ptr);
+     }
+ 
++    wxt_ptr->committed_serial = wlr_xdg_surface_ptr->current.configure_serial;
+     if (0 != wxt_ptr->pending.properties) {
+         _wlmaker_xdg_toplevel_flush_properties(wxt_ptr);
+     } else if (wlr_xdg_surface_ptr->initial_commit) {
+         wlr_xdg_surface_schedule_configure(wlr_xdg_surface_ptr);
+     }
+ 
+-    wxt_ptr->committed_serial =
+-        wxt_ptr->wlr_xdg_toplevel_ptr->base->current.configure_serial;
+     _wlmaker_xdg_toplevel_try_map(wxt_ptr);
+ 
+     if (wxt_ptr->wlr_xdg_toplevel_ptr->current.fullscreen !=
+@@ -1049,9 +1053,6 @@
+         window_request_size_listener);
+     const struct wlr_box *box_ptr = data_ptr;
+ 
+-    // Ignore the request, if commits have not caught up yet.
+-    if (wxt_ptr->set_size_serial > wxt_ptr->committed_serial) return;
+-
+     wxt_ptr->pending.width = box_ptr->width;
+     wxt_ptr->pending.height = box_ptr->height;
+     wxt_ptr->pending.properties |= WXT_PROP_SIZE;
+@@ -1555,6 +1556,29 @@
+     BS_TEST_VERIFY_EQ(test_ptr, 10, td_ptr->set_size_width);
+     BS_TEST_VERIFY_EQ(test_ptr, 20, td_ptr->set_size_height);
+ 
++    // The client has not caught up yet, eg. it is out of view and does not
++    // draw. The next size is sent nonetheless.
++    wxt_ptr->set_size_serial = 5;
++    b.height = 30;
++    wl_signal_emit(
++        &wlmtk_window_events(wxt_ptr->window_ptr)->request_size, &b);
++    BS_TEST_VERIFY_EQ(test_ptr, 2, td_ptr->set_size_calls);
++    BS_TEST_VERIFY_EQ(test_ptr, 30, td_ptr->set_size_height);
++
++    // While resizing, it waits for the client: The latest is sent then.
++    wlmtk_window_set_resize_edges(wxt_ptr->window_ptr, WLR_EDGE_BOTTOM);
++    wxt_ptr->set_size_serial = 6;
++    for (b.height = 40; b.height < 43; ++b.height) {
++        wl_signal_emit(
++            &wlmtk_window_events(wxt_ptr->window_ptr)->request_size, &b);
++    }
++    wl_signal_emit(&td_ptr->wlr_surface.events.commit, NULL);
++    BS_TEST_VERIFY_EQ(test_ptr, 2, td_ptr->set_size_calls);
++    td_ptr->wlr_xdg_surface.current.configure_serial = 6;
++    wl_signal_emit(&td_ptr->wlr_surface.events.commit, NULL);
++    BS_TEST_VERIFY_EQ(test_ptr, 3, td_ptr->set_size_calls);
++    BS_TEST_VERIFY_EQ(test_ptr, 42, td_ptr->set_size_height);
++
+     wlmaker_xdg_toplevel_destroy(wxt_ptr);
+ }
+ 

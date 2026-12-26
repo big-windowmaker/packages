@@ -558,6 +558,11 @@
 #         monitor ficava apagado até a próxima sessão
 #   0240  O dock com abas em cada monitor mostra só as janelas daquele monitor:
 #         o wlmaker passa a dizer em que saída cada janela está
+#   0241  Nenhuma janela fica atrás do dock com abas nem de outro painel:
+#         a livre sobe ou encolhe quando ele aparece, se desdobra ou quando
+#         ela cresce, e a organizada fica no tamanho que recebeu
+#   0242  Uma janela fora da vista na Rolagem, ou encoberta, recebe o último
+#         tamanho pedido (ficava com o de antes de o dock se desdobrar)
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
@@ -567,7 +572,7 @@
 #         wlmaker
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=32
+pkgrel=33
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -837,6 +842,8 @@ _patches=(
   0238-xwl_surface-A-window-drawn-before-its-association-is.patch
   0239-backend-A-configured-mode-uses-the-output-s-own-timi.patch
   0240-toplevel_tracker-Tells-which-output-each-window-is-on.patch
+  0241-toolkit-Windows-stay-clear-of-panels-and-docks.patch
+  0242-xdg_toplevel-The-last-size-requested-is-sent.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -1081,6 +1088,8 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             '925cbfda0329a3ec09c9e98b814fbaabc42e1ac2bc157f1eeab412fa32bb106c'
             'fd30044ee452a8114fafe15c834d8ec54bbe1aa98df0285682b2ffeaa478f7a7'
             '0f4f33a600fe2ec1000c0fb3a0086561ba1adee2eb0741c528bd0d3b666a6516'
+            '664e53e0fba807abef7065c52c5609f7436d60baa8b91f8dfe05fbbe8d9b21aa'
+            'b5b09ab20f63b2624fe7b8026fec3b6c09997de573abd8fc2a8c30513263fd79'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5'
