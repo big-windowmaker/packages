@@ -12,14 +12,19 @@
   <a href="https://github.com/big-windowmaker/packages/actions/workflows/build.yml"><img src="https://github.com/big-windowmaker/packages/actions/workflows/build.yml/badge.svg" alt="build"></a>
   <img src="https://img.shields.io/badge/receitas-16-2d85c6" alt="16 receitas">
   <img src="https://img.shields.io/badge/pacotes-49-2d85c6" alt="49 pacotes">
+  <img src="https://img.shields.io/badge/windowmaker-0.96.0.r130--30-2d85c6" alt="windowmaker 0.96.0.r130-30">
+  <img src="https://img.shields.io/badge/arch-x86__64-555" alt="x86_64">
   <img src="https://img.shields.io/badge/PKGBUILDs-0BSD-blue" alt="Licença 0BSD">
 </p>
 
 <p align="center">
+  <a href="#capturas-de-tela">Capturas</a> ·
+  <a href="#dados-técnicos">Dados técnicos</a> ·
+  <a href="#instalar">Instalar</a> ·
+  <a href="#solução-de-problemas">Problemas</a> ·
   <a href="#pacotes">Pacotes</a> ·
   <a href="#dependências-entre-as-receitas">Dependências</a> ·
   <a href="#como-o-ci-publica-os-pacotes">CI e artefatos</a> ·
-  <a href="#instalar-os-pacotes">Instalar</a> ·
   <a href="#compilar">Compilar</a> ·
   <a href="#atualizar-um-pacote">Atualizar</a> ·
   <a href="#observações-por-pacote">Observações</a> ·
@@ -29,14 +34,51 @@
   <a href="#in-english">English</a>
 </p>
 
-PKGBUILDs dos pacotes próprios da distribuição **Big WindowMaker** (baseada em
-BigLinux/BigCommunity/Manjaro). Cada diretório da raiz é um `pkgbase`, com o
-`PKGBUILD`, a `.SRCINFO` gerada por `makepkg --printsrcinfo` e, quando houver,
-os patches. Todo push em `main` compila os pacotes alterados num contêiner
-Manjaro limpo, roda `check()`, instala os pacotes e passa o `namcap`; os
-pacotes ficam disponíveis como artefatos por 30 dias e são usados pelo
-[build-iso](https://github.com/big-windowmaker/build-iso) e pelos testes de
+<p align="center">
+  <img src="https://raw.githubusercontent.com/big-windowmaker/big-wm/7d7f879e62e191226ecda06997a68d4f6b91010c/docs/screenshots/rc1/x11-menu.png" width="100%" alt="Sessão X11 do Big WindowMaker: menu raiz aberto, terminal com o fastfetch, o Dock com os dockapps à direita, o Clip à esquerda e o Dock com Abas embaixo">
+  <br><sub>O <code>windowmaker</code> deste repositório na sessão X11, com os dockapps do <code>big-dockapps</code>.</sub>
+</p>
+
+## O que é
+
+Este repositório guarda as receitas que transformam o Window Maker num desktop
+completo: o gerenciador de janelas do X11, o compositor do Wayland, a tela de
+login, os dockapps, os temas e o gerenciador de arquivos do **Big
+WindowMaker** (baseado em BigLinux/BigCommunity/Manjaro).
+
+Cada diretório da raiz é um `pkgbase`, com o `PKGBUILD`, a `.SRCINFO` gerada
+por `makepkg --printsrcinfo` e, quando houver, os patches. Todo push em `main`
+compila os pacotes alterados num contêiner Manjaro limpo, roda o `check()`,
+instala os pacotes e passa o `namcap`. O resultado vai para o repositório
+assinado [`[big-wm]`](https://github.com/big-windowmaker/repo), para a
+[ISO](https://github.com/big-windowmaker/build-iso) e para os testes de
 integração do [big-wm](https://github.com/big-windowmaker/big-wm).
+
+### Novidades desta revisão
+
+| Pacote | Versão | O que mudou |
+|---|---|---|
+| `windowmaker` | `1:0.96.0.r130.g558e67f-30` | Depende da versão exata das bibliotecas de imagem (`libjxl.so`, `libtiff.so`, `libwebp.so`...). Se uma delas mudar, o pacman recusa a atualização em vez de deixar o computador sem tela de login. |
+| `thunar-git` | `4.21.9+r21+gfe0938a20-2` | A versão da receita volta a ser igual à do pacote publicado. |
+| `labwc`, `libxfce4ui` | `0.20.3-2.2`, `4.21.9-2` | Mantenedores identificados na receita, como nas outras. |
+
+## Capturas de tela
+
+<table>
+  <tr>
+    <td width="50%"><img src="https://raw.githubusercontent.com/big-windowmaker/big-wm/7d7f879e62e191226ecda06997a68d4f6b91010c/docs/screenshots/rc1/wayland-area-de-trabalho.png" alt="Sessão Wayland com o wlmaker: menu raiz, terminal com o fastfetch, Dock e Clip com os mesmos dockapps do X11"><br><sub><b>Wayland</b>: <code>wlmaker</code></sub></td>
+    <td width="50%"><img src="https://raw.githubusercontent.com/big-windowmaker/big-wm/7d7f879e62e191226ecda06997a68d4f6b91010c/docs/screenshots/rc1/x11-tema-escuro.png" alt="Modo escuro na sessão X11: terminal e gerenciador de arquivos com o tema OneStepBack-Dark"><br><sub><b>Modo escuro</b>: <code>onestepback-gtk-theme</code> e <code>thunar-git</code></sub></td>
+  </tr>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/big-windowmaker/big-wm/7d7f879e62e191226ecda06997a68d4f6b91010c/docs/screenshots/rc1/x11-mosaico.png" alt="Mosaico automático: um terminal ao lado de duas janelas do gerenciador de arquivos"><br><sub><b>Mosaico automático</b>: <code>wmake-zones</code></sub></td>
+    <td><img src="https://raw.githubusercontent.com/big-windowmaker/big-wm/7d7f879e62e191226ecda06997a68d4f6b91010c/docs/screenshots/rc1/instalado-login.png" alt="Tela de login com o usuário, a sessão Big WindowMaker (X11) e os botões Ajuda, Recomeçar e Entrar"><br><sub><b>Tela de login</b>: <code>wdm</code></sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/big-windowmaker/big-wm/7d7f879e62e191226ecda06997a68d4f6b91010c/docs/screenshots/toolkits.png" width="100%" alt="GTK 2, GTK 3, GTK 4, libadwaita, Qt 5 e Qt 6 com a mesma aparência OpenStep"><br>
+  <sub><b>Um visual só</b> em GTK 2/3/4, libadwaita e Qt 5/6: <code>onestepback-gtk-theme</code> e <code>qtstep-kvantum</code></sub>
+</p>
 
 <p align="center">
   <img src="docs/screenshots/dockapps.png" alt="Dezesseis dockapps do big-dockapps lado a lado: wmclock, wmcpuload, wmmemload, wmnet, wmcube, wmglobe, wmmoonclock, wmtime, wmeyes, wmmon, wmtz, pclock, wmclockmon, wmcalc, wmpager e wmsun"><br>
@@ -45,14 +87,197 @@ integração do [big-wm](https://github.com/big-windowmaker/big-wm).
   pclock, wmclockmon, wmcalc, wmpager e wmsun (Xvfb, 14/11/2026).</sub>
 </p>
 
+## Dados técnicos
+
+| | |
+|---|---|
+| **Arquitetura** | `x86_64` (temas, chaveiro e `biglinux-livecd` são `any`) |
+| **Sistemas** | BigLinux e BigCommunity, sobre o Manjaro; o CI compila e instala num contêiner Manjaro limpo |
+| **Conteúdo** | 16 receitas, 49 pacotes |
+| **X11** | Window Maker `0.96.0.r130` (`558e67f`) + 40 patches |
+| **Wayland** | wlmaker `0.8.r96` (`5576886`) + 228 patches e 4 do `libbase`, sobre o `wlroots0.20` |
+| **Tela de login** | wdm `1.28` (`wdm.service`), com sessões X11 e Wayland |
+| **Dockapps** | 33 no `big-dockapps`, mais o `wmpulsemixer` e os do `wmake-zones` |
+| **Opções do Window Maker** | Pango, XRandR, Xinerama, XRes, `modelock`, `wmreplace`, `usermenu`; imagens GIF, JPEG, PNG, TIFF, WebP e JPEG XL |
+| **Bibliotecas do Window Maker** | `libwraster.so.6`, `libWINGs.so.3`, `libWUtil.so.5`, `libWMaker.so.1` |
+| **Assinatura** | OpenPGP `2F36 D64F 633B BA80 052F  4893 4AF5 FC29 61C2 E4AF` |
+| **Licença** | receitas em 0BSD; cada programa mantém a do seu projeto |
+
+## Instalar
+
+### Jeito 1: pela ISO
+
+Para um computador sem sistema ou para testar sem instalar. A
+[ISO](https://github.com/big-windowmaker/build-iso/releases) já traz tudo
+instalado e o repositório ativado. Siga o
+[guia de instalação](https://github.com/big-windowmaker#-baixar-a-iso).
+
+### Jeito 2: pelo repositório assinado, num BigLinux ou BigCommunity
+
+**1. Confie na chave.** A impressão digital mostrada pelo `gpg` precisa ser
+`2F36 D64F 633B BA80 052F  4893 4AF5 FC29 61C2 E4AF`; se for outra, pare aqui.
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/big-windowmaker/repo/main/keys/big-wm.asc
+gpg --show-keys big-wm.asc
+sudo pacman-key --add big-wm.asc
+sudo pacman-key --lsign-key 2F36D64F633BBA80052F48934AF5FC2961C2E4AF
+```
+
+**2. Ative o repositório.** Abra o arquivo com `sudo nano /etc/pacman.conf` e
+cole este bloco **antes** do primeiro repositório (`[biglinux-priority]` no
+BigLinux, ou `[core]`). A ordem importa: quando dois repositórios têm o mesmo
+pacote, o pacman usa o primeiro.
+
+```ini
+[big-wm]
+SigLevel = Required
+Server = https://github.com/big-windowmaker/repo/releases/download/$arch
+```
+
+Se houver uma linha `IgnorePkg = windowmaker`, apague-a.
+
+**3. Atualize e instale o desktop.**
+
+```sh
+sudo pacman -Syu big-wm-keyring big-wm-session big-wm-wayland big-wm-welcome big-recovery
+```
+
+O `big-wm-session` traz a sessão X11 e o `big-wm-wayland`, a Wayland
+(experimental). O `big-recovery` é opcional: acrescenta à tela de login a
+sessão "Recuperação do sistema".
+
+**4. (Opcional) Use a tela de login do Big WindowMaker.** Sem este passo, a sua
+tela de login atual continua valendo.
+
+```sh
+sudo pacman -S wdm
+sudo systemctl enable --force wdm.service   # passa a valer no próximo início
+```
+
+Para voltar à anterior, por exemplo o LightDM:
+`sudo systemctl enable --force lightdm.service`.
+
+**5. Reinicie e entre.** Na tela de login, escolha **Big WindowMaker** (X11) ou
+**Big WindowMaker (Wayland)**. No `wdm`, a tecla <kbd>F2</kbd> troca a sessão.
+
+**6. Confira.** O primeiro comando mostra a versão instalada; o segundo não
+deve mostrar nada:
+
+```sh
+pacman -Q windowmaker
+ldd /usr/bin/wmaker | grep 'not found'
+```
+
+### Jeito 3: compilando
+
+Como usuário comum, nunca como root:
+
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://github.com/big-windowmaker/packages
+cd packages/windowmaker        # ou wmake-zones, wlmaker, big-dockapps...
+makepkg -si                    # baixa as dependências, compila, testa e instala
+```
+
+Para compilar vários, siga a ordem de
+[Dependências entre as receitas](#dependências-entre-as-receitas). As sessões,
+os temas e as ferramentas vêm do
+[big-wm](https://github.com/big-windowmaker/big-wm).
+
+Também dá para baixar o que o CI compilou no `main` nos últimos 30 dias
+(*Actions* → *build* → *Artifacts*) e instalar com
+`sudo pacman -U arquivo.pkg.tar.zst`.
+
+### Primeiros passos
+
+- **Menu principal**: clique direito na área de trabalho, ou <kbd>F12</kbd>.
+- **Buscar aplicativos**: <kbd>Alt</kbd>+<kbd>Espaço</kbd>.
+- **Terminal**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd>.
+- **Área de transferência**: <kbd>Super</kbd>+<kbd>V</kbd>.
+- **Dockapps**: Configurações > Dockapps, no menu principal.
+
+A lista completa está nos
+[atalhos do big-wm](https://github.com/big-windowmaker/big-wm#-atalhos-de-teclado).
+
+### Atualizar e voltar atrás
+
+```sh
+sudo pacman -Syu               # atualiza tudo, inclusive o Big WindowMaker
+ls /var/cache/pacman/pkg/windowmaker-*   # versões anteriores ainda guardadas
+sudo pacman -U /var/cache/pacman/pkg/ARQUIVO.pkg.tar.zst
+```
+
+### Solução de problemas
+
+<details>
+<summary><b>Tela preta, ou a tela de login não aparece</b></summary>
+<br>
+
+1. Aperte <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F2</kbd> e entre com o seu
+   usuário e senha.
+2. Veja se falta alguma biblioteca:
+
+   ```sh
+   ldd /usr/bin/wdmLogin /usr/bin/wmaker | grep 'not found'
+   ```
+
+3. Se aparecer algo (por exemplo `libjxl.so.0.12 => not found`), o Window
+   Maker instalado foi compilado para uma biblioteca que já foi trocada.
+   Atualize e reinstale:
+
+   ```sh
+   sudo pacman -Syu windowmaker wdm
+   ```
+
+4. Ligue a tela de login de novo:
+
+   ```sh
+   sudo systemctl reset-failed wdm
+   sudo systemctl restart wdm
+   ```
+
+5. Se não resolver, abra uma
+   [issue](https://github.com/big-windowmaker/packages/issues) com a saída de
+   `journalctl -b -u wdm --no-pager`.
+
+Do `windowmaker` `-30` em diante, o pacman não deixa mais essa troca acontecer
+com as bibliotecas de imagem.
+
+</details>
+
+<details>
+<summary><b>O pacman recusa a atualização por causa do <code>windowmaker</code></b></summary>
+<br>
+
+Uma mensagem dizendo que instalar a `libjxl` (ou outra biblioteca de imagem)
+quebra uma dependência do `windowmaker` é a proteção funcionando: a
+distribuição trocou a biblioteca e o Window Maker ainda não foi recompilado.
+Nada foi alterado no seu sistema. Espere o pacote novo e tente de novo; se
+passar de um dia, avise nas
+[issues](https://github.com/big-windowmaker/packages/issues). Não force com
+`-Rdd` ou `-Sdd`: é isso que leva à tela preta.
+
+</details>
+
+<details>
+<summary><b>Erro de assinatura ou chave desconhecida</b></summary>
+<br>
+
+Repita o passo 1 do [Jeito 2](#jeito-2-pelo-repositório-assinado-num-biglinux-ou-bigcommunity)
+e reinstale o chaveiro com `sudo pacman -Sy big-wm-keyring`. Não desligue a
+conferência com `SigLevel = Never`.
+
+</details>
+
 ## Pacotes
 
 Versões lidas das `.SRCINFO` desta revisão (`pkgver-pkgrel`).
 
 | Diretório | Pacotes gerados | Versão | O que traz | Origem e patches |
 |---|---|---|---|---|
-| [`windowmaker/`](windowmaker/PKGBUILD) | `windowmaker` | `1:0.96.0.r130.g558e67f-29` | O Window Maker da sessão X11, com Pango, XRes, JPEG XL e catálogos pt_BR completos. Substitui o `extra/windowmaker` 0.96.0. Usa `epoch=1` porque, sem ela, o `vercmp` põe `0.96.0.r130` antes de `0.96.0`. | `master` do [window-maker/wmaker](https://github.com/window-maker/wmaker) no commit `558e67f`; **40 patches** (31 da branch `big-wm/missao-2026-11` do [fork](https://github.com/big-windowmaker/wmaker), o 0032, para o `check()` com o automake novo, o 0033, do balão dos ícones de aplicativo, o 0034, do `wmcliphist` depois de reiniciar, o 0035, do balão dos programas GTK 4 em Python, o 0036, do papel de parede depois de reiniciar, o 0037, do balão sobre o menu de um dockapp, o 0038, do papel de parede no primeiro login, o 0039, das teclas que executam comandos, e o 0040, dos avisos do compilador): Dock no monitor escolhido e sempre visível, dockapps acoplados que iniciam com a sessão e se arrastam, `_NET_WORKAREA` pelos struts, dicas do Motif depois do mapeamento, Info Panel do Big WindowMaker, fundo redesenhado quando um monitor entra ou sai (0030), moldura de janela sem decoração (0031), balão dos ícones de aplicativo com o texto inteiro (0033), dockapp que é o próprio ícone de volta ao Dock depois de reiniciar (0034), líder de grupo com `WM_CLASS` vazio com a classe do programa (0035), papel de parede mantido ao reiniciar o Window Maker (0036), balão que some quando um dockapp abre o próprio menu (0037), papel de parede gravado antes de o `wmsetbg` sair (0038), `CommandKeys`: teclas multimídia e do Sun Type 6 que executam comandos, com repetição opcional (0039), compilação sem nenhum aviso, com a gravidade desconhecida de uma janela e o `FindImage()` corrigidos (0040). |
-| [`wlmaker/`](wlmaker/PKGBUILD) | `wlmaker` | `1:0.8.r96.g5576886-30` | O compositor Wayland da sessão Wayland, com `wlmdock`, Clip, dockapps nativos (`wlmclock`, `wlmmixer`, `wlmeyes`...) e XWayland. | `main` (0.9 em desenvolvimento) do [phkaeser/wlmaker](https://github.com/phkaeser/wlmaker) no commit `5576886` (16/11/2026, com ext-workspace-v1 e a refatoração do layout do toolkit), contra `wlroots0.20`; **228 patches** das branches `big-wm/*` do [fork](https://github.com/big-windowmaker/wlmaker) e 4 do `libbase`: protocolos (xdg-activation, decoração KDE, presentation-time, idle-notify, gamma, virtual keyboard/pointer, pointer constraints na 0149...), zonas do `wmake-zones` (0104-0121), dockapps do X11 no Dock e no Clip (0122-0131), Alt+Tab, menus e popups no lugar (0147), tela cheia pedida antes de mapear e o XWayland com saída primária (0150, 0151, 0154), XWayland sem travar quando a superfície some e com o ponteiro preso ao clique até soltar (0155, 0156), painéis que mudam de monitor quando um monitor é desligado (0157), grab implícito do ponteiro também no Wayland, para arrastes e notificações não interromperem o clique (0158), prevenção de roubo de foco por pedidos de ativação sem entrada do usuário (0159), o limite de arquivos abertos elevado, para o XWayland voltar depois de cair numa sessão carregada (0160), SIGCHLD e SIGHUP bloqueados em todas as threads (0163) e programas do Autostart entregues ao monitor de subprocessos, sem zumbis nem saída travada (0164), SIGTERM encerrando como o Sair (0165), jogo em tela cheia do XWayland que não volta preto ao ser restaurado (0166), Dock e lançadores do Clip sem laço de configure e no monitor do Clip (0167) e erros de protocolo no log, com um log para o Dock e outro para o Clip (0168, 0169), e a faixa de layouts e as zonas desenhadas onde o ponteiro acerta, também no monitor do Clip (0170), e o F12 e o clique direito sempre abrindo o menu raiz, mesmo deixado aberto em outra área de trabalho ou atrás das janelas (0171), o menu de aplicativos do `wlmtool` sem esvaziar por causa de um `.desktop` quebrado (0172), Dock e Clip de volta ao monitor principal quando ele volta (0173), o Clip em grade como o do Window Maker: dockapps e lançadores lado a lado, acima, abaixo e na diagonal, cada um na sua célula, que persiste (0174-0179), o fim de um arraste devolvendo o ponteiro preso ao painel (0180), soltar na coluna do Clip abaixo dos ícones põe o ícone no fim da coluna (0181), a Rolagem, a memória por modo e o Ctrl+Alt do wmake-zones 0.5 (0182-0184), soltar numa célula ocupada do Clip insere ali e empurra os ícones de baixo, ou recusa e devolve o ícone quando não há espaço (0185, 0186), o tempo do bloqueio pelo `idle.conf` da aba Inatividade e a contagem recomeçada ao fim de um vídeo ou jogo, em vez de bloquear na hora (0187), a sessão que não cai quando um monitor volta com a tela bloqueada (0188), nem ao abrir um diálogo do GParted que vira modal depois de transitório (0189), o jogo aberto pelo Big Picture da Steam na frente dele, com a janela em tela cheia acima das outras só enquanto ativa (0190), a Rolagem contínua, com áreas de trabalho dinâmicas, visão geral, gestos, abas de coluna e os monitores numa faixa só (0191-0210), nenhum clique perdido ao voltar de outra área ou restaurar uma janela (0211), a forma dos dockapps do X11 com o tile em volta, em todos os retângulos dela (0212, 0218), o submenu gerado de novo a cada abertura, para o menu Recentes (0213), o foco que não muda de monitor quando uma janela fecha no outro nem ativa janela por trás da tela de bloqueio, e o Mosaico que reorganiza ao mover uma janela de área (0214), a visão geral, a Rolagem e as áreas dinâmicas sem ponteiros soltos (0215), o `status --json` do zones válido com títulos que não são UTF-8 (0216), o cabeçalho do `overview.h` (0217), o foco que fica no monitor em uso quando uma janela abre no outro (0219), a janela mandada para uma área de outro monitor indo junto, também pela regra com monitor (0220, 0221), as regras de janela em todas as áreas da Rolagem, cada uma com o mosaico e o layout da sua área (0222, 0223), o menu raiz que não derruba a sessão quando o tema muda (0224), a tela de bloqueio que recebe os cliques mesmo com um menu aberto (0225), o menu de clique direito fechado ao bloquear a tela (0226), o "Restaurar lançadores padrão" que mantém os do usuário (0227, 0232), o Clip e o Dock arrastados com tudo o que têm para qualquer lugar e monitor (0228, 0229, 0233), o "Auto raise & lower" que abaixa de novo e não cancela arrastes (0230), a posição deles publicada para a bandeja (0231), Subir e Abaixar a janela pelo teclado (0234), as teclas de função por aplicativo (`AppKey`), a repetição de atalhos, o layout por teclado, a cedilha nos programas do Chromium e só volume, brilho e bloqueio com a tela bloqueada (0235), o dockapp do X11 centrado no tile mesmo quando já chega desenhado (0236) e sem derrubar a sessão quando mostra o ícone antes da janela principal (0237), a janela do X11 que se desenha uma vez só sempre visível (0238), plists com acento escritos com aspas no pt_BR (`libbase` 0003) e um programa que não existe sem contar como queda do wlmaker (`libbase` 0004). |
+| [`windowmaker/`](windowmaker/PKGBUILD) | `windowmaker` | `1:0.96.0.r130.g558e67f-30` | O Window Maker da sessão X11, com Pango, XRes, JPEG XL e catálogos pt_BR completos. Substitui o `extra/windowmaker` 0.96.0. Usa `epoch=1` porque, sem ela, o `vercmp` põe `0.96.0.r130` antes de `0.96.0`. | `master` do [window-maker/wmaker](https://github.com/window-maker/wmaker) no commit `558e67f`; **40 patches** ([lista](#patches-do-windowmaker)). |
+| [`wlmaker/`](wlmaker/PKGBUILD) | `wlmaker` | `1:0.8.r96.g5576886-30` | O compositor Wayland da sessão Wayland, com `wlmdock`, Clip, dockapps nativos (`wlmclock`, `wlmmixer`, `wlmeyes`...) e XWayland. | `main` (0.9 em desenvolvimento) do [phkaeser/wlmaker](https://github.com/phkaeser/wlmaker) no commit `5576886` (16/11/2026, com ext-workspace-v1 e a refatoração do layout do toolkit), contra `wlroots0.20`; **228 patches** ([lista](#patches-do-wlmaker)). |
 | [`big-dockapps/`](big-dockapps/PKGBUILD) | `libdockapp` e 33 dockapps: `wmclock`, `wmcpuload`, `wmmemload`, `wmnet`, `wmsystemtray`, `wmbattery`, `wmusic`, `wmshutdown`, `wmmoonclock`, `wmcube`, `wmudmount`, `pclock`, `wmwifi`, `minidock`, `minicontrol`, `wmapmload`, `mountapp`, `wmcalclock`, `wmtime`, `wmclockmon`, `wmtz`, `wmtop`, `wmfsm`, `wmmon`, `wmcliphist`, `wmgtemp`, `wmsun`, `wmcalc`, `wmpager`, `wmcpufreq`, `wmglobe`, `wmweather`, `wmeyes` | `20260412-16` | Os dockapps clássicos do Dock e de Configurações > Dockapps. | [window-maker/dockapps](https://github.com/window-maker/dockapps) no commit `251e851` e tarballs de SourceForge, Zenwalk, Debian e FreeBSD; **23 patches**: `wmcliphist` no histórico do `big-wm-clipboard` (Super+V), com a última cópia certa quando o dono some, o Modo privado no menu e imagem, arquivos e HTML guardados junto do texto, `wmfsm` sem cair com montagens overlay e listando só discos, `wmusic` seguindo o player MPRIS que toca (pelos sinais do D-Bus, sem consultar a cada segundo), `minidock`/`minicontrol` em GTK 3, `wmapmload` pelo `/sys`, `wmcpufreq` pela `libcpupower`... |
 | [`wmpulsemixer/`](wmpulsemixer/PKGBUILD) | `wmpulsemixer` | `0.2.2-1` | O volume padrão do Dock: saída e microfone pelo PulseAudio/PipeWire. | Tag `0.2.2` do [polletfa/wmpulsemixer](https://github.com/polletfa/wmpulsemixer); 1 patch: espera o servidor de áudio, roda do mouse pelo volume real, menu de dispositivos sem efeito nos controles. |
 | [`wmake-zones/`](wmake-zones/PKGBUILD) | `wmake-zones` | `0.6.1-1` | Zonas, mosaico e Rolagem (scrollable tiling) de janelas nas duas sessões; no Wayland a Rolagem é uma faixa contínua, com visão geral, gestos e abas. Memória por modo, Ctrl+Alt para mover e o ladrilho do Dock com Z, M e R no estilo dos outros dockapps: serviço X11, dockapps, preferências e editor (GTK 3) e o núcleo que o `wlmaker` liga. | Tag `v0.6.1` do [big-windowmaker/wmake-zones](https://github.com/big-windowmaker/wmake-zones), sem patches. |
@@ -63,10 +288,30 @@ Versões lidas das `.SRCINFO` desta revisão (`pkgver-pkgrel`).
 | [`onestepback-gtk-theme/`](onestepback-gtk-theme/PKGBUILD) | `onestepback-gtk-theme` | `0.997-6` | Tema GTK 2/3/4 NeXTSTEP da sessão e a variação `OneStepBack-Dark`, com as classes do libadwaita. | Zip da 0.997 do [site do autor](http://www.vide.memoire.free.fr/pages/onestepback/onestepback.php); ajustes por `sed` e CSS no build. |
 | [`qtstep-kvantum/`](qtstep-kvantum/PKGBUILD) | `qtstep-kvantum` | `0.r23.36dc0d3-2` | Temas NeXTSTEP do Kvantum para os aplicativos Qt, mais o `QTStepOpenStepDark`. | [andbgr/QTStep](https://github.com/andbgr/QTStep) no commit `36dc0d3`. |
 | [`retrothemes-firefox/`](retrothemes-firefox/PKGBUILD) | `retrothemes-firefox` | `0.r82.eec9095-1` | Temas retrô do Firefox (`userChrome.css`): Netscape 4, Internet Explorer 5-8, Firefox 3 Strata, YouTube Music. | [matthewmx86/RetroThemesFirefox](https://github.com/matthewmx86/RetroThemesFirefox) no commit `eec9095`; 1 patch para o Firefox 158. |
-| [`thunar-git/`](thunar-git/PKGBUILD) | `thunar-git` | `4.21.9+r21+gfe0938a2-1` | O gerenciador de arquivos padrão; `provides`/`conflicts`/`replaces` `thunar`, então os plugins continuam valendo. | `master` do [Thunar](https://gitlab.xfce.org/xfce/thunar) no commit `fe0938a`, a partir do PKGBUILD do AUR (twa022). |
-| [`libxfce4ui/`](libxfce4ui/PKGBUILD) | `libxfce4ui` | `4.21.9-1` | A série 4.21 que o `thunar-git` pede (`>= 4.21.8`); mesmo soname da 4.20 do Manjaro, que substitui. | Tag `libxfce4ui-4.21.9` do [Xfce](https://gitlab.xfce.org/xfce/libxfce4ui), fixada no commit. |
-| [`labwc/`](labwc/PKGBUILD) | `labwc` | `0.20.3-2.1` | O compositor da sessão "Recuperação do sistema" (`big-recovery`) na tela de login. Os programas do X11, como as preferências do Window Maker, abriam ali sem janela em parte das vezes: o XWayland desenhava antes de avisar qual era a superfície, e ela nunca aparecia. Substitui o `extra/labwc` 0.20.3; sai daqui quando o Manjaro tiver o `wlroots0.20` 0.20.3 e o `big-recovery` deixar de exigir esta versão. | Tag `0.20.3` do [labwc/labwc](https://github.com/labwc/labwc), a partir do PKGBUILD do Arch; **1 patch**, a mesma correção que o `wlroots` 0.20.3 traz para os seus usuários. |
+| [`thunar-git/`](thunar-git/PKGBUILD) | `thunar-git` | `4.21.9+r21+gfe0938a20-2` | O gerenciador de arquivos padrão; `provides`/`conflicts`/`replaces` `thunar`, então os plugins continuam valendo. | `master` do [Thunar](https://gitlab.xfce.org/xfce/thunar) no commit `fe0938a`, a partir do PKGBUILD do AUR (twa022). |
+| [`libxfce4ui/`](libxfce4ui/PKGBUILD) | `libxfce4ui` | `4.21.9-2` | A série 4.21 que o `thunar-git` pede (`>= 4.21.8`); mesmo soname da 4.20 do Manjaro, que substitui. | Tag `libxfce4ui-4.21.9` do [Xfce](https://gitlab.xfce.org/xfce/libxfce4ui), fixada no commit. |
+| [`labwc/`](labwc/PKGBUILD) | `labwc` | `0.20.3-2.2` | O compositor da sessão "Recuperação do sistema" (`big-recovery`) na tela de login. Os programas do X11, como as preferências do Window Maker, abriam ali sem janela em parte das vezes: o XWayland desenhava antes de avisar qual era a superfície, e ela nunca aparecia. Substitui o `extra/labwc` 0.20.3; sai daqui quando o Manjaro tiver o `wlroots0.20` 0.20.3 e o `big-recovery` deixar de exigir esta versão. | Tag `0.20.3` do [labwc/labwc](https://github.com/labwc/labwc), a partir do PKGBUILD do Arch; **1 patch**, a mesma correção que o `wlroots` 0.20.3 traz para os seus usuários. |
 | [`biglinux-livecd/`](biglinux-livecd/PKGBUILD) | `biglinux-livecd` | `26.10.26-24` | **Temporário**, só para as ISOs de teste: sessão live, assistente e Calamares com o perfil `bigwindowmaker` (NeuroDefender, visual do Window Maker, wdm; o sistema instalado habilita só as unidades desta edição, sem o dnsmasq). Sai daqui quando a mudança estiver no `biglinux-stable`. | `main` do [big-windowmaker/biglinux-livecd](https://github.com/big-windowmaker/biglinux-livecd) fixado no commit `9de3455`. |
+
+#### Patches do windowmaker
+
+<details>
+<summary>Ver o que os patches fazem</summary>
+<br>
+
+40 patches (31 da branch `big-wm/missao-2026-11` do [fork](https://github.com/big-windowmaker/wmaker), o 0032, para o `check()` com o automake novo, o 0033, do balão dos ícones de aplicativo, o 0034, do `wmcliphist` depois de reiniciar, o 0035, do balão dos programas GTK 4 em Python, o 0036, do papel de parede depois de reiniciar, o 0037, do balão sobre o menu de um dockapp, o 0038, do papel de parede no primeiro login, o 0039, das teclas que executam comandos, e o 0040, dos avisos do compilador): Dock no monitor escolhido e sempre visível, dockapps acoplados que iniciam com a sessão e se arrastam, `_NET_WORKAREA` pelos struts, dicas do Motif depois do mapeamento, Info Panel do Big WindowMaker, fundo redesenhado quando um monitor entra ou sai (0030), moldura de janela sem decoração (0031), balão dos ícones de aplicativo com o texto inteiro (0033), dockapp que é o próprio ícone de volta ao Dock depois de reiniciar (0034), líder de grupo com `WM_CLASS` vazio com a classe do programa (0035), papel de parede mantido ao reiniciar o Window Maker (0036), balão que some quando um dockapp abre o próprio menu (0037), papel de parede gravado antes de o `wmsetbg` sair (0038), `CommandKeys`: teclas multimídia e do Sun Type 6 que executam comandos, com repetição opcional (0039), compilação sem nenhum aviso, com a gravidade desconhecida de uma janela e o `FindImage()` corrigidos (0040).
+
+</details>
+
+#### Patches do wlmaker
+
+<details>
+<summary>Ver o que os patches fazem</summary>
+<br>
+
+228 patches das branches `big-wm/*` do [fork](https://github.com/big-windowmaker/wlmaker) e 4 do `libbase`: protocolos (xdg-activation, decoração KDE, presentation-time, idle-notify, gamma, virtual keyboard/pointer, pointer constraints na 0149...), zonas do `wmake-zones` (0104-0121), dockapps do X11 no Dock e no Clip (0122-0131), Alt+Tab, menus e popups no lugar (0147), tela cheia pedida antes de mapear e o XWayland com saída primária (0150, 0151, 0154), XWayland sem travar quando a superfície some e com o ponteiro preso ao clique até soltar (0155, 0156), painéis que mudam de monitor quando um monitor é desligado (0157), grab implícito do ponteiro também no Wayland, para arrastes e notificações não interromperem o clique (0158), prevenção de roubo de foco por pedidos de ativação sem entrada do usuário (0159), o limite de arquivos abertos elevado, para o XWayland voltar depois de cair numa sessão carregada (0160), SIGCHLD e SIGHUP bloqueados em todas as threads (0163) e programas do Autostart entregues ao monitor de subprocessos, sem zumbis nem saída travada (0164), SIGTERM encerrando como o Sair (0165), jogo em tela cheia do XWayland que não volta preto ao ser restaurado (0166), Dock e lançadores do Clip sem laço de configure e no monitor do Clip (0167) e erros de protocolo no log, com um log para o Dock e outro para o Clip (0168, 0169), e a faixa de layouts e as zonas desenhadas onde o ponteiro acerta, também no monitor do Clip (0170), e o F12 e o clique direito sempre abrindo o menu raiz, mesmo deixado aberto em outra área de trabalho ou atrás das janelas (0171), o menu de aplicativos do `wlmtool` sem esvaziar por causa de um `.desktop` quebrado (0172), Dock e Clip de volta ao monitor principal quando ele volta (0173), o Clip em grade como o do Window Maker: dockapps e lançadores lado a lado, acima, abaixo e na diagonal, cada um na sua célula, que persiste (0174-0179), o fim de um arraste devolvendo o ponteiro preso ao painel (0180), soltar na coluna do Clip abaixo dos ícones põe o ícone no fim da coluna (0181), a Rolagem, a memória por modo e o Ctrl+Alt do wmake-zones 0.5 (0182-0184), soltar numa célula ocupada do Clip insere ali e empurra os ícones de baixo, ou recusa e devolve o ícone quando não há espaço (0185, 0186), o tempo do bloqueio pelo `idle.conf` da aba Inatividade e a contagem recomeçada ao fim de um vídeo ou jogo, em vez de bloquear na hora (0187), a sessão que não cai quando um monitor volta com a tela bloqueada (0188), nem ao abrir um diálogo do GParted que vira modal depois de transitório (0189), o jogo aberto pelo Big Picture da Steam na frente dele, com a janela em tela cheia acima das outras só enquanto ativa (0190), a Rolagem contínua, com áreas de trabalho dinâmicas, visão geral, gestos, abas de coluna e os monitores numa faixa só (0191-0210), nenhum clique perdido ao voltar de outra área ou restaurar uma janela (0211), a forma dos dockapps do X11 com o tile em volta, em todos os retângulos dela (0212, 0218), o submenu gerado de novo a cada abertura, para o menu Recentes (0213), o foco que não muda de monitor quando uma janela fecha no outro nem ativa janela por trás da tela de bloqueio, e o Mosaico que reorganiza ao mover uma janela de área (0214), a visão geral, a Rolagem e as áreas dinâmicas sem ponteiros soltos (0215), o `status --json` do zones válido com títulos que não são UTF-8 (0216), o cabeçalho do `overview.h` (0217), o foco que fica no monitor em uso quando uma janela abre no outro (0219), a janela mandada para uma área de outro monitor indo junto, também pela regra com monitor (0220, 0221), as regras de janela em todas as áreas da Rolagem, cada uma com o mosaico e o layout da sua área (0222, 0223), o menu raiz que não derruba a sessão quando o tema muda (0224), a tela de bloqueio que recebe os cliques mesmo com um menu aberto (0225), o menu de clique direito fechado ao bloquear a tela (0226), o "Restaurar lançadores padrão" que mantém os do usuário (0227, 0232), o Clip e o Dock arrastados com tudo o que têm para qualquer lugar e monitor (0228, 0229, 0233), o "Auto raise & lower" que abaixa de novo e não cancela arrastes (0230), a posição deles publicada para a bandeja (0231), Subir e Abaixar a janela pelo teclado (0234), as teclas de função por aplicativo (`AppKey`), a repetição de atalhos, o layout por teclado, a cedilha nos programas do Chromium e só volume, brilho e bloqueio com a tela bloqueada (0235), o dockapp do X11 centrado no tile mesmo quando já chega desenhado (0236) e sem derrubar a sessão quando mostra o ícone antes da janela principal (0237), a janela do X11 que se desenha uma vez só sempre visível (0238), plists com acento escritos com aspas no pt_BR (`libbase` 0003) e um programa que não existe sem contar como queda do wlmaker (`libbase` 0004).
+
+</details>
 
 ## Dependências entre as receitas
 
@@ -121,35 +366,6 @@ sucesso: o de cada diretório vem do último run que o compilou, então um PR
 só chega à ISO depois do merge e do run do `main`. Em PR, um push novo
 cancela o run anterior (`concurrency`); no `main`, os runs de merges
 seguidos não se cancelam.
-
-## Instalar os pacotes
-
-- **Pela ISO** (recomendado): o Big WindowMaker já vem completo na
-  [ISO de teste](https://github.com/big-windowmaker/build-iso/releases).
-- **Pelo repositório assinado `[big-wm]`**: os pacotes de todas as receitas,
-  assinados, com atualização pelo `pacman -Syu`. Como ativar:
-  [big-windowmaker/repo](https://github.com/big-windowmaker/repo).
-- **Compilando** num BigLinux/BigCommunity já instalado, pelo PKGBUILD
-  (como usuário comum, nunca como root):
-
-  ```sh
-  git clone https://github.com/big-windowmaker/packages
-  cd packages/wmake-zones        # ou windowmaker, wlmaker, big-dockapps...
-  makepkg -si                    # baixa as dependências, compila, roda o check() e instala
-  ```
-
-  Ordem quando for compilar vários: a de
-  [Dependências entre as receitas](#dependências-entre-as-receitas)
-  (`windowmaker` → `wmake-zones` → `wlmaker`, `libxfce4ui` → `thunar-git`).
-  O desktop em si (sessões, temas, ferramentas) vem do
-  [big-wm](https://github.com/big-windowmaker/big-wm).
-- **Pacotes já compilados**: cada execução do CI em `main` deixa os pacotes
-  como artefatos por 30 dias (*Actions* → *build* → *Artifacts*, ou
-  `gh run download <run> -R big-windowmaker/packages -n packages-<diretório>`);
-  instale com `sudo pacman -U arquivo.pkg.tar.zst`.
-- **Voltar atrás**: `sudo pacman -U` com o pacote anterior (o makepkg o deixa
-  no diretório do PKGBUILD) ou `sudo pacman -S windowmaker` para o pacote da
-  distribuição, quando existir.
 
 ## Compilar
 
@@ -215,14 +431,20 @@ Com `.ci-localdeps`, compile e instale antes o pacote listado. Para o
      bash /repo/ci/update-sums.sh <pkgbase>
    ```
    Confira no `git diff` se só mudou o que era esperado.
-3. Compile como descrito acima e abra um PR. O CI compila só os diretórios
+3. **Uma biblioteca mudou de soname** (a `libjxl` foi da 0.12 para a 0.13, por
+   exemplo): suba o `pkgrel` das receitas ligadas a ela. Recompilar sem subir
+   o número não basta: o repositório mantém o pacote já publicado quando a
+   versão é igual, e o pacman de quem já o tem não vê nada para atualizar.
+   Pelo mesmo motivo, um pacote de teste feito na sua máquina deve ter um
+   `pkgrel` menor que o oficial (`29.1` antes do `30`).
+4. Compile como descrito acima e abra um PR. O CI compila só os diretórios
    alterados, ou todos quando `ci/` ou o workflow mudam.
 
 ## Observações por pacote
 
 - **windowmaker**: mesmas flags de configure do Arch, mais `--enable-pango` e
-  `--enable-res`, e as dependências `libxres`, `libxkbfile`, `libjxl` e
-  `libarchive` (ver `analysis/02-x11-wmaker-dockapps.md`, seção 2.3). O
+  `--enable-res`, e as dependências `libxres`, `libxkbfile`, `libjxl.so` e
+  `libarchive.so` (ver `analysis/02-x11-wmaker-dockapps.md`, seção 2.3). O
   `check()` roda o `make check` do upstream. As sonames (`libwraster.so.6`,
   `libWINGs.so.3`, `libWUtil.so.5`, `libWMaker.so.1`) são as mesmas da 0.96.0.
   Os 40 patches (`git format-patch` da branch `big-wm/missao-2026-11` do
@@ -418,7 +640,8 @@ Com `.ci-localdeps`, compile e instale antes o pacote listado. Para o
 
 ### Mantenedores do Big WindowMaker
 
-- **Rafael Ruscher** — <rruscher@gmail.com>
+- **Rafael Ruscher** — <rruscher@gmail.com> ([@ruscher](https://github.com/ruscher)):
+  criação e manutenção do Big WindowMaker, empacotamento e patches de integração
 - **Barnabé Di Kartola** — <barnabedikartola@gmail.com>
 
 Nos pacotes de projetos de terceiros, os autores e mantenedores originais
