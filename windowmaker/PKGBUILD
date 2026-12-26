@@ -19,23 +19,30 @@ pkgname=windowmaker
 epoch=1
 _commit=558e67f30331eb03955d7bf3bf4a55c8520c64b6
 pkgver=0.96.0.r130.g558e67f
-pkgrel=29
+pkgrel=30
 pkgdesc='X11 window manager with a NeXTSTEP look and feel (upstream master snapshot)'
 arch=(x86_64)
 url='https://www.windowmaker.org/'
 license=('GPL-2.0-or-later AND WTFPL')
+# As bibliotecas de imagem entram pelo soname (libjxl.so vira
+# libjxl.so=0.13-64 no pacote pronto): são as que mudam de soname numa
+# atualização comum. Só com o nome do pacote, o pacman trocou a libjxl 0.12
+# pela 0.13 com um Window Maker ligado na 0.12, e nem o wmaker nem a tela de
+# login (o wdmLogin usa a libwraster) abriam mais. Agora ele recusa a
+# atualização até existir um windowmaker recompilado. Mudou o soname:
+# suba o pkgrel, sem ele o pacote novo não chega a ninguém.
 depends=(
   bash
   fontconfig
-  giflib
+  libgif.so  # giflib
   glib2  # libWINGs usa libgobject (via pango)
   glibc
   imagemagick
-  libexif
-  libjpeg-turbo
-  libpng
-  libtiff
-  libwebp
+  libexif.so
+  libjpeg.so  # libjpeg-turbo
+  libpng16.so  # libpng
+  libtiff.so
+  libwebp.so
   libx11
   libxext
   libxft
@@ -49,8 +56,8 @@ depends=(
   # Acréscimos em relação ao Arch (relatório 02, seção 2.3):
   libxres     # --enable-res (identificação de clientes via XRes)
   libxkbfile  # --enable-modelock (layout de teclado na barra de título)
-  libjxl      # suporte a JPEG XL no wrlib
-  libarchive  # wmiv: abrir imagens dentro de arquivos compactados
+  libjxl.so   # suporte a JPEG XL no wrlib
+  libarchive.so  # wmiv: abrir imagens dentro de arquivos compactados
 )
 makedepends=(git gettext)
 conflicts=(windowmaker-git)
