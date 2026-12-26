@@ -1,4 +1,6 @@
-# Maintainer: Big WindowMaker <https://github.com/big-windowmaker>
+# Maintainer: Rafael Ruscher <rruscher@gmail.com>
+# Maintainer: Barnabé Di Kartola <barnabedikartola@gmail.com>
+# Big WindowMaker: https://github.com/big-windowmaker
 # Based on the Arch Linux labwc PKGBUILD (Peter Jung, Lex Black).
 # The recovery session (big-recovery) runs on labwc. The patch makes X11
 # windows always show with wlroots 0.20.2; wlroots 0.20.3 has its own fix, and
@@ -7,7 +9,7 @@
 
 pkgname=labwc
 pkgver=0.20.3
-pkgrel=2.1
+pkgrel=2.2
 pkgdesc='stacking wayland compositor with look and feel from openbox'
 url="https://github.com/labwc/labwc"
 arch=('x86_64')
