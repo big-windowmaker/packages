@@ -341,9 +341,9 @@ flowchart LR
   U[upstream fixado por commit<br/>window-maker/wmaker, phkaeser/wlmaker, dockapps...] --> P
   PT[patches do Big WindowMaker<br/>um por mudança, com descrição] --> P
   P[PKGBUILD + .SRCINFO] --> CI[CI: contêiner Manjaro limpo<br/>makepkg, check, namcap, instalação]
-  CI --> A[(artefatos packages-&lt;diretório&gt;<br/>30 dias)]
+  CI --> A[("artefatos packages-&lt;diretório&gt;<br/>30 dias")]
   A --> ISO[build-iso: ISO de teste]
-  A --> R[repo: repositório pacman [big-wm]<br/>assinado, no release x86_64]
+  A --> R["repo: repositório pacman #91;big-wm#93;<br/>assinado, no release x86_64"]
   A --> IT[big-wm: testes de integração]
 ```
 
