@@ -1,4 +1,4 @@
-From 717f7683914c6fedd5074d9f3c00299cff27456e Mon Sep 17 00:00:00 2001
+From 2b00140ddcd963c9b7a9cdf0acaa776d55b7b968 Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Sun, 27 Dec 2026 13:00:00 -0300
 Subject: [PATCH] dock: let a program dock, move and undock dockapps
@@ -16,7 +16,7 @@ on the root window, and changes there as it changes on the screen.
  src/Makefile.am   |   2 +
  src/appicon.c     |   5 +
  src/appicon.h     |   1 +
- src/dock.c        | 252 +++++++++++++++++++++++++--
+ src/dock.c        | 253 +++++++++++++++++++++++++--
  src/dock.h        |  16 ++
  src/dockcontrol.c | 434 ++++++++++++++++++++++++++++++++++++++++++++++
  src/dockcontrol.h |  55 ++++++
@@ -25,7 +25,7 @@ on the root window, and changes there as it changes on the screen.
  src/screen.h      |   2 +
  src/startup.c     |   2 +
  src/workspace.c   |   2 +
- 13 files changed, 759 insertions(+), 18 deletions(-)
+ 13 files changed, 760 insertions(+), 18 deletions(-)
  create mode 100644 src/dockcontrol.c
  create mode 100644 src/dockcontrol.h
 
@@ -90,7 +90,7 @@ index 5507e1f2..d5b553f5 100644
  
  WAppIcon *wAppIconCreateForDock(WScreen *scr, const char *command, const char *wm_instance,
 diff --git a/src/dock.c b/src/dock.c
-index f0abe7af..57abb59f 100644
+index f0abe7af..9a1fc8c6 100644
 --- a/src/dock.c
 +++ b/src/dock.c
 @@ -33,6 +33,7 @@
@@ -238,7 +238,7 @@ index f0abe7af..57abb59f 100644
  			}
  			if (head_changed) {
  				/* the icon yards of both monitors changed */
-@@ -5631,3 +5659,191 @@ void wDrawersRestoreState(WScreen *scr)
+@@ -5631,3 +5659,192 @@ void wDrawersRestoreState(WScreen *scr)
  		// Note: scr->drawers was updated when the the drawer was created
  	}
  }
@@ -397,7 +397,8 @@ index f0abe7af..57abb59f 100644
 +	} else {
 +		removeIcon(dock, icon);
 +	}
-+	if (starting > 0)
++	/* The process leads a session of its own once execCommand called setsid */
++	if (starting > 0 && kill(-starting, SIGTERM) < 0)
 +		kill(starting, SIGTERM);
 +	if (dock->type == WM_DRAWER)
 +		drawerConsolidateIcons(dock);
