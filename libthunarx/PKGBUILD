@@ -1,33 +1,28 @@
 # Maintainer: Rafael Ruscher <rruscher@gmail.com>
 # Maintainer: Barnabé Di Kartola <barnabedikartola@gmail.com>
 # Big WindowMaker: https://github.com/big-windowmaker
+# The extension library and the bundled extensions of Thunar, without the file
+# manager: Big WM FileViewer and the thunar-*-plugin packages load them.
 # Based on the AUR thunar-git PKGBUILD (twa022; contributors Alad Wenter,
 # Limao Luo, Evangelos Foutras, Andrew Simmons), pinned to one commit of the
 # master branch so the build is reproducible; update _commit to move on.
 
 _pkgname=thunar
-pkgname=thunar-git
+pkgname=libthunarx
 _commit=fe0938a20e7774ef4f04c61bfc00aae4f01645d2
 pkgver=4.21.9+r21+gfe0938a20
-pkgrel=2
-pkgdesc='File manager for Xfce (master branch, pinned commit)'
+pkgrel=1
+pkgdesc='Extension library of the Thunar file manager and its bundled extensions, without the program'
 arch=('x86_64')
-license=('GPL-2.0-or-later')
+license=('GPL-2.0-or-later' 'LGPL-2.0-or-later')
 url='https://docs.xfce.org/xfce/thunar/start'
-depends=('desktop-file-utils' 'gtk3' 'hicolor-icon-theme' 'libgudev' 'gexiv2'
-         'libnotify' 'libpng' 'libxfce4ui>=4.21.8' 'libxfce4util' 'pcre2'
-         'libcanberra' 'polkit' 'vte3' 'xfconf')
-makedepends=('git' 'meson' 'glib2-devel' 'xfce4-dev-tools' 'xfce4-panel' 'gobject-introspection')
-optdepends=('gvfs: trash support, mounting with udisks, and remote filesystems'
-            'xfce4-panel: trash applet'
-            'tumbler: for thumbnail previews'
-            'thunar-volman: manages removable devices'
-            'thunar-archive-plugin: create and deflate archives'
-            'thunar-media-tags-plugin: view/edit id3/ogg tags'
-            'catfish: file search')
+depends=('gdk-pixbuf2' 'gexiv2' 'glib2' 'glibc' 'gtk3' 'hicolor-icon-theme' 'libxfce4ui>=4.21.8'
+         'libxfce4util' 'pcre2')
+makedepends=('git' 'meson' 'glib2-devel' 'xfce4-dev-tools' 'gobject-introspection' 'libcanberra'
+             'libgudev' 'libnotify' 'vte3' 'xfconf')
+# Whoever asks for thunar wants the library: the plugins of the distribution.
 provides=("${_pkgname}=${pkgver%%+*}")
 conflicts=("${_pkgname}")
-replaces=("${_pkgname}")
 source=("${_pkgname}::git+https://gitlab.xfce.org/xfce/${_pkgname}.git#commit=${_commit}")
 sha256sums=('41ba9d201f30449827ebb325045d4f55a24e002e1ba9d7f62097bd29abd027a8')
 
@@ -41,11 +36,11 @@ pkgver() {
 build() {
   local meson_options=(
     -D gtk-doc=false
-    -D gudev=enabled
     -D gexiv2=enabled
-    -D polkit=enabled
-    -D terminal=enabled
+    -D polkit=disabled
     -D session-management=disabled
+    -D thunar-tpa=disabled
+    -D thunar-wallpaper=disabled
   )
   arch-meson "${_pkgname}" build "${meson_options[@]}"
   meson compile -C build
@@ -56,5 +51,15 @@ check() {
 }
 
 package() {
-  meson install -C build --destdir "$pkgdir"
+  local path
+
+  meson install -C build --destdir "$srcdir/root"
+  cd "$srcdir/root"
+  # The program has its own custom actions, so thunar-uca stays out.
+  for path in usr/include usr/lib/{libthunarx-3.so*,girepository-1.0,pkgconfig,Thunar} \
+              usr/lib/thunarx-3/thunar-{apr,sbr}.so \
+              usr/share/{gir-1.0,locale,Thunar} usr/share/icons/hicolor/*/stock; do
+    install -d "$pkgdir/${path%/*}"
+    cp -a "$path" "$pkgdir/$path"
+  done
 }

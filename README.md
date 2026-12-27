@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/big-windowmaker/packages/actions/workflows/build.yml"><img src="https://github.com/big-windowmaker/packages/actions/workflows/build.yml/badge.svg" alt="build"></a>
   <img src="https://img.shields.io/badge/receitas-16-2d85c6" alt="16 receitas">
-  <img src="https://img.shields.io/badge/pacotes-49-2d85c6" alt="49 pacotes">
+  <img src="https://img.shields.io/badge/pacotes-56-2d85c6" alt="56 pacotes">
   <img src="https://img.shields.io/badge/windowmaker-0.96.0.r130--30-2d85c6" alt="windowmaker 0.96.0.r130-30">
   <img src="https://img.shields.io/badge/arch-x86__64-555" alt="x86_64">
   <img src="https://img.shields.io/badge/PKGBUILDs-0BSD-blue" alt="Licença 0BSD">
@@ -60,8 +60,8 @@ integração do [big-wm](https://github.com/big-windowmaker/big-wm).
 |---|---|---|
 | `windowmaker` | `1:0.96.0.r130.g558e67f-32` | A Central de DockApps acopla, move e retira dockapps com a sessão aberta, e nenhuma janela fica atrás do dock com abas nem de outro painel. Depende da versão exata das bibliotecas de imagem (`libjxl.so`, `libtiff.so`, `libwebp.so`...). Se uma delas mudar, o pacman recusa a atualização em vez de deixar o computador sem tela de login. |
 | `wlmaker` | `1:0.8.r96.g5576886-35` | A Central de DockApps acopla, move e retira dockapps com a sessão aberta, o monitor religado volta com o modo que ele anuncia, cada dock mostra as janelas do seu monitor e nenhuma janela fica atrás de um painel. |
-| `big-dockapps` | `20260412-17` | O `wmcube` desenha desde o início, em vez de ficar branco por 3 s. |
-| `thunar-git` | `4.21.9+r21+gfe0938a20-2` | A versão da receita volta a ser igual à do pacote publicado. |
+| `big-dockapps` | `20260412-18` | Mais sete dockapps do Window Maker (cnslock, gaugeCPU, jogo da velha, Matrix...), e o `wmcube` desenha desde o início, em vez de ficar branco por 3 s. |
+| `libthunarx` | `4.21.9+r21+gfe0938a20-1` | Novo, no lugar do `thunar-git`: a biblioteca e as extensões do Thunar, sem o programa. O gerenciador de arquivos agora é o [Big WM FileViewer](https://github.com/big-windowmaker/big-wm-fileviewer). |
 | `labwc`, `libxfce4ui` | `0.20.3-2.2`, `4.21.9-2` | Mantenedores identificados na receita, como nas outras. |
 
 ## Capturas de tela
@@ -69,7 +69,7 @@ integração do [big-wm](https://github.com/big-windowmaker/big-wm).
 <table>
   <tr>
     <td width="50%"><img src="https://raw.githubusercontent.com/big-windowmaker/big-wm/7d7f879e62e191226ecda06997a68d4f6b91010c/docs/screenshots/rc1/wayland-area-de-trabalho.png" alt="Sessão Wayland com o wlmaker: menu raiz, terminal com o fastfetch, Dock e Clip com os mesmos dockapps do X11"><br><sub><b>Wayland</b>: <code>wlmaker</code></sub></td>
-    <td width="50%"><img src="https://raw.githubusercontent.com/big-windowmaker/big-wm/7d7f879e62e191226ecda06997a68d4f6b91010c/docs/screenshots/rc1/x11-tema-escuro.png" alt="Modo escuro na sessão X11: terminal e gerenciador de arquivos com o tema OneStepBack-Dark"><br><sub><b>Modo escuro</b>: <code>onestepback-gtk-theme</code> e <code>thunar-git</code></sub></td>
+    <td width="50%"><img src="https://raw.githubusercontent.com/big-windowmaker/big-wm/7d7f879e62e191226ecda06997a68d4f6b91010c/docs/screenshots/rc1/x11-tema-escuro.png" alt="Modo escuro na sessão X11: terminal e gerenciador de arquivos com o tema OneStepBack-Dark"><br><sub><b>Modo escuro</b>: <code>onestepback-gtk-theme</code></sub></td>
   </tr>
   <tr>
     <td><img src="https://raw.githubusercontent.com/big-windowmaker/big-wm/7d7f879e62e191226ecda06997a68d4f6b91010c/docs/screenshots/rc1/x11-mosaico.png" alt="Mosaico automático: um terminal ao lado de duas janelas do gerenciador de arquivos"><br><sub><b>Mosaico automático</b>: <code>wmake-zones</code></sub></td>
@@ -95,11 +95,11 @@ integração do [big-wm](https://github.com/big-windowmaker/big-wm).
 |---|---|
 | **Arquitetura** | `x86_64` (temas, chaveiro e `biglinux-livecd` são `any`) |
 | **Sistemas** | BigLinux e BigCommunity, sobre o Manjaro; o CI compila e instala num contêiner Manjaro limpo |
-| **Conteúdo** | 16 receitas, 49 pacotes |
+| **Conteúdo** | 16 receitas, 56 pacotes |
 | **X11** | Window Maker `0.96.0.r130` (`558e67f`) + 42 patches |
 | **Wayland** | wlmaker `0.8.r96` (`5576886`) + 235 patches e 4 do `libbase`, sobre o `wlroots0.20` |
 | **Tela de login** | wdm `1.28` (`wdm.service`), com sessões X11 e Wayland |
-| **Dockapps** | 33 no `big-dockapps`, mais o `wmpulsemixer` e os do `wmake-zones` |
+| **Dockapps** | 40 no `big-dockapps`, mais o `wmpulsemixer` e os do `wmake-zones` |
 | **Opções do Window Maker** | Pango, XRandR, Xinerama, XRes, `modelock`, `wmreplace`, `usermenu`; imagens GIF, JPEG, PNG, TIFF, WebP e JPEG XL |
 | **Bibliotecas do Window Maker** | `libwraster.so.6`, `libWINGs.so.3`, `libWUtil.so.5`, `libWMaker.so.1` |
 | **Assinatura** | OpenPGP `2F36 D64F 633B BA80 052F  4893 4AF5 FC29 61C2 E4AF` |
@@ -290,8 +290,8 @@ Versões lidas das `.SRCINFO` desta revisão (`pkgver-pkgrel`).
 | [`onestepback-gtk-theme/`](onestepback-gtk-theme/PKGBUILD) | `onestepback-gtk-theme` | `0.997-6` | Tema GTK 2/3/4 NeXTSTEP da sessão e a variação `OneStepBack-Dark`, com as classes do libadwaita. | Zip da 0.997 do [site do autor](http://www.vide.memoire.free.fr/pages/onestepback/onestepback.php); ajustes por `sed` e CSS no build. |
 | [`qtstep-kvantum/`](qtstep-kvantum/PKGBUILD) | `qtstep-kvantum` | `0.r23.36dc0d3-2` | Temas NeXTSTEP do Kvantum para os aplicativos Qt, mais o `QTStepOpenStepDark`. | [andbgr/QTStep](https://github.com/andbgr/QTStep) no commit `36dc0d3`. |
 | [`retrothemes-firefox/`](retrothemes-firefox/PKGBUILD) | `retrothemes-firefox` | `0.r82.eec9095-1` | Temas retrô do Firefox (`userChrome.css`): Netscape 4, Internet Explorer 5-8, Firefox 3 Strata, YouTube Music. | [matthewmx86/RetroThemesFirefox](https://github.com/matthewmx86/RetroThemesFirefox) no commit `eec9095`; 1 patch para o Firefox 158. |
-| [`thunar-git/`](thunar-git/PKGBUILD) | `thunar-git` | `4.21.9+r21+gfe0938a20-2` | O gerenciador de arquivos padrão; `provides`/`conflicts`/`replaces` `thunar`, então os plugins continuam valendo. | `master` do [Thunar](https://gitlab.xfce.org/xfce/thunar) no commit `fe0938a`, a partir do PKGBUILD do AUR (twa022). |
-| [`libxfce4ui/`](libxfce4ui/PKGBUILD) | `libxfce4ui` | `4.21.9-2` | A série 4.21 que o `thunar-git` pede (`>= 4.21.8`); mesmo soname da 4.20 do Manjaro, que substitui. | Tag `libxfce4ui-4.21.9` do [Xfce](https://gitlab.xfce.org/xfce/libxfce4ui), fixada no commit. |
+| [`libthunarx/`](libthunarx/PKGBUILD) | `libthunarx` | `4.21.9+r21+gfe0938a20-1` | A biblioteca que o [Big WM FileViewer](https://github.com/big-windowmaker/big-wm-fileviewer) e os plugins `thunar-*-plugin` carregam, sem o programa Thunar; `provides`/`conflicts` `thunar`, então os plugins continuam valendo. | `master` do [Thunar](https://gitlab.xfce.org/xfce/thunar) no commit `fe0938a`, a partir do PKGBUILD do AUR (twa022). |
+| [`libxfce4ui/`](libxfce4ui/PKGBUILD) | `libxfce4ui` | `4.21.9-2` | A série 4.21 que o `libthunarx` e o Big WM FileViewer pedem (`>= 4.21.8`); mesmo soname da 4.20 do Manjaro, que substitui. | Tag `libxfce4ui-4.21.9` do [Xfce](https://gitlab.xfce.org/xfce/libxfce4ui), fixada no commit. |
 | [`labwc/`](labwc/PKGBUILD) | `labwc` | `0.20.3-2.2` | O compositor da sessão "Recuperação do sistema" (`big-recovery`) na tela de login. Os programas do X11, como as preferências do Window Maker, abriam ali sem janela em parte das vezes: o XWayland desenhava antes de avisar qual era a superfície, e ela nunca aparecia. Substitui o `extra/labwc` 0.20.3; sai daqui quando o Manjaro tiver o `wlroots0.20` 0.20.3 e o `big-recovery` deixar de exigir esta versão. | Tag `0.20.3` do [labwc/labwc](https://github.com/labwc/labwc), a partir do PKGBUILD do Arch; **1 patch**, a mesma correção que o `wlroots` 0.20.3 traz para os seus usuários. |
 | [`biglinux-livecd/`](biglinux-livecd/PKGBUILD) | `biglinux-livecd` | `26.10.26-24` | **Temporário**, só para as ISOs de teste: sessão live, assistente e Calamares com o perfil `bigwindowmaker` (NeuroDefender, visual do Window Maker, wdm; o sistema instalado habilita só as unidades desta edição, sem o dnsmasq). Sai daqui quando a mudança estiver no `biglinux-stable`. | `main` do [big-windowmaker/biglinux-livecd](https://github.com/big-windowmaker/biglinux-livecd) fixado no commit `9de3455`. |
 
@@ -327,11 +327,11 @@ para compilar. O CI compila e instala esses antes, pelo arquivo
 | `wlmaker` | `wmake-zones` | liga no núcleo estático das zonas (`wmake-zones>=0.6.1`: a Rolagem contínua, os monitores juntos, a vista dentro da faixa e a recusa de um link quebrado) |
 | `big-dockapps` | `windowmaker` | `wmglobe` e `mountapp` ligam na `libwraster`/`libWINGs`, cujas versões de símbolo diferem das do Manjaro |
 | `wdm` | `windowmaker` | o `wdmLogin` liga na `libWINGs` do nosso Window Maker |
-| `thunar-git` | `libxfce4ui` | pede `libxfce4ui >= 4.21.8` |
+| `libthunarx` | `libxfce4ui` | pede `libxfce4ui >= 4.21.8` |
 | `biglinux-livecd` | — (`.ci-nodeps`) | as dependências de execução só existem nos repositórios BigLinux: o CI compila sem resolvê-las e pula o teste de instalação |
 
 Ordem completa: `windowmaker` → `wmake-zones` → `wlmaker`; `windowmaker` →
-`big-dockapps` e `wdm`; `libxfce4ui` → `thunar-git`. O `big-dockapps` também
+`big-dockapps` e `wdm`; `libxfce4ui` → `libthunarx`. O `big-dockapps` também
 precisa das macros do `xorg-font-util` (`makedepends`); fora do contêiner,
 se o `aclocal` não as achar, aponte `ACLOCAL_PATH` para o
 `/usr/share/aclocal` onde ele está.
@@ -600,9 +600,12 @@ Com `.ci-localdeps`, compile e instale antes o pacote listado. Para o
   patches; o `check()` compila e roda `test-sessions.c` contra a lista de
   sessões. A ISO usa o `wdm-config` do pacote no sistema instalado e um
   próprio na live (iso-profiles).
-- **thunar-git** e **libxfce4ui**: o `thunar-git` é o PKGBUILD do AUR
-  fixado num commit da `master` (build reproduzível), com terminal embutido
-  (`vte3`), polkit, gexiv2 e gudev e sem a sessão do Xfce. A `master` pede a
+- **libthunarx** e **libxfce4ui**: o `libthunarx` compila o Thunar inteiro
+  num commit fixo da `master` (build reproduzível) e empacota só o que as
+  extensões usam: a biblioteca, os cabeçalhos, o typelib do
+  `thunarx-python`, as extensões de propriedades e de renomear e o "Enviar
+  por email". Ele faz o papel do pacote `thunar` nas dependências dos plugins,
+  por isso os dois não ficam instalados juntos. A `master` pede a
   `libxfce4ui` 4.21, que vem daqui com o mesmo soname da 4.20 do Manjaro.
 - **gtk-nocsd**: vai no `LD_PRELOAD` da sessão do big-wm. Junto com o
   overlay da Steam, travava o `_v2-entry-point` do Steam Linux Runtime e os
@@ -683,8 +686,8 @@ cada pacote.
 PKGBUILDs of the Big WindowMaker packages: Window Maker and wlmaker from
 pinned upstream commits plus the Big WindowMaker patches, 33 curated
 dockapps, wmpulsemixer, wmake-zones, the Sun Type 6 USB keyboard support,
-the wdm login screen, the labwc of the recovery session, Thunar from the Xfce
-master (with libxfce4ui 4.21), gtk-nocsd, retro themes and the
+the wdm login screen, the labwc of the recovery session, the Thunar extension
+library (with libxfce4ui 4.21), gtk-nocsd, retro themes and the
 live-session/installer package. Every push
 builds the changed packages in a clean Manjaro container (makepkg with
 `check()`, install test, namcap) and keeps them as CI artifacts used by the

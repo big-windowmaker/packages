@@ -1,0 +1,33 @@
+pkgbase = libthunarx
+	pkgdesc = Extension library of the Thunar file manager and its bundled extensions, without the program
+	pkgver = 4.21.9+r21+gfe0938a20
+	pkgrel = 1
+	url = https://docs.xfce.org/xfce/thunar/start
+	arch = x86_64
+	license = GPL-2.0-or-later
+	license = LGPL-2.0-or-later
+	makedepends = git
+	makedepends = meson
+	makedepends = glib2-devel
+	makedepends = xfce4-dev-tools
+	makedepends = gobject-introspection
+	makedepends = libcanberra
+	makedepends = libgudev
+	makedepends = libnotify
+	makedepends = vte3
+	makedepends = xfconf
+	depends = gdk-pixbuf2
+	depends = gexiv2
+	depends = glib2
+	depends = glibc
+	depends = gtk3
+	depends = hicolor-icon-theme
+	depends = libxfce4ui>=4.21.8
+	depends = libxfce4util
+	depends = pcre2
+	provides = thunar=4.21.9
+	conflicts = thunar
+	source = thunar::git+https://gitlab.xfce.org/xfce/thunar.git#commit=fe0938a20e7774ef4f04c61bfc00aae4f01645d2
+	sha256sums = 41ba9d201f30449827ebb325045d4f55a24e002e1ba9d7f62097bd29abd027a8
+
+pkgname = libthunarx
