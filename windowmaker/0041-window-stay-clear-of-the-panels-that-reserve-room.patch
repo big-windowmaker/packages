@@ -1,4 +1,4 @@
-From 1258c1be0a4258befd67547095f80055502bbe24 Mon Sep 17 00:00:00 2001
+From 273752beeadb63058d62395999ee14d2a3ee34ed Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Fri, 25 Dec 2026 23:45:00 -0300
 Subject: [PATCH] window: stay clear of the panels that reserve room
@@ -14,22 +14,31 @@ area. One that the user put across the edge stays there, as does a borderless
 game that covers its head. Nothing changes on a head without struts. A client
 that answers each refusal by asking again has its way.
 ---
- src/actions.c | 24 +++++++++++++
+ src/actions.c | 40 +++++++++++++++++++--
  src/client.c  | 34 ++++++++++++++++++
+ src/moveres.c |  1 +
  src/randr.c   |  1 +
- src/screen.c  | 80 ++++++++++++++++++++++++++++++++++++++-----
+ src/screen.c  | 80 +++++++++++++++++++++++++++++++++++++-----
  src/screen.h  |  9 +++++
- src/window.c  | 95 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ src/window.c  | 96 +++++++++++++++++++++++++++++++++++++++++++++++++++
  src/window.h  |  6 ++++
  src/wmspec.c  |  9 +++++
  src/wmspec.h  |  1 +
- 9 files changed, 250 insertions(+), 9 deletions(-)
+ 10 files changed, 265 insertions(+), 12 deletions(-)
 
 diff --git a/src/actions.c b/src/actions.c
-index 20a8442d..75b42c26 100644
+index 20a8442d..e62abee4 100644
 --- a/src/actions.c
 +++ b/src/actions.c
-@@ -333,6 +333,24 @@ void wSetFocusToDirection(WScreen *scr, int direction)
+@@ -25,6 +25,7 @@
+ #include <X11/Xlib.h>
+ #include <X11/Xutil.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <stdio.h>
+ #include <unistd.h>
+ #include <math.h>
+@@ -333,6 +334,26 @@ void wSetFocusToDirection(WScreen *scr, int direction)
  	}
  }
  
@@ -43,18 +52,20 @@ index 20a8442d..75b42c26 100644
 +
 +static void followUsableArea(WWindow *wwin)
 +{
++	const int head = wGetHeadForWindow(wwin);
++
 +	if (wwin->flags.shaded || wwin->flags.fullscreen)
 +		return;
-+	if (wwin->flags.maximized)
-+		wMaximizeWindow(wwin, wwin->flags.maximized | MAX_KEYBOARD, wGetHeadForWindow(wwin));
-+	else
++	if (!wwin->flags.maximized)
 +		wWindowKeepInUsableArea(wwin, &wwin->held_area);
++	else if (memcmp(&wwin->held_area, &wwin->screen_ptr->usableArea[head], sizeof(WArea)) != 0)
++		wMaximizeWindow(wwin, wwin->flags.maximized | MAX_KEYBOARD, head);
 +}
 +
  void wShadeWindow(WWindow *wwin)
  {
  
-@@ -343,6 +361,7 @@ void wShadeWindow(WWindow *wwin)
+@@ -343,6 +364,7 @@ void wShadeWindow(WWindow *wwin)
  	shade_animate(wwin, SHADE);
  
  	wwin->flags.skip_next_animation = 0;
@@ -62,7 +73,7 @@ index 20a8442d..75b42c26 100644
  	wwin->flags.shaded = 1;
  	wwin->flags.mapped = 0;
  	/* prevent window withdrawal when getting UnmapNotify */
-@@ -388,6 +407,7 @@ void wUnshadeWindow(WWindow *wwin)
+@@ -388,6 +410,7 @@ void wUnshadeWindow(WWindow *wwin)
  
  	wwin->client.y = wwin->frame_y + wwin->frame->top_width;
  	wWindowSynthConfigureNotify(wwin);
@@ -70,7 +81,29 @@ index 20a8442d..75b42c26 100644
  
  	/* if the window is focused, set the focus again as it was disabled during
  	 * shading */
-@@ -1042,6 +1062,7 @@ void wUnmaximizeWindow(WWindow *wwin)
+@@ -445,11 +468,18 @@ void update_saved_geometry(WWindow *wwin)
+ 	    (wwin->flags.maximized & MAX_VERTICAL)))
+ 		return;
+ 
+-	/* save the co-ordinate in the axis in which we AREN'T maximized */
+-	if (wwin->flags.maximized & MAX_HORIZONTAL)
++	/* save the co-ordinate in the axis in which we AREN'T maximized,
++	 * and the size, unless it is half of the screen */
++	if (wwin->flags.maximized & MAX_HORIZONTAL) {
+ 		save_old_geometry(wwin, SAVE_GEOMETRY_Y);
+-	if (wwin->flags.maximized & MAX_VERTICAL)
++		if (!(wwin->flags.maximized & (MAX_TOPHALF | MAX_BOTTOMHALF)))
++			save_old_geometry(wwin, SAVE_GEOMETRY_HEIGHT);
++	}
++	if (wwin->flags.maximized & MAX_VERTICAL) {
+ 		save_old_geometry(wwin, SAVE_GEOMETRY_X);
++		if (!(wwin->flags.maximized & (MAX_LEFTHALF | MAX_RIGHTHALF)))
++			save_old_geometry(wwin, SAVE_GEOMETRY_WIDTH);
++	}
+ }
+ 
+ void wMaximizeWindow(WWindow *wwin, int directions, int head)
+@@ -1042,6 +1072,7 @@ void wUnmaximizeWindow(WWindow *wwin)
  	wwin->flags.old_maximized = 0;
  	wWindowConfigure(wwin, x, y, w, h);
  	wWindowSynthConfigureNotify(wwin);
@@ -78,7 +111,7 @@ index 20a8442d..75b42c26 100644
  
  	WMPostNotificationName(WMNChangedState, wwin, "maximize");
  }
-@@ -1067,6 +1088,7 @@ void wFullscreenMonitorsWindow(WWindow *wwin, unsigned long top, unsigned long b
+@@ -1067,6 +1098,7 @@ void wFullscreenMonitorsWindow(WWindow *wwin, unsigned long top, unsigned long b
  		return;
  	}
  
@@ -86,7 +119,7 @@ index 20a8442d..75b42c26 100644
  	wwin->flags.fullscreen = True;
  	wWindowConfigureBorders(wwin);
  	ChangeStackingLevel(wwin->frame->core, WMFullscreenLevel);
-@@ -1102,6 +1124,7 @@ void wFullscreenWindow(WWindow *wwin)
+@@ -1102,6 +1134,7 @@ void wFullscreenWindow(WWindow *wwin)
  	if (wwin->flags.fullscreen)
  		return;
  
@@ -94,7 +127,7 @@ index 20a8442d..75b42c26 100644
  	wwin->flags.fullscreen = True;
  
  	wWindowConfigureBorders(wwin);
-@@ -1144,6 +1167,7 @@ void wUnfullscreenWindow(WWindow *wwin)
+@@ -1144,6 +1177,7 @@ void wUnfullscreenWindow(WWindow *wwin)
  			 wwin->bfs_geometry.width, wwin->bfs_geometry.height);
  
  	wWindowConfigureBorders(wwin);
@@ -168,6 +201,18 @@ index 18de402a..1233e5b1 100644
  		/* Ignore tiny position adjustments from client ConfigureRequests to prevent
  		 * window jitters (e.g., VirtualBox sending incremental 1-2px corrections). */
  		if (wwin->flags.mapped && !wwin->moveresize.active && (xcre->value_mask & (CWX | CWY))) {
+diff --git a/src/moveres.c b/src/moveres.c
+index 30d5e27c..724b0abe 100644
+--- a/src/moveres.c
++++ b/src/moveres.c
+@@ -2322,6 +2322,7 @@ void wMouseResizeWindow(WWindow * wwin, XEvent * ev)
+ 
+ 				wWindowConfigure(wwin, fx, fy, fw, fh - vert_border);
+ 				wWindowSynthConfigureNotify(wwin);
++				update_saved_geometry(wwin);
+ 			}
+ 			if (wwin->moveresize.active) {
+ 				XUngrabPointer(dpy, CurrentTime);
 diff --git a/src/randr.c b/src/randr.c
 index d06a3c90..284d3de7 100644
 --- a/src/randr.c
@@ -181,7 +226,7 @@ index d06a3c90..284d3de7 100644
      wNETWMUpdateWorkarea(scr);
  
 diff --git a/src/screen.c b/src/screen.c
-index 6332e90c..83ae09bb 100644
+index 6332e90c..8481a207 100644
 --- a/src/screen.c
 +++ b/src/screen.c
 @@ -64,6 +64,10 @@
@@ -251,11 +296,11 @@ index 6332e90c..83ae09bb 100644
 + * strut counts from the edge of the screen, and is wrong after that moved. */
 +static void dropAbsurdReservations(WArea *area, WMRect rect)
 +{
-+	if (area->x2 - area->x1 < rect.size.width / 2) {
++	if (area->x2 - area->x1 < (int)rect.size.width / 2) {
 +		area->x1 = rect.pos.x;
 +		area->x2 = rect.pos.x + rect.size.width;
 +	}
-+	if (area->y2 - area->y1 < rect.size.height / 2) {
++	if (area->y2 - area->y1 < (int)rect.size.height / 2) {
 +		area->y1 = rect.pos.y;
 +		area->y2 = rect.pos.y + rect.size.height;
 +	}
@@ -326,7 +371,7 @@ index 199fa37b..f6183a1d 100644
  void create_logo_image(WScreen *scr);
  #endif
 diff --git a/src/window.c b/src/window.c
-index 5e60c648..104004ff 100644
+index 5e60c648..bea2f02c 100644
 --- a/src/window.c
 +++ b/src/window.c
 @@ -1319,6 +1319,13 @@ WWindow *wManageWindow(WScreen *scr, Window window)
@@ -343,7 +388,7 @@ index 5e60c648..104004ff 100644
  	wWindowConfigure(wwin, x, y, width, height);
  
  #ifdef USE_XSHAPE
-@@ -2223,6 +2230,94 @@ void wWindowSynthConfigureNotify(WWindow *wwin)
+@@ -2223,6 +2230,95 @@ void wWindowSynthConfigureNotify(WWindow *wwin)
  	XFlush(dpy);
  }
  
@@ -357,7 +402,8 @@ index 5e60c648..104004ff 100644
 + *
 + * from: only along the axes where the window is within this area now, or too
 + * large for it, so a window the user moved across its edge stays there. NULL
-+ * for both axes.
++ * for both axes. Nothing changes while the struts may be those of the monitors
++ * before: the windows are fitted when fit_timer fires.
 + *----------------------------------------------------------------------
 + */
 +void wWindowFitUsableArea(WWindow *wwin, const WArea *from, int *x, int *y, int *width, int *height)
@@ -372,7 +418,7 @@ index 5e60c648..104004ff 100644
 +	Bool fit_x = True, fit_y = True;
 +	unsigned int new_width, new_height;
 +
-+	if (wwin->flags.fullscreen || wwin->flags.maximized || wwin->flags.shaded ||
++	if (scr->fit_timer || wwin->flags.fullscreen || wwin->flags.maximized || wwin->flags.shaded ||
 +	    wwin->moveresize.active || level == WMDockLevel || level == WMDesktopLevel ||
 +	    wNETWMReservesArea(wwin))
 +		return;

@@ -1,4 +1,4 @@
-From 33b15d6afab4bc0feff94286a5502b8262ab6d9e Mon Sep 17 00:00:00 2001
+From ea5f3afb3ce478874a9c835a2bbb48637d518aab Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Sun, 27 Dec 2026 13:00:00 -0300
 Subject: [PATCH] xwl: take the process of an X11 dock-app from the X server

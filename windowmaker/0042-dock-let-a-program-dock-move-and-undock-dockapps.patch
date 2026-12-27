@@ -1,4 +1,4 @@
-From a6d4b13d8f2fe75bd72805a8ced4db66893d4478 Mon Sep 17 00:00:00 2001
+From 717f7683914c6fedd5074d9f3c00299cff27456e Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Sun, 27 Dec 2026 13:00:00 -0300
 Subject: [PATCH] dock: let a program dock, move and undock dockapps
@@ -16,16 +16,16 @@ on the root window, and changes there as it changes on the screen.
  src/Makefile.am   |   2 +
  src/appicon.c     |   5 +
  src/appicon.h     |   1 +
- src/dock.c        | 222 ++++++++++++++++++++++--
+ src/dock.c        | 252 +++++++++++++++++++++++++--
  src/dock.h        |  16 ++
- src/dockcontrol.c | 428 ++++++++++++++++++++++++++++++++++++++++++++++
+ src/dockcontrol.c | 434 ++++++++++++++++++++++++++++++++++++++++++++++
  src/dockcontrol.h |  55 ++++++
  src/dockedapp.c   |   2 +
  src/event.c       |   3 +
  src/screen.h      |   2 +
  src/startup.c     |   2 +
  src/workspace.c   |   2 +
- 13 files changed, 728 insertions(+), 13 deletions(-)
+ 13 files changed, 759 insertions(+), 18 deletions(-)
  create mode 100644 src/dockcontrol.c
  create mode 100644 src/dockcontrol.h
 
@@ -90,7 +90,7 @@ index 5507e1f2..d5b553f5 100644
  
  WAppIcon *wAppIconCreateForDock(WScreen *scr, const char *command, const char *wm_instance,
 diff --git a/src/dock.c b/src/dock.c
-index f0abe7af..41348a7a 100644
+index f0abe7af..57abb59f 100644
 --- a/src/dock.c
 +++ b/src/dock.c
 @@ -33,6 +33,7 @@
@@ -168,6 +168,15 @@ index f0abe7af..41348a7a 100644
  	/* make the settings panel be closed */
  	if (icon->panel)
  		DestroyDockAppSettingsPanel(icon->panel);
+@@ -3605,7 +3614,7 @@ static pid_t execCommand(WAppIcon *btn, const char *command, WSavedState *state)
+ 				state->workspace = scr->current_workspace;
+ 		}
+ 		wWindowAddSavedState(btn->wm_instance, btn->wm_class, cmdline, pid, state);
+-		wAddDeathHandler(pid, trackDeadProcess, btn->dock);
++		wAddDeathHandler(pid, trackDeadProcess, scr);
+ 	} else if (state) {
+ 		wfree(state);
+ 	}
 @@ -3813,6 +3822,7 @@ void wDockTrackWindowLaunch(WDock *dock, Window window)
  
  void wClipUpdateForWorkspaceChange(WScreen *scr, int workspace)
@@ -176,7 +185,52 @@ index f0abe7af..41348a7a 100644
  	if (!wPreferences.flags.noclip) {
  		scr->clip_icon->dock = scr->workspaces[workspace]->clip;
  		if (scr->current_workspace != workspace) {
-@@ -4432,6 +4442,7 @@ static void handleDockMove(WDock *dock, WAppIcon *aicon, XEvent *event)
+@@ -3848,13 +3858,12 @@ void wClipUpdateForWorkspaceChange(WScreen *scr, int workspace)
+ 	}
+ }
+ 
+-static void trackDeadProcess(pid_t pid, unsigned int status, void *cdata)
++static Bool finishDeadLaunch(WDock *dock, pid_t pid, unsigned int status)
+ {
+-	WDock *dock = cdata;
+ 	WAppIcon *icon;
+ 	int i;
+ 
+-	for (i = 0; i < dock->max_icons; i++) {
++	for (i = 0; dock && i < dock->max_icons; i++) {
+ 		icon = dock->icon_array[i];
+ 		if (!icon)
+ 			continue;
+@@ -3884,9 +3893,27 @@ static void trackDeadProcess(pid_t pid, unsigned int status, void *cdata)
+ 
+ 				wMessageDialog(dock->screen_ptr, _("Error"), msg, _("OK"), NULL, NULL);
+ 			}
+-			break;
++			return True;
+ 		}
+ 	}
++	return False;
++}
++
++/* The icon may be in another dock than the one it was launched from. */
++static void trackDeadProcess(pid_t pid, unsigned int status, void *cdata)
++{
++	WScreen *scr = cdata;
++	WDrawerChain *drawer;
++	int i;
++
++	if (finishDeadLaunch(scr->dock, pid, status))
++		return;
++	for (i = 0; i < scr->workspace_count; i++)
++		if (finishDeadLaunch(scr->workspaces[i]->clip, pid, status))
++			return;
++	for (drawer = scr->drawers; drawer; drawer = drawer->next)
++		if (finishDeadLaunch(drawer->adrawer, pid, status))
++			return;
+ }
+ 
+ /* This function is called when the dock switches state between
+@@ -4432,6 +4459,7 @@ static void handleDockMove(WDock *dock, WAppIcon *aicon, XEvent *event)
  				XUnmapWindow(dpy, scr->dock_shadow);
  				moveDock(dock, shad_x, shad_y);
  				XResizeWindow(dpy, scr->dock_shadow, ICON_SIZE, ICON_SIZE);
@@ -184,7 +238,7 @@ index f0abe7af..41348a7a 100644
  			}
  			if (head_changed) {
  				/* the icon yards of both monitors changed */
-@@ -5631,3 +5642,188 @@ void wDrawersRestoreState(WScreen *scr)
+@@ -5631,3 +5659,191 @@ void wDrawersRestoreState(WScreen *scr)
  		// Note: scr->drawers was updated when the the drawer was created
  	}
  }
@@ -285,9 +339,6 @@ index f0abe7af..41348a7a 100644
 +	WAppIcon *icon;
 +	int room, slot, step = 1;
 +
-+	/* An icon of every workspace may be among those that move on */
-+	if (dock->type == WM_CLIP && dock->screen_ptr->global_icon_count > 0)
-+		all_clips = True;
 +	while (dock->type == WM_DOCK && getDrawer(dock->screen_ptr, *y))
 +		(*y)++;
 +	if (!slotExists(dock, x, *y))
@@ -296,6 +347,12 @@ index f0abe7af..41348a7a 100644
 +		step = -1;
 +		if (!findRoom(dock, moving, all_clips, x, *y, step, &room))
 +			return False;
++	}
++	/* An icon of every workspace moves on in all of them */
++	for (slot = *y; !all_clips && slot != room; slot += step) {
++		icon = iconAtSlot(dock, x, slot);
++		if (icon && icon != moving && icon->omnipresent)
++			return wDockMakeRoom(dock, moving, True, x, y);
 +	}
 +	for (slot = room; slot != *y; ) {
 +		slot -= step;
@@ -402,10 +459,10 @@ index bd87cb50..d673cbf1 100644
  RImage *wClipMakeTile(RImage *normalTile);
 diff --git a/src/dockcontrol.c b/src/dockcontrol.c
 new file mode 100644
-index 00000000..b03d8b5c
+index 00000000..e35c20c1
 --- /dev/null
 +++ b/src/dockcontrol.c
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,434 @@
 +/*
 + *  Window Maker window manager
 + *
@@ -655,12 +712,18 @@ index 00000000..b03d8b5c
 +/* Whether the clip of each workspace can take one more icon. */
 +static Bool clipsHaveRoom(WScreen *scr)
 +{
-+	int i;
++	WDock *clip;
++	int i, icons;
 +
-+	for (i = 0; i < scr->workspace_count; i++)
-+		if (scr->workspaces[i]->clip->icon_count + scr->global_icon_count >=
-+		    scr->workspaces[i]->clip->max_icons)
++	for (i = 0; i < scr->workspace_count; i++) {
++		clip = scr->workspaces[i]->clip;
++		icons = clip->icon_count;
++		/* Those of every workspace are in the Clip of the current one */
++		if (i != scr->current_workspace)
++			icons += scr->global_icon_count;
++		if (icons >= clip->max_icons)
 +			return False;
++	}
 +	return True;
 +}
 +
