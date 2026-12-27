@@ -17,13 +17,13 @@ on the root window, and changes there as it changes on the screen.
  src/appicon.c     |    5 +++++
  src/dock.c        |  132 ++++++++++++++++++++++++++++++++++++++++++++++++++
  src/dock.h        |   12 ++++++++++++
- src/dockcontrol.c |  390 ++++++++++++++++++++++++++++++++++++++++++++++++++
- src/dockcontrol.h |   52 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ src/dockcontrol.c |  391 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ src/dockcontrol.h |   53 ++++++++++++++++++++++++++++++++++++++++++++++++++
  src/dockedapp.c   |    2 ++
  src/event.c       |    3 +++
  src/screen.h      |    2 ++
  src/startup.c     |    2 ++
- 11 files changed, 603 insertions(+), 0 deletions(-)
+ 11 files changed, 605 insertions(+), 0 deletions(-)
 
 diff --git a/po/Makefile.am b/po/Makefile.am
 --- a/po/Makefile.am
@@ -270,7 +270,7 @@ diff --git a/src/dockcontrol.c b/src/dockcontrol.c
 new file mode 100644
 --- /dev/null
 +++ b/src/dockcontrol.c
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,391 @@
 +/*
 + *  Window Maker window manager
 + *
@@ -524,15 +524,16 @@ new file mode 100644
 +	int x, y;
 +	const char *error;
 +
-+	if (!*fields[4] || !*fields[5] || !*fields[7])
++	if (!*fields[4] || !*fields[5] || !*fields[8])
 +		return "bad-request";
 +	error = findPlace(scr, fields, NULL, &dock, &x, &y);
 +	if (error)
 +		return error;
-+	icon = wDockAddApplication(dock, fields[7], fields[4], fields[5], x, y);
++	icon = wDockAddApplication(dock, fields[8], fields[4], fields[5], x, y);
 +	if (!icon)
 +		return "full";
 +	icon->auto_launch = atoi(fields[6]) != 0;
++	icon->lock = atoi(fields[7]) != 0;
 +	if (dock->type == WM_CLIP && atoi(fields[1]) < 0)
 +		wClipMakeIconOmnipresent(icon, True);
 +	return NULL;
@@ -548,7 +549,7 @@ new file mode 100644
 +	if (!icon)
 +		return "gone";
 +	if (icon->editing)
-+		return "locked";
++		return "busy";
 +	error = findPlace(scr, fields + 6, icon, &dock, &x, &y);
 +	if (error)
 +		return error;
@@ -569,8 +570,8 @@ new file mode 100644
 +
 +	if (!icon)
 +		return "gone";
-+	if (icon->lock || icon->editing)
-+		return "locked";
++	if (icon->editing)
++		return "busy";
 +	owner = icon->icon->owner;
 +	pid = icon->launching ? icon->pid : 0;
 +	wDockDetach(icon->dock, icon);
@@ -596,7 +597,7 @@ new file mode 100644
 +	int fields;
 +	const char *(*run)(WScreen *, char **);
 +} requests[] = {
-+	{ "add", 8, addIcon },
++	{ "add", 9, addIcon },
 +	{ "move", 10, moveIcon },
 +	{ "remove", 6, removeIcon },
 +	{ "autolaunch", 7, setAutoLaunch },
@@ -649,7 +650,7 @@ new file mode 100644
 +		return True;
 +	/* A dialog or a drag holds on to icons. */
 +	if (scr->flags.startup || !WCHECK_STATE(WSTATE_NORMAL))
-+		error = "locked";
++		error = "busy";
 +	else
 +		error = run(scr, line);
 +	XFree(line);
@@ -665,7 +666,7 @@ diff --git a/src/dockcontrol.h b/src/dockcontrol.h
 new file mode 100644
 --- /dev/null
 +++ b/src/dockcontrol.h
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,53 @@
 +/*
 + *  Window Maker window manager
 + *
@@ -701,14 +702,15 @@ new file mode 100644
 + * (PLACE to CLASS); X and Y are "-" for the first free place; WORKSPACE is
 + * -1 for all of them, else the Clip is the one shown now:
 + *
-+ *   add  PLACE  WORKSPACE  X  Y  INSTANCE  CLASS  AUTOLAUNCH  COMMAND
++ *   add  PLACE  WORKSPACE  X  Y  INSTANCE  CLASS  AUTOLAUNCH  LOCKED  COMMAND
 + *   move  ICON  PLACE  WORKSPACE  X  Y
 + *   remove  ICON
 + *   autolaunch  ICON  0|1
 + *
 + * An icon in the way moves on, with the ones right after it. The answer is
 + * in _WINDOWMAKER_DOCK_REPLY of the same window: "ok", or "error" and one of
-+ * bad-request, no-place, full, gone or locked.
++ * bad-request, no-place, full, gone or busy. A locked icon is removed too: it
++ * is for the client to ask first.
 + */
 +
 +/* True if the client message was a request. */
