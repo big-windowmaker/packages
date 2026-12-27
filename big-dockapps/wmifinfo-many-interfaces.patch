@@ -2,8 +2,9 @@ wmifinfo: more than ten network interfaces
 
 The list had room for ten names and was written past its end: with a few
 containers or virtual machines running, wmifinfo crashed at start. It
-now takes 64 and leaves out their far ends (veth, vnet). Without -i it
-starts with the interface of the default route, not the last one found.
+now takes 64 and leaves out their far ends (veth, vnet), unless -i asks
+for one. Without -i it starts with the interface of the default route,
+not the last one found.
 
 --- a/wmifinfo/wmifinfo.c
 +++ b/wmifinfo/wmifinfo.c
@@ -16,7 +17,15 @@ starts with the interface of the default route, not the last one found.
  #ifdef linux
  #define DELAY 1000000L
  #define USEC_PER_SEC 1000000L
-@@ -158,6 +158,23 @@
+@@ -92,6 +92,7 @@ char *exec_down;
+ 
+ int mode = MODE_LED;
+ char startif[16] = "";
++char askedif[16] = "";	/* -i */
+ char ifname[MAXIFS][16];
+ int ifaces;
+ int ifno = 0;
+@@ -158,6 +159,23 @@ void drawhwaddr(unsigned char *addr)
  	}
  }
  
@@ -40,7 +49,7 @@ starts with the interface of the default route, not the last one found.
  int main(int argc, char *argv[])
  {
  
-@@ -175,6 +192,7 @@
+@@ -175,6 +193,7 @@ int main(int argc, char *argv[])
  	exec_down = exec_dflt;
  
  	parse_cmdline(argc, argv);
@@ -48,7 +57,7 @@ starts with the interface of the default route, not the last one found.
  
  	initXwindow(argc, argv);
  
-@@ -193,7 +211,7 @@
+@@ -193,7 +212,7 @@ int main(int argc, char *argv[])
  	/* Initialize global variables */
  
  	fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
@@ -57,27 +66,28 @@ starts with the interface of the default route, not the last one found.
  	ifc.ifc_buf = malloc(ifc.ifc_len);
  
  	while(1) {
-@@ -320,7 +338,7 @@
+@@ -320,7 +339,8 @@ void parse_cmdline(int argc, char *argv[])
  				exec_down = strdup(optarg);
  				break;
  			case 'i' :
 -				strncpy(startif, optarg, sizeof(startif));
 +				snprintf(startif, sizeof(startif), "%s", optarg);
++				strcpy(askedif, startif);
  				break;
  			case 'l' :
  				mode = MODE_LCD;
-@@ -634,6 +652,10 @@
+@@ -634,6 +654,10 @@ void addifname(char *name)
  
  	if(strcmp(name, "lo") == 0) return;
  	if(strncmp(name, "vlan", 4) == 0) return;
-+	/* the far ends of containers and virtual machines */
-+	if(strncmp(name, "veth", 4) == 0) return;
-+	if(strncmp(name, "vnet", 4) == 0) return;
++	/* the far ends of containers and virtual machines, unless asked for */
++	if((strncmp(name, "veth", 4) == 0 || strncmp(name, "vnet", 4) == 0)
++	   && strcasecmp(name, askedif) != 0) return;
 +	if(ifaces == MAXIFS || strlen(name) >= sizeof(ifname[0])) return;
  
  	for(i=0; i<ifaces; i++) {
  		if(strcmp(ifname[i], name) == 0) return;
-@@ -694,7 +716,7 @@
+@@ -694,7 +718,7 @@ void getifnames(void)
  
  	fclose(f);
  

@@ -1,4 +1,4 @@
-From 1c83ba98d05ada88a126548447677658b82a7c8a Mon Sep 17 00:00:00 2001
+From d503c8eb7a1806712c8b596745aa53564b9580fe Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Sun, 27 Dec 2026 19:55:13 -0300
 Subject: [PATCH] window: Modal dialogs block the window they belong to
@@ -13,14 +13,14 @@ even if the toolkit filled in a position.
 ---
  src/actions.c     |  39 +++++++++++++++++-
  src/actions.h     |   1 +
- src/client.c      |   2 +
+ src/client.c      |   6 +++
  src/cycling.c     |   4 ++
  src/event.c       |  13 ++++++
  src/switchpanel.c |   7 ++++
  src/window.c      | 101 +++++++++++++++++++++++++++++++---------------
- src/window.h      |   2 +
+ src/window.h      |   3 ++
  src/wmspec.c      |  11 ++++-
- 9 files changed, 145 insertions(+), 35 deletions(-)
+ 9 files changed, 150 insertions(+), 35 deletions(-)
 
 diff --git a/src/actions.c b/src/actions.c
 index e62abee4..86f7b9eb 100644
@@ -113,15 +113,19 @@ index 8a69cac8..188eeb26 100644
  void wFullscreenMonitorsWindow(WWindow *wwin, unsigned long top, unsigned long bottom,
  					unsigned long left, unsigned long right);
 diff --git a/src/client.c b/src/client.c
-index 1233e5b1..be61581c 100644
+index 1233e5b1..dd28f805 100644
 --- a/src/client.c
 +++ b/src/client.c
-@@ -579,6 +579,8 @@ void wClientCheckProperty(WWindow * wwin, XPropertyEvent * event)
+@@ -579,6 +579,12 @@ void wClientCheckProperty(WWindow * wwin, XPropertyEvent * event)
  					}
  				}
  				wwin->transient_for = new_owner;
-+				if (wwin->frame)
++				if (wwin->frame) {
++					/* raising follows child_of recursively: no cycles */
++					if (owner && wWindowBelongsTo(owner, wwin))
++						owner = NULL;
 +					wwin->frame->core->stacking->child_of = owner ? owner->frame->core : NULL;
++				}
  				if (new_owner == None) {
  					if (WFLAGP(wwin, no_miniaturizable)) {
  						wwin->client_flags.no_miniaturizable = 0;
@@ -185,7 +189,7 @@ index 223d38c2..64b9724b 100644
  		    (wwin->flags.mapped || wwin->flags.shaded || include_unmapped)) {
  			if (class_only)
 diff --git a/src/window.c b/src/window.c
-index bea2f02c..02dffc0d 100644
+index bea2f02c..4458dc7d 100644
 --- a/src/window.c
 +++ b/src/window.c
 @@ -679,6 +679,30 @@ static int matchIdentifier(const void *item, const void *cdata)
@@ -288,7 +292,7 @@ index bea2f02c..02dffc0d 100644
  }
  
 +/* Whether the window is a transient of the owner, or of one of its transients */
-+static Bool belongsTo(WWindow *wwin, WWindow *owner)
++Bool wWindowBelongsTo(WWindow *wwin, WWindow *owner)
 +{
 +	int remaining = owner->screen_ptr->window_count;	/* WM_TRANSIENT_FOR can form a cycle */
 +
@@ -303,10 +307,10 @@ index bea2f02c..02dffc0d 100644
 +{
 +	WWindow *blocker = NULL;
 +	WWindow *tmp = wwin->screen_ptr->focused_window;
-+	int remaining = wwin->screen_ptr->window_count;	/* as in belongsTo() */
++	int remaining = wwin->screen_ptr->window_count;	/* as in wWindowBelongsTo() */
 +
 +	while (tmp && remaining > 0) {
-+		if (tmp != wwin && tmp->flags.modal && !WFLAGP(tmp, no_focusable) && belongsTo(tmp, wwin)) {
++		if (tmp != wwin && tmp->flags.modal && !WFLAGP(tmp, no_focusable) && wWindowBelongsTo(tmp, wwin)) {
 +			blocker = wwin = tmp;
 +			tmp = wwin->screen_ptr->focused_window;
 +			remaining--;
@@ -342,7 +346,7 @@ index bea2f02c..02dffc0d 100644
  		    && XGrabPointer(dpy, wwin->frame->titlebar->window, False,
  				    ButtonMotionMask | ButtonReleaseMask | ButtonPressMask,
 diff --git a/src/window.h b/src/window.h
-index cf0294b9..be577407 100644
+index cf0294b9..31bb971d 100644
 --- a/src/window.h
 +++ b/src/window.h
 @@ -290,6 +290,7 @@ typedef struct WWindow {
@@ -353,11 +357,12 @@ index cf0294b9..be577407 100644
  		unsigned int net_skip_pager:1;
  		unsigned int net_handle_icon:1;
  		unsigned int net_show_desktop:1;
-@@ -354,6 +355,7 @@ WWindow *wManageWindow(WScreen *scr, Window window);
+@@ -354,6 +355,8 @@ WWindow *wManageWindow(WScreen *scr, Window window);
  
  void wUnmanageWindow(WWindow *wwin, Bool restore, Bool destroyed);
  
 +WWindow *wWindowGetBlocker(WWindow *wwin);
++Bool wWindowBelongsTo(WWindow *wwin, WWindow *owner);
  void wWindowSingleFocus(WWindow *wwin);
  void wWindowFocusPrev(WWindow *wwin, Bool inSameWorkspace);
  void wWindowFocusNext(WWindow *wwin, Bool inSameWorkspace);

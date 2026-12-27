@@ -1,0 +1,144 @@
+From 6c37c9b46a100bac2149f6f41374440d52ddcb22 Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Sun, 27 Dec 2026 20:38:05 -0300
+Subject: [PATCH 250/250] toolkit: A game that opens at the size of the output
+ is left alone
+
+Without decorations it was asked to leave room for the panels: the
+placement asked before the window was on a workspace.
+---
+ src/toolkit/window.c    |  1 -
+ src/toolkit/workspace.c | 46 ++++++++++++++++++++++++++++++++---------
+ 2 files changed, 36 insertions(+), 11 deletions(-)
+
+diff --git a/src/toolkit/window.c b/src/toolkit/window.c
+index 7b6d0806..d270afd9 100644
+--- a/src/toolkit/window.c
++++ b/src/toolkit/window.c
+@@ -612,7 +612,6 @@ void wlmtk_window_fit(
+         to_ptr->y, to_ptr->height);
+ 
+     if (fit.x != box.x || fit.y != box.y) {
+-        // Not on a workspace yet, while it is placed.
+         int x, y;
+         wlmtk_element_t *element_ptr = wlmtk_window_element(window_ptr);
+         wlmtk_element_get_position(element_ptr, &x, &y);
+diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
+index 6c7a93bf..604756c1 100644
+--- a/src/toolkit/workspace.c
++++ b/src/toolkit/workspace.c
+@@ -189,7 +189,7 @@ static void _wlmtk_workspace_pointer_position(
+     wlmtk_workspace_t *workspace_ptr,
+     double *x_ptr,
+     double *y_ptr);
+-static void _wlmtk_workspace_place_window(
++static bool _wlmtk_workspace_place_window(
+     wlmtk_workspace_t *workspace_ptr,
+     wlmtk_window_t *window_ptr,
+     const wlmtk_window_placement_hint_t *hint_ptr);
+@@ -703,7 +703,8 @@ void wlmtk_workspace_map_window_with_hint(
+ {
+     BS_ASSERT(NULL == wlmtk_window_get_workspace(window_ptr));
+ 
+-    _wlmtk_workspace_place_window(workspace_ptr, window_ptr, hint_ptr);
++    bool may_fit = _wlmtk_workspace_place_window(
++        workspace_ptr, window_ptr, hint_ptr);
+ 
+     wlmtk_element_set_visible(wlmtk_window_element(window_ptr), true);
+     wlmtk_container_add_element(
+@@ -712,6 +713,12 @@ void wlmtk_workspace_map_window_with_hint(
+     bs_dllist_push_front(&workspace_ptr->windows,
+                          wlmtk_dlnode_from_window(window_ptr));
+     wlmtk_window_set_workspace(window_ptr, workspace_ptr);
++    if (may_fit) {
++        struct wlr_box box = wlmtk_window_get_bounding_box(window_ptr);
++        struct wlr_box usable = _wlmtk_workspace_usable_area(
++            workspace_ptr, wlmtk_window_get_wlr_output(window_ptr));
++        wlmtk_window_fit(window_ptr, &box, &box, &usable);
++    }
+     _wlmtk_workspace_reactivate(workspace_ptr, window_ptr);
+ 
+     if (NULL != workspace_ptr->desktop_ptr) {
+@@ -1779,19 +1786,21 @@ void _wlmtk_workspace_pointer_position(wlmtk_workspace_t *workspace_ptr,
+  * @param workspace_ptr
+  * @param window_ptr
+  * @param hint_ptr            May be NULL.
++ *
++ * @return Whether the window should shrink into the usable area.
+  */
+-void _wlmtk_workspace_place_window(wlmtk_workspace_t *workspace_ptr,
++bool _wlmtk_workspace_place_window(wlmtk_workspace_t *workspace_ptr,
+                                    wlmtk_window_t *window_ptr,
+                                    const wlmtk_window_placement_hint_t *hint_ptr)
+ {
+     if (wlmtk_window_is_placed(window_ptr)) {
+         wlmtk_workspace_confine_within(workspace_ptr, window_ptr);
+-        return;
++        return false;
+     }
+     struct wlr_box wbox = wlmtk_window_get_bounding_box(window_ptr);
+     if (0 >= wbox.width || 0 >= wbox.height) {
+         wlmtk_workspace_confine_within(workspace_ptr, window_ptr);
+-        return;
++        return false;
+     }
+     wlmtk_window_set_placed(window_ptr);
+ 
+@@ -1820,7 +1829,7 @@ void _wlmtk_workspace_place_window(wlmtk_workspace_t *workspace_ptr,
+     }
+     struct wlr_box usable = _wlmtk_workspace_usable_area(
+         workspace_ptr, wlr_output_ptr);
+-    if (wlr_box_empty(&usable)) return;
++    if (wlr_box_empty(&usable)) return false;
+ 
+     wlmtk_window_placement_t policy = WLMTK_WINDOW_PLACEMENT_SMART;
+     if (NULL != workspace_ptr->desktop_ptr) {
+@@ -1849,7 +1858,9 @@ void _wlmtk_workspace_place_window(wlmtk_workspace_t *workspace_ptr,
+     }
+ 
+     // Keep it within the usable area. If larger, align at the top-left.
+-    if (NULL == hint_ptr || !hint_ptr->has_position || !hint_ptr->exact) {
++    bool may_fit = NULL == hint_ptr ||
++        !hint_ptr->has_position || !hint_ptr->exact;
++    if (may_fit) {
+         wbox.x = BS_MAX(usable.x, BS_MIN(wbox.x, usable.x + usable.width - wbox.width));
+         wbox.y = BS_MAX(usable.y, BS_MIN(wbox.y, usable.y + usable.height - wbox.height));
+     }
+@@ -1857,9 +1868,7 @@ void _wlmtk_workspace_place_window(wlmtk_workspace_t *workspace_ptr,
+     wlmtk_element_set_position(
+         wlmtk_window_element(window_ptr), wbox.x - dx, wbox.y - dy);
+     wlmtk_window_position_changed(window_ptr);
+-    if (NULL == hint_ptr || !hint_ptr->has_position || !hint_ptr->exact) {
+-        wlmtk_window_fit(window_ptr, &wbox, &wbox, &usable);
+-    }
++    return may_fit;
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -3867,6 +3876,23 @@ void test_fit(bs_test_t *test_ptr)
+     WLMTK_TEST_VERIFY_WLRBOX_EQ(
+         test_ptr, 0, 0, 1000, 600, wlmtk_window_get_bounding_box(w));
+ 
++    // Also one that has that size when it opens.
++    wlmtk_fake_element_t *fe_ptr = wlmtk_fake_element_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, fe_ptr);
++    wlmtk_fake_element_set_dimensions(fe_ptr, 1000, 600);
++    wlmtk_window_t *game = wlmtk_test_window_create(&fe_ptr->element);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, game);
++    wlmtk_window_commit_size(game, 1000, 600);
++    wlmtk_util_test_wlr_box_listener_t request = {};
++    wlmtk_util_connect_test_wlr_box_listener(
++        &wlmtk_window_events(game)->request_size, &request);
++    wlmtk_workspace_map_window(ws_ptr, game);
++    BS_TEST_VERIFY_EQ(test_ptr, 0, request.calls);
++    wlmtk_util_disconnect_listener(&request.listener);
++    wlmtk_workspace_unmap_window(ws_ptr, game);
++    wlmtk_window_destroy(game);
++    wlmtk_element_destroy(&fe_ptr->element);
++
+     test_fit_teardown(&t);
+ }
+ 
+-- 
+2.56.1
+

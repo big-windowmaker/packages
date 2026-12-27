@@ -1,7 +1,7 @@
 From bda7302a679c71dfdfee4c7717aa072e1e8274c2 Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Sun, 27 Dec 2026 19:49:13 -0300
-Subject: [PATCH 247/247] xdg_toplevel, xwl_surface: Tell the window its parent
+Subject: [PATCH 247/250] xdg_toplevel, xwl_surface: Tell the window its parent
  and if it is modal
 
 Modal comes from xdg_wm_dialog_v1 (GTK 4, Qt 6), from the X11 window
