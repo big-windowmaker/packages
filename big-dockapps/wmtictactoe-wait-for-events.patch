@@ -1,0 +1,120 @@
+wmtictactoe: waits for a click
+
+It looked for events 50 times per second, and after a game blinked the
+result until the next click. The result now stops blinking after 6 s.
+A draw read the board from outside of the array. main() returns int, as
+GCC 15 requires.
+
+--- a/wmtictactoe/wmtictactoe/wmtictactoe.c
++++ b/wmtictactoe/wmtictactoe/wmtictactoe.c
+@@ -33,6 +33,7 @@
+ #include <unistd.h>
+ #include <string.h>
+ 
++#include <poll.h>
+ #include <X11/Xlib.h>
+ #include <X11/xpm.h>
+ #include <X11/extensions/shape.h>
+@@ -48,8 +49,8 @@
+ #define TRUE            1
+ #define FALSE           0
+ 
+-#define USLEEP          20000
+-#define BLINK           200000
++#define BLINK           200
++#define BLINKS          30
+ 
+ #define LEGENDA_VAZIO   0
+ #define LEGENDA_USUARIO 1
+@@ -123,7 +124,8 @@
+ // ----------------------------------------------------------
+ // declaracao das funcoes do sistema
+ 
+-void    main (int argc, char *argv[]);
++int     main (int argc, char *argv[]);
++void    espera (int ms);
+ void    usage (void);
+ void    printversion (void);
+ void    readfile (void);
+@@ -168,7 +170,7 @@
+ //        in: argc - numero de argumentos passados por linha d comando
+ //            argv - vetor com os argumentos
+ //       out: nada
+-void main (int argc, char *argv[])
++int main (int argc, char *argv[])
+ {
+ 	int     i;
+ 
+@@ -446,6 +448,20 @@
+ }
+ 
+ // -------------------------------------------------------------------------------------
++//    funcao: espera
++// descricao: espera um evento do servidor X
++//        in: tempo maximo em milissegundos; -1 para esperar sem limite
++//       out: nada
++void
++espera (int ms)
++{
++	struct pollfd servidor = {ConnectionNumber (display), POLLIN, 0};
++
++	if (!XPending (display))
++		poll (&servidor, 1, ms);
++}
++
++// -------------------------------------------------------------------------------------
+ //    funcao: piscaVencedor
+ // descricao: pisca as jogadas da sequencia especifica vencedora
+ //        in: nada
+@@ -454,9 +470,10 @@
+ piscaVencedor ()
+ {
+ 	int     mostra = 0;
++	int     piscadas = 0;
+ 	int     i;
+ 	int     seq = verificaSequencia ();
+-	int     jogador = tabuleiro[sequencias[seq][0]];
++	int     jogador = seq < 0 ? 0 : tabuleiro[sequencias[seq][0]];	// -2: empate
+ 	XEvent  Event;
+ 
+ 	// incrementa o score do vencedor
+@@ -484,7 +501,9 @@
+ 	while (1) {
+ 		RedrawWindow ();
+ 
+-		usleep (BLINK);
++		// depois de algum tempo o resultado fica parado na tela
++		espera (piscadas < BLINKS ? BLINK : -1);
++		piscadas++;
+ 		while (XPending (display)) {
+ 			XNextEvent (display, &Event);
+ 			switch (Event.type) {
+@@ -528,7 +547,7 @@
+ 				for (i = 0; i < 3; i++)
+ 					desenhaLimpa (sequencias[seq][i]);
+ 		}
+-		mostra = !mostra;
++		mostra = !mostra || piscadas >= BLINKS;
+ 	}
+ }
+ 
+@@ -633,7 +652,8 @@
+ 			}
+ 
+ 		}
+-		usleep (USLEEP);
++		RedrawWindowXY (0, 60);
++		espera (-1);
+ 	}
+ }
+ 
+@@ -700,7 +720,8 @@
+ 			}
+ 
+ 		}
+-		usleep (USLEEP);
++		RedrawWindow ();
++		espera (-1);
+ 	}
+ 
+ }

@@ -1,0 +1,88 @@
+wmifinfo: more than ten network interfaces
+
+The list had room for ten names and was written past its end: with a few
+containers or virtual machines running, wmifinfo crashed at start. It
+now takes 64 and leaves out their far ends (veth, vnet). Without -i it
+starts with the interface of the default route, not the last one found.
+
+--- a/wmifinfo/wmifinfo.c
++++ b/wmifinfo/wmifinfo.c
+@@ -46,7 +46,7 @@
+ #include "bitmaps/wmifinfo_lcd.xbm"
+ #include "bitmaps/wmifinfo_lcd.xpm"
+ 
+-#define MAXIFS 10
++#define MAXIFS 64
+ #ifdef linux
+ #define DELAY 1000000L
+ #define USEC_PER_SEC 1000000L
+@@ -158,6 +158,23 @@
+ 	}
+ }
+ 
++/* Without -i: starts with the interface of the default route */
++void startwithroute(void)
++{
++	FILE *f = fopen("/proc/net/route", "r");
++	char buf[256], name[16];
++	unsigned int dest;
++
++	if(f == NULL) return;
++	while(fgets(buf, sizeof(buf), f)) {
++		if(sscanf(buf, "%15s %x", name, &dest) == 2 && dest == 0) {
++			strcpy(startif, name);
++			break;
++		}
++	}
++	fclose(f);
++}
++
+ int main(int argc, char *argv[])
+ {
+ 
+@@ -175,6 +192,7 @@
+ 	exec_down = exec_dflt;
+ 
+ 	parse_cmdline(argc, argv);
++	if(startif[0] == 0) startwithroute();
+ 
+ 	initXwindow(argc, argv);
+ 
+@@ -193,7 +211,7 @@
+ 	/* Initialize global variables */
+ 
+ 	fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
+-	ifc.ifc_len = sizeof(struct ifreq) * 10;
++	ifc.ifc_len = sizeof(struct ifreq) * MAXIFS;
+ 	ifc.ifc_buf = malloc(ifc.ifc_len);
+ 
+ 	while(1) {
+@@ -320,7 +338,7 @@
+ 				exec_down = strdup(optarg);
+ 				break;
+ 			case 'i' :
+-				strncpy(startif, optarg, sizeof(startif));
++				snprintf(startif, sizeof(startif), "%s", optarg);
+ 				break;
+ 			case 'l' :
+ 				mode = MODE_LCD;
+@@ -634,6 +652,10 @@
+ 
+ 	if(strcmp(name, "lo") == 0) return;
+ 	if(strncmp(name, "vlan", 4) == 0) return;
++	/* the far ends of containers and virtual machines */
++	if(strncmp(name, "veth", 4) == 0) return;
++	if(strncmp(name, "vnet", 4) == 0) return;
++	if(ifaces == MAXIFS || strlen(name) >= sizeof(ifname[0])) return;
+ 
+ 	for(i=0; i<ifaces; i++) {
+ 		if(strcmp(ifname[i], name) == 0) return;
+@@ -694,7 +716,7 @@
+ 
+ 	fclose(f);
+ 
+-	ifc.ifc_len = sizeof(struct ifreq) * 10;
++	ifc.ifc_len = sizeof(struct ifreq) * MAXIFS;
+ 
+ 	if(ioctl(fd, SIOCGIFCONF, &ifc) == -1) {
+ 		fprintf(stderr, "SIOCGIFCONF : Can't get list of interfaces : %s\n", strerror(errno));
