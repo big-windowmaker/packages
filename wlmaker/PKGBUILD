@@ -571,6 +571,12 @@
 #         ladrilho
 #   0245  A posição guardada de um dockapp vale também antes de haver uma
 #         ordem guardada (Dockapps.plist só com Cells)
+#   0246  Um diálogo modal bloqueia a janela que o abriu: ela fica com a
+#         aparência de desativada, o clique nela traz o diálogo para a frente
+#         e o Alt+Tab passa só pelo diálogo
+#   0247  O compositor sabe de quem é cada diálogo e se ele é modal também no
+#         GTK 3 (gtk_shell1), no xdg-dialog e no X11, e o abre centralizado na
+#         janela do programa e na área de trabalho dela
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
@@ -580,7 +586,7 @@
 #         wlmaker
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=35
+pkgrel=36
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -855,6 +861,8 @@ _patches=(
   0243-dock_control-Lets-programs-put-move-and-remove-dock-.patch
   0244-xwl-take-the-process-of-an-X11-dock-app-from-the-X-se.patch
   0245-dockapps-read-the-cells-stored-without-an-order.patch
+  0246-toolkit-Modal-dialogs-block-the-window-they-belong-t.patch
+  0247-xdg_toplevel-xwl_surface-Tell-the-window-its-parent-.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -1104,6 +1112,8 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             '1afb6ef487782c4153c96abcf15bd8be3029b2d322168981060deba7fe68717b'
             '43b1f2522bddeea8e3214ea99c5603bc2df43445607c859b94f1af9481b9f07a'
             '69d9f129a6f2cb8cb3215430f2d117f661a21462ed4c99ca4072a9d8e94281b2'
+            '9d88717b6ba6d077133426cce869c786840cc50a3f8951ca11aa98c99abff90b'
+            '19335bd389c9dfb08e6c4e4149e6479ee46980ba08c762ceeab3c4c51cd33eba'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5'

@@ -1,0 +1,947 @@
+From bda7302a679c71dfdfee4c7717aa072e1e8274c2 Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Sun, 27 Dec 2026 19:49:13 -0300
+Subject: [PATCH 247/247] xdg_toplevel, xwl_surface: Tell the window its parent
+ and if it is modal
+
+Modal comes from xdg_wm_dialog_v1 (GTK 4, Qt 6), from the X11 window
+state, or from gtk_shell1, new here: GTK 3 has no other way to tell. A
+modal dialog also opens on the workspace of the window it belongs to.
+---
+ protocols/CMakeLists.txt            |   6 +
+ src/CMakeLists.txt                  |   2 +
+ src/gtk_shell.c                     | 276 ++++++++++++++++++++++++++++
+ src/gtk_shell.h                     |  44 +++++
+ src/server.c                        |  18 +-
+ src/xdg_shell.c                     |  36 ++++
+ src/xdg_shell.h                     |   7 +
+ src/xdg_toplevel.c                  |  97 ++++++++--
+ src/xdg_toplevel.h                  |   6 +
+ src/xwl_surface.c                   |  69 +++++--
+ third_party/protocols/gtk-shell.xml |  64 +++++++
+ 11 files changed, 585 insertions(+), 40 deletions(-)
+ create mode 100644 src/gtk_shell.c
+ create mode 100644 src/gtk_shell.h
+ create mode 100644 third_party/protocols/gtk-shell.xml
+
+diff --git a/protocols/CMakeLists.txt b/protocols/CMakeLists.txt
+index 65762594..0e3b5576 100644
+--- a/protocols/CMakeLists.txt
++++ b/protocols/CMakeLists.txt
+@@ -36,6 +36,12 @@ waylandprotocol_add(
+   PROTOCOL_FILE "wlmaker-dock-control-unstable-v1.xml"
+   SIDE server)
+ 
++waylandprotocol_add(
++  wlmaker_protocols
++  BASE_NAME gtk-shell
++  PROTOCOL_FILE "${PROJECT_SOURCE_DIR}/third_party/protocols/gtk-shell.xml"
++  SIDE server)
++
+ waylandprotocol_add(
+   wlmaker_protocols
+   BASE_NAME ext-input-observation-v1
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 9584ff7d..cf1a8b26 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -68,6 +68,7 @@ set(public_header_files
+   dockapp_prefs.h
+   i18n.h
+   dockapps.h
++  gtk_shell.h
+   icon_manager.h
+   idle.h
+   input_observation.h
+@@ -114,6 +115,7 @@ target_sources(wlmaker_lib PRIVATE
+   i18n.c
+   dockapps.c
+   dynamic_workspaces.c
++  gtk_shell.c
+   icon_manager.c
+   force_close.c
+   idle.c
+diff --git a/src/gtk_shell.c b/src/gtk_shell.c
+new file mode 100644
+index 00000000..2673c8ce
+--- /dev/null
++++ b/src/gtk_shell.c
+@@ -0,0 +1,276 @@
++/* ========================================================================= */
++/**
++ * @file gtk_shell.c
++ *
++ * @copyright
++ * Copyright (c) 2026 Big WindowMaker contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#include "gtk_shell.h"
++
++#include <libbase/libbase.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <wayland-server-protocol.h>
++#define WLR_USE_UNSTABLE
++#include <wlr/types/wlr_compositor.h>
++#undef WLR_USE_UNSTABLE
++
++#include "gtk-shell-server-protocol.h"
++#include "toolkit/toolkit.h"
++#include "xdg_toplevel.h"
++
++/* == Declarations ========================================================= */
++
++/** State of a `gtk_surface1`. */
++typedef struct {
++    /** The surface. NULL once that one is destroyed. */
++    struct wlr_surface        *wlr_surface_ptr;
++    /** Listener for the `destroy` signal of the surface. */
++    struct wl_listener        surface_destroy_listener;
++} wlmaker_gtk_surface_t;
++
++static void _wlmaker_gtk_shell_bind(
++    struct wl_client *wl_client_ptr,
++    void *data_ptr,
++    uint32_t version,
++    uint32_t id);
++static void _wlmaker_gtk_shell_handle_get_gtk_surface(
++    struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr,
++    uint32_t id,
++    struct wl_resource *surface_resource_ptr);
++static void _wlmaker_gtk_shell_handle_set_startup_id(
++    struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr,
++    const char *startup_id_ptr);
++static void _wlmaker_gtk_shell_handle_system_bell(
++    struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr,
++    struct wl_resource *gtk_surface_resource_ptr);
++
++static void _wlmaker_gtk_surface_resource_destroy(
++    struct wl_resource *wl_resource_ptr);
++static void _wlmaker_gtk_surface_handle_surface_destroy(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmaker_gtk_surface_handle_set_dbus_properties(
++    struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr,
++    const char *application_id_ptr,
++    const char *app_menu_path_ptr,
++    const char *menubar_path_ptr,
++    const char *window_object_path_ptr,
++    const char *application_object_path_ptr,
++    const char *unique_bus_name_ptr);
++static void _wlmaker_gtk_surface_handle_set_modal(
++    struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr);
++static void _wlmaker_gtk_surface_handle_unset_modal(
++    struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr);
++static void _wlmaker_gtk_surface_handle_present(
++    struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr,
++    uint32_t time);
++
++/* == Data ================================================================= */
++
++/** Implementation of the requests of `gtk_shell1`. */
++static const struct gtk_shell1_interface _wlmaker_gtk_shell_implementation = {
++    .get_gtk_surface = _wlmaker_gtk_shell_handle_get_gtk_surface,
++    .set_startup_id = _wlmaker_gtk_shell_handle_set_startup_id,
++    .system_bell = _wlmaker_gtk_shell_handle_system_bell,
++};
++
++/** Implementation of the requests of `gtk_surface1`. */
++static const struct gtk_surface1_interface
++_wlmaker_gtk_surface_implementation = {
++    .set_dbus_properties = _wlmaker_gtk_surface_handle_set_dbus_properties,
++    .set_modal = _wlmaker_gtk_surface_handle_set_modal,
++    .unset_modal = _wlmaker_gtk_surface_handle_unset_modal,
++    .present = _wlmaker_gtk_surface_handle_present,
++};
++
++/* == Exported methods ===================================================== */
++
++/* ------------------------------------------------------------------------- */
++bool wlmaker_gtk_shell_create(struct wl_display *wl_display_ptr)
++{
++    return NULL != wl_global_create(
++        wl_display_ptr,
++        &gtk_shell1_interface,
++        1,
++        NULL,
++        _wlmaker_gtk_shell_bind);
++}
++
++/* == Local (static) methods =============================================== */
++
++/* ------------------------------------------------------------------------- */
++/** Binds the global for the client. There are no menus outside the window. */
++void _wlmaker_gtk_shell_bind(
++    struct wl_client *wl_client_ptr,
++    __UNUSED__ void *data_ptr,
++    uint32_t version,
++    uint32_t id)
++{
++    struct wl_resource *wl_resource_ptr = wl_resource_create(
++        wl_client_ptr, &gtk_shell1_interface, version, id);
++    if (NULL == wl_resource_ptr) {
++        wl_client_post_no_memory(wl_client_ptr);
++        return;
++    }
++    wl_resource_set_implementation(
++        wl_resource_ptr, &_wlmaker_gtk_shell_implementation, NULL, NULL);
++    gtk_shell1_send_capabilities(wl_resource_ptr, 0);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements `get_gtk_surface`. */
++void _wlmaker_gtk_shell_handle_get_gtk_surface(
++    struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr,
++    uint32_t id,
++    struct wl_resource *surface_resource_ptr)
++{
++    wlmaker_gtk_surface_t *gtk_surface_ptr = logged_calloc(
++        1, sizeof(wlmaker_gtk_surface_t));
++    if (NULL == gtk_surface_ptr) {
++        wl_client_post_no_memory(wl_client_ptr);
++        return;
++    }
++    struct wl_resource *gtk_surface_resource_ptr = wl_resource_create(
++        wl_client_ptr, &gtk_surface1_interface,
++        wl_resource_get_version(wl_resource_ptr), id);
++    if (NULL == gtk_surface_resource_ptr) {
++        free(gtk_surface_ptr);
++        wl_client_post_no_memory(wl_client_ptr);
++        return;
++    }
++    gtk_surface_ptr->wlr_surface_ptr = wlr_surface_from_resource(
++        surface_resource_ptr);
++    wlmtk_util_connect_listener_signal(
++        &gtk_surface_ptr->wlr_surface_ptr->events.destroy,
++        &gtk_surface_ptr->surface_destroy_listener,
++        _wlmaker_gtk_surface_handle_surface_destroy);
++    wl_resource_set_implementation(
++        gtk_surface_resource_ptr,
++        &_wlmaker_gtk_surface_implementation,
++        gtk_surface_ptr,
++        _wlmaker_gtk_surface_resource_destroy);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements `set_startup_id`. GTK uses `xdg_activation_v1`, if there. */
++void _wlmaker_gtk_shell_handle_set_startup_id(
++    __UNUSED__ struct wl_client *wl_client_ptr,
++    __UNUSED__ struct wl_resource *wl_resource_ptr,
++    __UNUSED__ const char *startup_id_ptr)
++{
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements `system_bell`: There is none. */
++void _wlmaker_gtk_shell_handle_system_bell(
++    __UNUSED__ struct wl_client *wl_client_ptr,
++    __UNUSED__ struct wl_resource *wl_resource_ptr,
++    __UNUSED__ struct wl_resource *gtk_surface_resource_ptr)
++{
++}
++
++/* ------------------------------------------------------------------------- */
++/** Destructor of the resource of a `gtk_surface1`. */
++void _wlmaker_gtk_surface_resource_destroy(
++    struct wl_resource *wl_resource_ptr)
++{
++    wlmaker_gtk_surface_t *gtk_surface_ptr = wl_resource_get_user_data(
++        wl_resource_ptr);
++    wlmtk_util_disconnect_listener(&gtk_surface_ptr->surface_destroy_listener);
++    free(gtk_surface_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * The surface is destroyed. The `gtk_surface1` may stay until the client
++ * disconnects: Version 1 has no request to destroy it.
++ */
++void _wlmaker_gtk_surface_handle_surface_destroy(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    wlmaker_gtk_surface_t *gtk_surface_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmaker_gtk_surface_t, surface_destroy_listener);
++    wlmtk_util_disconnect_listener(&gtk_surface_ptr->surface_destroy_listener);
++    gtk_surface_ptr->wlr_surface_ptr = NULL;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements `set_dbus_properties`: For menus outside the window. */
++void _wlmaker_gtk_surface_handle_set_dbus_properties(
++    __UNUSED__ struct wl_client *wl_client_ptr,
++    __UNUSED__ struct wl_resource *wl_resource_ptr,
++    __UNUSED__ const char *application_id_ptr,
++    __UNUSED__ const char *app_menu_path_ptr,
++    __UNUSED__ const char *menubar_path_ptr,
++    __UNUSED__ const char *window_object_path_ptr,
++    __UNUSED__ const char *application_object_path_ptr,
++    __UNUSED__ const char *unique_bus_name_ptr)
++{
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Sets whether the window of the surface is modal. GTK creates the toplevel
++ * before the `gtk_surface1`, so there is a window.
++ */
++static void _wlmaker_gtk_surface_set_modal(
++    struct wl_resource *wl_resource_ptr,
++    bool modal)
++{
++    wlmaker_gtk_surface_t *gtk_surface_ptr = wl_resource_get_user_data(
++        wl_resource_ptr);
++    wlmtk_window_t *window_ptr = wlmaker_xdg_toplevel_window_from_wlr_surface(
++        gtk_surface_ptr->wlr_surface_ptr);
++    if (NULL != window_ptr) wlmtk_window_set_modal(window_ptr, modal);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements `set_modal`. */
++void _wlmaker_gtk_surface_handle_set_modal(
++    __UNUSED__ struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr)
++{
++    _wlmaker_gtk_surface_set_modal(wl_resource_ptr, true);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements `unset_modal`. */
++void _wlmaker_gtk_surface_handle_unset_modal(
++    __UNUSED__ struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr)
++{
++    _wlmaker_gtk_surface_set_modal(wl_resource_ptr, false);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements `present`. GTK uses `xdg_activation_v1`, if there. */
++void _wlmaker_gtk_surface_handle_present(
++    __UNUSED__ struct wl_client *wl_client_ptr,
++    __UNUSED__ struct wl_resource *wl_resource_ptr,
++    __UNUSED__ uint32_t time)
++{
++}
++
++/* == End of gtk_shell.c =================================================== */
+diff --git a/src/gtk_shell.h b/src/gtk_shell.h
+new file mode 100644
+index 00000000..ad00b154
+--- /dev/null
++++ b/src/gtk_shell.h
+@@ -0,0 +1,44 @@
++/* ========================================================================= */
++/**
++ * @file gtk_shell.h
++ *
++ * Server side of GTK's private `gtk_shell1` protocol. It is the only way that
++ * GTK 3 tells that a dialog is modal: It has no `xdg_wm_dialog_v1`.
++ *
++ * Version 1 has all it takes. From version 2 on, GTK expects the compositor to
++ * send the edges that can be resized.
++ *
++ * @copyright
++ * Copyright (c) 2026 Big WindowMaker contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#ifndef __WLMAKER_GTK_SHELL_H__
++#define __WLMAKER_GTK_SHELL_H__
++
++#include <stdbool.h>
++#include <wayland-server-core.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif  // __cplusplus
++
++/** Creates the global. It lives as long as the display. */
++bool wlmaker_gtk_shell_create(struct wl_display *wl_display_ptr);
++
++#ifdef __cplusplus
++}  // extern "C"
++#endif  // __cplusplus
++
++#endif /* __WLMAKER_GTK_SHELL_H__ */
++/* == End of gtk_shell.h =================================================== */
+diff --git a/src/server.c b/src/server.c
+index 8dd837c3..1277b7e7 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -45,12 +45,12 @@
+ #include <wlr/types/wlr_seat.h>
+ #include <wlr/types/wlr_scene.h>
+ #include <wlr/types/wlr_xdg_activation_v1.h>
+-#include <wlr/types/wlr_xdg_dialog_v1.h>
+ #include <wlr/types/wlr_xdg_toplevel_tag_v1.h>
+ #undef WLR_USE_UNSTABLE
+ 
+ #include "action.h"
+ #include "default_configuration.h"
++#include "gtk_shell.h"
+ #include "input/manager.h"
+ #include "task_list.h"
+ #include "toolkit/toolkit.h"
+@@ -380,16 +380,13 @@ wlmaker_server_t *wlmaker_server_create(
+         return NULL;
+     }
+ 
+-    // Toplevel tags and dialog hints: Offered, not used yet. KDE's window
+-    // system plugin (KF6) takes them for granted and crashed without them
+-    // (Spectacle, as it shows its window).
++    // Toplevel tags: Offered, not used yet. KDE's window system plugin (KF6)
++    // takes them for granted and crashed without them (Spectacle, as it shows
++    // its window).
+     if (NULL == wlr_xdg_toplevel_tag_manager_v1_create(
+             server_ptr->wl_display_ptr, 1)) {
+         bs_log(BS_WARNING, "Failed wlr_xdg_toplevel_tag_manager_v1_create()");
+     }
+-    if (NULL == wlr_xdg_wm_dialog_v1_create(server_ptr->wl_display_ptr, 1)) {
+-        bs_log(BS_WARNING, "Failed wlr_xdg_wm_dialog_v1_create()");
+-    }
+ 
+     server_ptr->wlr_xdg_activation_v1_ptr = wlr_xdg_activation_v1_create(
+         server_ptr->wl_display_ptr);
+@@ -427,6 +424,13 @@ wlmaker_server_t *wlmaker_server_create(
+         return NULL;
+     }
+ 
++    if (!wlmaker_gtk_shell_create(server_ptr->wl_display_ptr)) {
++        bs_log(BS_ERROR, "Failed wlmaker_gtk_shell_create(%p)",
++               server_ptr->wl_display_ptr);
++        wlmaker_server_destroy(server_ptr);
++        return NULL;
++    }
++
+     server_ptr->input_observation_manager_ptr =
+         wlmaker_input_observation_manager_create(
+             server_ptr->wl_display_ptr,
+diff --git a/src/xdg_shell.c b/src/xdg_shell.c
+index 2c3a7bf0..4be5aed5 100644
+--- a/src/xdg_shell.c
++++ b/src/xdg_shell.c
+@@ -36,6 +36,9 @@ static void handle_destroy(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+ 
++static void handle_new_dialog(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
+ static void handle_new_toplevel(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+@@ -60,6 +63,17 @@ wlmaker_xdg_shell_t *wlmaker_xdg_shell_create(wlmaker_server_t *server_ptr)
+         return NULL;
+     }
+ 
++    // Also KDE's window system plugin (KF6) takes it for granted: Spectacle
++    // crashed without it, as it shows its window.
++    xdg_shell_ptr->wlr_xdg_wm_dialog_v1_ptr = wlr_xdg_wm_dialog_v1_create(
++        server_ptr->wl_display_ptr, 1);
++    if (NULL == xdg_shell_ptr->wlr_xdg_wm_dialog_v1_ptr) {
++        bs_log(BS_ERROR, "Failed wlr_xdg_wm_dialog_v1_create(%p, 1)",
++               server_ptr->wl_display_ptr);
++        wlmaker_xdg_shell_destroy(xdg_shell_ptr);
++        return NULL;
++    }
++
+     // XDG foreign lets a client parent its toplevel to a toplevel of another
+     // client, eg. a portal's file dialog to the application window.
+     xdg_shell_ptr->wlr_xdg_foreign_registry_ptr =
+@@ -84,6 +98,10 @@ wlmaker_xdg_shell_t *wlmaker_xdg_shell_create(wlmaker_server_t *server_ptr)
+         return NULL;
+     }
+ 
++    wlmtk_util_connect_listener_signal(
++        &xdg_shell_ptr->wlr_xdg_wm_dialog_v1_ptr->events.new_dialog,
++        &xdg_shell_ptr->new_dialog_listener,
++        handle_new_dialog);
+     wlmtk_util_connect_listener_signal(
+         &xdg_shell_ptr->wlr_xdg_shell_ptr->events.new_toplevel,
+         &xdg_shell_ptr->new_toplevel_listener,
+@@ -106,6 +124,7 @@ void wlmaker_xdg_shell_destroy(wlmaker_xdg_shell_t *xdg_shell_ptr)
+     wlmtk_util_disconnect_listener(&xdg_shell_ptr->destroy_listener);
+     wlmtk_util_disconnect_listener(&xdg_shell_ptr->new_popup_listener);
+     wlmtk_util_disconnect_listener(&xdg_shell_ptr->new_toplevel_listener);
++    wlmtk_util_disconnect_listener(&xdg_shell_ptr->new_dialog_listener);
+     // Note: xdg_shell_ptr->wlr_xdg_shell_ptr is destroyed when the display
+     // is destroyed.
+     free(xdg_shell_ptr);
+@@ -129,6 +148,23 @@ void handle_destroy(struct wl_listener *listener_ptr,
+     wlmaker_xdg_shell_destroy(xdg_shell_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * Event handler for the `new_dialog` signal raised by `wlr_xdg_wm_dialog_v1`.
++ *
++ * @param listener_ptr
++ * @param data_ptr            Points to the new struct wlr_xdg_dialog_v1.
++ */
++void handle_new_dialog(__UNUSED__ struct wl_listener *listener_ptr,
++                       void *data_ptr)
++{
++    struct wlr_xdg_dialog_v1 *wlr_xdg_dialog_v1_ptr = data_ptr;
++    struct wlmaker_xdg_toplevel *wxt_ptr =
++        wlr_xdg_dialog_v1_ptr->xdg_toplevel->base->data;
++    if (NULL == wxt_ptr) return;
++    wlmaker_xdg_toplevel_set_dialog(wxt_ptr, wlr_xdg_dialog_v1_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Event handler for the `new_toplevel` signal raised by `wlr_xdg_shell`.
+diff --git a/src/xdg_shell.h b/src/xdg_shell.h
+index 46cc273c..46fd49e1 100644
+--- a/src/xdg_shell.h
++++ b/src/xdg_shell.h
+@@ -23,6 +23,7 @@
+ 
+ #include <wayland-server-core.h>
+ #define WLR_USE_UNSTABLE
++#include <wlr/types/wlr_xdg_dialog_v1.h>
+ #include <wlr/types/wlr_xdg_foreign_registry.h>
+ #include <wlr/types/wlr_xdg_foreign_v1.h>
+ #include <wlr/types/wlr_xdg_foreign_v2.h>
+@@ -46,6 +47,9 @@ struct _wlmaker_xdg_shell_t {
+     /** XDG Shell handler. */
+     struct wlr_xdg_shell      *wlr_xdg_shell_ptr;
+ 
++    /** XDG dialog hints. Owned by wl_display. */
++    struct wlr_xdg_wm_dialog_v1 *wlr_xdg_wm_dialog_v1_ptr;
++
+     /** Registry of exported toplevels for XDG foreign. Owned by wl_display. */
+     struct wlr_xdg_foreign_registry *wlr_xdg_foreign_registry_ptr;
+     /** XDG foreign, unstable v1. Owned by wl_display. */
+@@ -56,6 +60,9 @@ struct _wlmaker_xdg_shell_t {
+     /** Listener for the `new_surface` signal raised by `wlr_xdg_shell`. */
+     struct wl_listener        new_surface_listener;
+ 
++    /** Listener for the `new_dialog` signal raised by `wlr_xdg_wm_dialog_v1`. */
++    struct wl_listener        new_dialog_listener;
++
+     /** Listener for the `new_toplevel` signal raised by `wlr_xdg_shell`. */
+     struct wl_listener        new_toplevel_listener;
+     /** Listener for the `new_popup` signal raised by `wlr_xdg_shell`. */
+diff --git a/src/xdg_toplevel.c b/src/xdg_toplevel.c
+index 87cb2fa2..204d614f 100644
+--- a/src/xdg_toplevel.c
++++ b/src/xdg_toplevel.c
+@@ -35,6 +35,7 @@
+ #include <wlr/types/wlr_output.h>
+ #include <wlr/types/wlr_output_layout.h>
+ #include <wlr/types/wlr_scene.h>
++#include <wlr/types/wlr_xdg_dialog_v1.h>
+ #include <wlr/types/wlr_xdg_shell.h>
+ #undef WLR_USE_UNSTABLE
+ 
+@@ -89,6 +90,11 @@ struct wlmaker_xdg_toplevel {
+     /** Listener for `set_app_id` of `wlr_xdg_toplevel::events`. */
+     struct wl_listener        set_app_id_listener;
+ 
++    /** Listener for `set_modal` of the toplevel's `wlr_xdg_dialog_v1`. */
++    struct wl_listener        dialog_set_modal_listener;
++    /** Listener for `destroy` of the toplevel's `wlr_xdg_dialog_v1`. */
++    struct wl_listener        dialog_destroy_listener;
++
+     /** Listener for the `new_popup` signal of the `wlr_xdg_surface`. */
+     struct wl_listener        new_popup_listener;
+     /** Listener for the `map` signal of the `wlr_surface`. */
+@@ -240,6 +246,15 @@ static void _wlmaker_xdg_toplevel_handle_surface_commit(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+ 
++static void _wlmaker_xdg_toplevel_handle_dialog_set_modal(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmaker_xdg_toplevel_handle_dialog_destroy(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
++static void _wlmaker_xdg_toplevel_update_parent(
++    struct wlmaker_xdg_toplevel *wxt_ptr);
++
+ static void _wlmaker_xdg_toplevel_handle_window_request_close(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+@@ -286,6 +301,9 @@ void wlmaker_xdg_toplevel_destroy(struct wlmaker_xdg_toplevel *wxt_ptr)
+     wlmtk_util_disconnect_listener(&wxt_ptr->window_set_activated_listener);
+     wlmtk_util_disconnect_listener(&wxt_ptr->window_request_close_listener);
+ 
++    wlmtk_util_disconnect_listener(&wxt_ptr->dialog_destroy_listener);
++    wlmtk_util_disconnect_listener(&wxt_ptr->dialog_set_modal_listener);
++
+     wlmtk_util_disconnect_listener(&wxt_ptr->surface_commit_listener);
+     wlmtk_util_disconnect_listener(&wxt_ptr->surface_unmap_listener);
+     wlmtk_util_disconnect_listener(&wxt_ptr->surface_map_listener);
+@@ -336,6 +354,21 @@ void wlmaker_xdg_toplevel_set_server_side_decorated(
+     _wlmaker_xdg_toplevel_apply_decoration(wlmaker_xdg_toplevel_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++void wlmaker_xdg_toplevel_set_dialog(
++    struct wlmaker_xdg_toplevel *wxt_ptr,
++    struct wlr_xdg_dialog_v1 *wlr_xdg_dialog_v1_ptr)
++{
++    wlmtk_util_connect_listener_signal(
++        &wlr_xdg_dialog_v1_ptr->events.set_modal,
++        &wxt_ptr->dialog_set_modal_listener,
++        _wlmaker_xdg_toplevel_handle_dialog_set_modal);
++    wlmtk_util_connect_listener_signal(
++        &wlr_xdg_dialog_v1_ptr->events.destroy,
++        &wxt_ptr->dialog_destroy_listener,
++        _wlmaker_xdg_toplevel_handle_dialog_destroy);
++}
++
+ /* ------------------------------------------------------------------------- */
+ int wlmaker_xdg_toplevel_decoration_override(
+     struct wlmaker_xdg_toplevel *wlmaker_xdg_toplevel_ptr)
+@@ -428,8 +461,7 @@ struct wlmaker_xdg_toplevel *_wlmaker_xdg_toplevel_create_injected(
+     wlmtk_window_set_app_id(wlmaker_xdg_toplevel_ptr->window_ptr,
+                             wlr_xdg_toplevel_ptr->app_id,
+                             wlr_xdg_toplevel_ptr->app_id);
+-    wlmtk_window_set_dialog(wlmaker_xdg_toplevel_ptr->window_ptr,
+-                            NULL != wlr_xdg_toplevel_ptr->parent);
++    _wlmaker_xdg_toplevel_update_parent(wlmaker_xdg_toplevel_ptr);
+ 
+     wlmaker_xdg_toplevel_ptr->tracker_handle_ptr =
+         wlmaker_toplevel_tracker_handle_create(
+@@ -612,12 +644,11 @@ void _wlmaker_xdg_toplevel_try_map(struct wlmaker_xdg_toplevel *wxt_ptr)
+ 
+     // Transients (eg. dialogs) are placed centered on their parent.
+     wlmtk_window_placement_hint_t hint = {};
+-    struct wlr_xdg_toplevel *parent_ptr = wxt_ptr->wlr_xdg_toplevel_ptr->parent;
+-    if (NULL != parent_ptr && NULL != parent_ptr->base->data) {
+-        struct wlmaker_xdg_toplevel *parent_wxt_ptr = parent_ptr->base->data;
+-        if (NULL != wlmtk_window_get_workspace(parent_wxt_ptr->window_ptr)) {
+-            hint.parent_ptr = parent_wxt_ptr->window_ptr;
+-        }
++    wlmtk_window_t *parent_ptr = wlmtk_window_get_parent(wxt_ptr->window_ptr);
++    if (NULL != parent_ptr && NULL != wlmtk_window_get_workspace(parent_ptr)) {
++        hint.parent_ptr = parent_ptr;
++        workspace_ptr = wlmtk_workspace_for_transient(
++            workspace_ptr, wxt_ptr->window_ptr);
+     }
+     wlmtk_workspace_map_window_with_hint(
+         workspace_ptr, wxt_ptr->window_ptr, &hint);
+@@ -754,13 +785,49 @@ void _wlmaker_xdg_toplevel_handle_set_parent(
+     struct wlmaker_xdg_toplevel *wlmaker_xdg_toplevel_ptr = BS_CONTAINER_OF(
+         listener_ptr, struct wlmaker_xdg_toplevel, set_parent_listener);
+ 
+-    // A toplevel with a parent is a dialog. wlmaker does not stack it on
+-    // the parent yet; window organizers leave it alone.
+-    if (NULL != wlmaker_xdg_toplevel_ptr->window_ptr) {
+-        wlmtk_window_set_dialog(
+-            wlmaker_xdg_toplevel_ptr->window_ptr,
+-            NULL != wlmaker_xdg_toplevel_ptr->wlr_xdg_toplevel_ptr->parent);
+-    }
++    _wlmaker_xdg_toplevel_update_parent(wlmaker_xdg_toplevel_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Tells the window its parent. With one, it is a dialog. */
++void _wlmaker_xdg_toplevel_update_parent(struct wlmaker_xdg_toplevel *wxt_ptr)
++{
++    struct wlr_xdg_toplevel *parent_ptr = wxt_ptr->wlr_xdg_toplevel_ptr->parent;
++    wlmtk_window_set_dialog(wxt_ptr->window_ptr, NULL != parent_ptr);
++    struct wlmaker_xdg_toplevel *parent_wxt_ptr =
++        NULL != parent_ptr ? parent_ptr->base->data : NULL;
++    wlmtk_window_set_parent(
++        wxt_ptr->window_ptr,
++        NULL != parent_wxt_ptr ? parent_wxt_ptr->window_ptr : NULL);
++}
++
++/* ------------------------------------------------------------------------- */
++/** The client sets or unsets the dialog as modal. */
++void _wlmaker_xdg_toplevel_handle_dialog_set_modal(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    struct wlmaker_xdg_toplevel *wxt_ptr = BS_CONTAINER_OF(
++        listener_ptr, struct wlmaker_xdg_toplevel, dialog_set_modal_listener);
++    struct wlr_xdg_dialog_v1 *wlr_xdg_dialog_v1_ptr =
++        wlr_xdg_dialog_v1_try_from_wlr_xdg_toplevel(
++            wxt_ptr->wlr_xdg_toplevel_ptr);
++    wlmtk_window_set_modal(
++        wxt_ptr->window_ptr,
++        NULL != wlr_xdg_dialog_v1_ptr && wlr_xdg_dialog_v1_ptr->modal);
++}
++
++/* ------------------------------------------------------------------------- */
++/** The toplevel is no dialog any more. */
++void _wlmaker_xdg_toplevel_handle_dialog_destroy(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    struct wlmaker_xdg_toplevel *wxt_ptr = BS_CONTAINER_OF(
++        listener_ptr, struct wlmaker_xdg_toplevel, dialog_destroy_listener);
++    wlmtk_util_disconnect_listener(&wxt_ptr->dialog_destroy_listener);
++    wlmtk_util_disconnect_listener(&wxt_ptr->dialog_set_modal_listener);
++    wlmtk_window_set_modal(wxt_ptr->window_ptr, false);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+diff --git a/src/xdg_toplevel.h b/src/xdg_toplevel.h
+index d54810f6..38821eec 100644
+--- a/src/xdg_toplevel.h
++++ b/src/xdg_toplevel.h
+@@ -28,6 +28,7 @@
+ #include "toolkit/toolkit.h"
+ 
+ struct wlr_surface;
++struct wlr_xdg_dialog_v1;
+ struct wlr_xdg_toplevel;
+ struct wlmaker_xdg_toplevel;
+ 
+@@ -60,6 +61,11 @@ void wlmaker_xdg_toplevel_set_server_side_decorated(
+     struct wlmaker_xdg_toplevel *wlmaker_xdg_toplevel_ptr,
+     bool server_side_decorated);
+ 
++/** The client made the XDG toplevel a dialog: Follows whether it is modal. */
++void wlmaker_xdg_toplevel_set_dialog(
++    struct wlmaker_xdg_toplevel *wxt_ptr,
++    struct wlr_xdg_dialog_v1 *wlr_xdg_dialog_v1_ptr);
++
+ /**
+  * The window attribute `ServerDecoration` for the toplevel's app ID.
+  *
+diff --git a/src/xwl_surface.c b/src/xwl_surface.c
+index e6290987..e6685552 100644
+--- a/src/xwl_surface.c
++++ b/src/xwl_surface.c
+@@ -380,6 +380,7 @@ static void _xwl_surface_apply_decorations(
+ static bool _xwl_surface_covers_an_output(wlmaker_xwl_surface_t *xs_ptr,
+                                           struct wlr_box *output_box_ptr);
+ static void _xwl_surface_place_child(wlmaker_xwl_surface_t *xwl_surface_ptr);
++static void _xwl_surface_update_parent(wlmaker_xwl_surface_t *xs_ptr);
+ static void _xwl_surface_leave_parent(wlmaker_xwl_surface_t *xs_ptr);
+ static wlmtk_element_t *_xwl_surface_toplevel_element(
+     wlmaker_xwl_surface_t *xs_ptr);
+@@ -1192,9 +1193,7 @@ void _xwl_surface_handle_associate(
+         return;
+     }
+ 
+-    // Currently we treat parent-less windows AND modal windows as toplevel.
+-    // Modal windows should actually be child wlmtk_window_t, but that isn't
+-    // supported yet.
++    // Parent-less windows AND modal windows have a window of their own.
+     if (NULL == xwl_surface_ptr->wlr_xwayland_surface_ptr->parent ||
+         xwl_surface_ptr->wlr_xwayland_surface_ptr->modal) {
+ 
+@@ -1604,6 +1603,13 @@ void _xwl_surface_handle_set_parent(
+             xwl_surface_ptr->wlr_xwayland_surface_ptr->parent->data;
+     }
+ 
++    // A window (modal, or the transient came after it was mapped) stays one:
++    // Its element is in the window.
++    if (NULL != xwl_surface_ptr->window_ptr) {
++        _xwl_surface_update_parent(xwl_surface_ptr);
++        return;
++    }
++
+     if (xwl_surface_ptr->parent_surface_ptr == parent_xwl_surface_ptr) return;
+     // A dock-app's menu stays an overlay (@ref _xwl_surface_overlay_associate).
+     if (xwl_surface_ptr->overlay) return;
+@@ -1616,13 +1622,8 @@ void _xwl_surface_handle_set_parent(
+ 
+     if (NULL == parent_xwl_surface_ptr) return;
+ 
+-    // TODO(kaeser@gubbe.ch): We're currently treating modal windows as
+-    // toplevel windows. They're not popups, for sure. To support this,
+-    // we'll need wlmtk_window_t to support child wlmtk_window_t.
++    // A modal one gets its own window (@ref _xwl_surface_handle_associate).
+     if (xwl_surface_ptr->wlr_xwayland_surface_ptr->modal) return;
+-    // Already a window (the transient came after it was mapped): Its
+-    // element is in the window, it stays one.
+-    if (NULL != xwl_surface_ptr->window_ptr) return;
+ 
+     wlmtk_base_push_element(
+         &parent_xwl_surface_ptr->base,
+@@ -1633,6 +1634,26 @@ void _xwl_surface_handle_set_parent(
+     _xwl_surface_place_child(xwl_surface_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * Tells the window its parent, and whether it is modal. The parent of a
++ * window-less one (a transient drawn in the window it belongs to) is that
++ * window.
++ */
++void _xwl_surface_update_parent(wlmaker_xwl_surface_t *xs_ptr)
++{
++    struct wlr_xwayland_surface *s = xs_ptr->wlr_xwayland_surface_ptr;
++    wlmaker_xwl_surface_t *parent_ptr =
++        NULL != s->parent ? s->parent->data : NULL;
++    while (NULL != parent_ptr && NULL == parent_ptr->window_ptr) {
++        parent_ptr = parent_ptr->parent_surface_ptr;
++    }
++    wlmtk_window_set_parent(
++        xs_ptr->window_ptr,
++        NULL != parent_ptr ? parent_ptr->window_ptr : NULL);
++    wlmtk_window_set_modal(xs_ptr->window_ptr, s->modal);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Takes the surface out of the parent it was pushed into as a child, if any.
+@@ -1806,12 +1827,14 @@ void _xwl_surface_map_window(wlmaker_xwl_surface_t *xwl_surface_ptr)
+         hint.x = xws_ptr->x;
+         hint.y = xws_ptr->y;
+     }
+-    if (NULL != xws_ptr->parent && NULL != xws_ptr->parent->data) {
+-        wlmaker_xwl_surface_t *parent_ptr = xws_ptr->parent->data;
+-        if (NULL != parent_ptr->window_ptr &&
+-            NULL != wlmtk_window_get_workspace(parent_ptr->window_ptr)) {
+-            hint.parent_ptr = parent_ptr->window_ptr;
+-        }
++    // Modal or not is only known by now, there is no event for it.
++    _xwl_surface_update_parent(xwl_surface_ptr);
++    wlmtk_window_t *parent_ptr = wlmtk_window_get_parent(
++        xwl_surface_ptr->window_ptr);
++    if (NULL != parent_ptr && NULL != wlmtk_window_get_workspace(parent_ptr)) {
++        hint.parent_ptr = parent_ptr;
++        workspace_ptr = wlmtk_workspace_for_transient(
++            workspace_ptr, xwl_surface_ptr->window_ptr);
+     }
+     wlmtk_workspace_map_window_with_hint(
+         workspace_ptr, xwl_surface_ptr->window_ptr, &hint);
+@@ -1862,8 +1885,11 @@ void _xwl_surface_handle_surface_commit(
+         return;
+     }
+     if (NULL == xwl_surface_ptr->window_ptr) return;
+-    // Size hints and the configuration (SIGHUP) may have changed.
++    // Size hints, modality and the configuration (SIGHUP) may have changed.
+     _xwl_surface_update_window_properties(xwl_surface_ptr);
++    wlmtk_window_set_modal(
++        xwl_surface_ptr->window_ptr,
++        xwl_surface_ptr->wlr_xwayland_surface_ptr->modal);
+ 
+     wlmtk_window_commit_size(
+         xwl_surface_ptr->window_ptr,
+@@ -2772,16 +2798,23 @@ void test_transient_then_modal(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_EQ(test_ptr, NULL, e_ptr->parent_container_ptr);
+ 
+     // A surface with its own window (not modal) that gets a transient: It
+-    // stays out of the parent. The window is only a marker here.
++    // stays out of the parent. Its window belongs to the parent's.
+     dialog.modal = false;
+     dialog.parent = NULL;
+     wl_signal_emit_mutable(&dialog.events.set_parent, NULL);
+-    dialog_ptr->window_ptr = (wlmtk_window_t*)&server;
++    dialog_ptr->window_ptr = wlmtk_test_window_create(NULL);
++    parent_ptr->window_ptr = wlmtk_test_window_create(NULL);
+     dialog.parent = &parent;
+     wl_signal_emit_mutable(&dialog.events.set_parent, NULL);
+     BS_TEST_VERIFY_EQ(test_ptr, NULL, dialog_ptr->parent_surface_ptr);
+     BS_TEST_VERIFY_EQ(test_ptr, NULL, e_ptr->parent_container_ptr);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, parent_ptr->window_ptr,
++        wlmtk_window_get_parent(dialog_ptr->window_ptr));
++    wlmtk_window_destroy(dialog_ptr->window_ptr);
+     dialog_ptr->window_ptr = NULL;
++    wlmtk_window_destroy(parent_ptr->window_ptr);
++    parent_ptr->window_ptr = NULL;
+ 
+     wlmaker_xwl_surface_destroy(dialog_ptr);
+     wlmaker_xwl_surface_destroy(parent_ptr);
+diff --git a/third_party/protocols/gtk-shell.xml b/third_party/protocols/gtk-shell.xml
+new file mode 100644
+index 00000000..3a77e64b
+--- /dev/null
++++ b/third_party/protocols/gtk-shell.xml
+@@ -0,0 +1,64 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!--
++  Version 1 of GTK's private protocol, from gdk/wayland/protocol/gtk-shell.xml
++  of GTK (https://gitlab.gnome.org/GNOME/gtk). License: LGPL-2.1-or-later.
++-->
++<protocol name="gtk">
++
++  <interface name="gtk_shell1" version="1">
++    <description summary="gtk specific extensions">
++      gtk_shell is a protocol extension providing additional features for
++      clients implementing it.
++    </description>
++
++    <enum name="capability">
++      <entry name="global_app_menu" value="1"/>
++      <entry name="global_menu_bar" value="2"/>
++      <entry name="desktop_icons" value="3"/>
++    </enum>
++
++    <event name="capabilities">
++      <arg name="capabilities" type="uint"/>
++    </event>
++
++    <request name="get_gtk_surface">
++      <arg name="gtk_surface" type="new_id" interface="gtk_surface1"/>
++      <arg name="surface" type="object" interface="wl_surface"/>
++    </request>
++
++    <request name="set_startup_id">
++      <arg name="startup_id" type="string" allow-null="true"/>
++    </request>
++
++    <request name="system_bell">
++      <arg name="surface" type="object" interface="gtk_surface1" allow-null="true"/>
++    </request>
++  </interface>
++
++  <interface name="gtk_surface1" version="1">
++    <request name="set_dbus_properties">
++      <arg name="application_id" type="string" allow-null="true"/>
++      <arg name="app_menu_path" type="string" allow-null="true"/>
++      <arg name="menubar_path" type="string" allow-null="true"/>
++      <arg name="window_object_path" type="string" allow-null="true"/>
++      <arg name="application_object_path" type="string" allow-null="true"/>
++      <arg name="unique_bus_name" type="string" allow-null="true"/>
++    </request>
++
++    <request name="set_modal"/>
++    <request name="unset_modal"/>
++
++    <request name="present">
++      <arg name="time" type="uint"/>
++    </request>
++
++    <enum name="state">
++      <entry name="tiled" value="1"/>
++    </enum>
++
++    <event name="configure">
++      <arg name="states" type="array"/>
++    </event>
++  </interface>
++
++</protocol>
+-- 
+2.56.1
+
