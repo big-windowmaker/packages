@@ -110,7 +110,7 @@ label.error {
     background-color: shade(@base_color, 1.06);
 }
 
-.card.activatable:active, button.card:active, button.card:checked {
+button.card:active, button.card:checked {
     background-color: @darker_color;
     border-left: 2px solid @inset_darker_color;
     border-top: 2px solid @inset_darker_color;
@@ -168,11 +168,6 @@ button.flat:active, button.flat:checked {
     border-bottom-color: @inset_lighter_color;
 }
 
-/* Na barra preta (headerbar) os botões seguem como o tema os desenha. */
-headerbar button.flat, headerbar button.flat:hover {
-    border: none;
-}
-
 /* Listas em caixa (Adw.PreferencesGroup, Adw.ActionRow) */
 
 list.boxed-list, list.content {
@@ -214,8 +209,35 @@ row.activatable:hover {
 }
 
 row.activatable:active {
-    background-color: @listitem_selected_bg_color;
-    color: @listitem_selected_fg_color;
+    background-color: shade(@lighter_color, 0.92);
+}
+
+/* Dentro da linha: ícone, título e controles não se encostam. */
+row > box.header, row > box.header > .prefixes, row > box.header > .suffixes,
+row.button > box {
+    border-spacing: 6px;
+}
+
+row > box.header, row.button > box {
+    min-height: 28px;
+}
+
+row > box.header > box.title {
+    border-spacing: 2px;
+}
+
+row.expander, row.expander > box > list {
+    background-color: transparent;
+    padding: 0;
+    border: none;
+}
+
+row.expander > box > list > row {
+    padding: 6px 10px;
+}
+
+row.expander list.nested {
+    background-color: @darker_color;
 }
 
 row .subtitle {
@@ -236,6 +258,14 @@ list.navigation-sidebar > row {
     padding: 6px 8px;
 }
 
+list.navigation-sidebar > row > box {
+    border-spacing: 8px;
+}
+
+list.navigation-sidebar > .header > box > .heading {
+    margin: 6px;
+}
+
 list.navigation-sidebar > row:selected {
     background-color: @listitem_selected_bg_color;
     color: @listitem_selected_fg_color;
@@ -245,18 +275,36 @@ list.navigation-sidebar > row:selected {
 
 /* Caminho completo: uma página de status costuma conter listas, e os títulos
  * e ícones das linhas dela não podem crescer junto. */
+statuspage > scrolledwindow > viewport > box,
+statuspage > scrolledwindow > viewport > box > clamp > box {
+    border-spacing: 24px;
+}
+
+statuspage > scrolledwindow > viewport > box {
+    margin: 24px 12px;
+}
+
 statuspage > scrolledwindow > viewport > box > clamp > box > .icon {
     -gtk-icon-size: 128px;
     opacity: 0.6;
-    margin-bottom: 24px;
 }
 
-statuspage > scrolledwindow > viewport > box > clamp > box > .title {
+statuspage.compact > scrolledwindow > viewport > box > clamp > box > .icon {
+    -gtk-icon-size: 96px;
+}
+
+statuspage > scrolledwindow > viewport > box > clamp > box > box {
+    border-spacing: 12px;
+}
+
+statuspage > scrolledwindow > viewport > box > clamp > box > .title,
+statuspage > scrolledwindow > viewport > box > clamp > box > box > .title {
     font-size: 20pt;
     font-weight: 800;
 }
 
-statuspage > scrolledwindow > viewport > box > clamp > box > .description {
+statuspage > scrolledwindow > viewport > box > clamp > box > .description,
+statuspage > scrolledwindow > viewport > box > clamp > box > box > .description {
     opacity: 0.7;
 }
 
@@ -265,8 +313,8 @@ preferencespage > scrolledwindow > viewport > clamp > box {
     border-spacing: 24px;
 }
 
-preferencesgroup > box > box.header {
-    margin-bottom: 6px;
+preferencesgroup > box, preferencesgroup > box box.labels {
+    border-spacing: 6px;
 }
 
 preferencesgroup > box > box.header label.title {
@@ -279,13 +327,227 @@ preferencesgroup > box > box.header label.description {
 
 /* Barras do Adw.ToolbarView */
 
-toolbarview > .top-bar, toolbarview > .bottom-bar {
-    background-color: @base_color;
+/* A barra lisa não tem fundo (o conteúdo pode passar por baixo dela, como a
+ * página de detalhes do Pamac); a .raised é a barra de ferramentas do tema. */
+toolbarview > .top-bar.raised, toolbarview > .bottom-bar.raised,
+actionbar > revealer > box, searchbar > revealer > box, tabbar .box {
+    background-color: var(--headerbar-bg-color);
+    color: var(--headerbar-fg-color);
+}
+
+toolbarview > .top-bar.raised, searchbar > revealer > box, tabbar .box {
+    border-bottom: 1px solid @outset_darker_color;
+}
+
+toolbarview > .bottom-bar.raised, actionbar > revealer > box {
+    border-top: 1px solid @outset_darker_color;
+    box-shadow: inset 0 1px @outset_lighter_color;
+}
+
+toolbarview > .top-bar headerbar, toolbarview > .bottom-bar headerbar,
+toolbarview > .top-bar searchbar > revealer > box, toolbarview > .bottom-bar searchbar > revealer > box,
+toolbarview > .top-bar actionbar > revealer > box, toolbarview > .bottom-bar actionbar > revealer > box,
+toolbarview > .top-bar tabbar .box, toolbarview > .bottom-bar tabbar .box {
+    background-color: transparent;
+    color: inherit;
+    border-color: transparent;
+    box-shadow: none;
+}
+
+headerbar > windowhandle > box {
+    padding: 2px 4px;
+}
+
+headerbar > windowhandle > box > box.start, headerbar > windowhandle > box > box.end {
+    border-spacing: 3px;
+}
+
+actionbar > revealer > box, searchbar > revealer > box {
+    padding: 4px;
+    border-spacing: 4px;
 }
 
 .toolbar {
     padding: 4px;
     border-spacing: 4px;
+}
+
+/* Alternadores (Adw.ToggleGroup, Adw.ViewSwitcher): botões do tema lado a
+ * lado, o escolhido afundado e claro. */
+
+toggle-group > toggle {
+    background-color: @base_color;
+    color: @theme_fg_color;
+    min-height: 20px;
+    min-width: 20px;
+    padding: 3px 8px;
+    border-left: 1px solid @outset_lighter_color;
+    border-top: 1px solid @outset_lighter_color;
+    border-right: 1px solid @outset_darker_color;
+    border-bottom: 1px solid @outset_darker_color;
+}
+
+toggle-group > toggle:hover {
+    background-color: shade(@base_color, 1.06);
+}
+
+toggle-group > toggle:checked {
+    background-color: var(--active-toggle-bg-color);
+    color: var(--active-toggle-fg-color);
+    border-left-color: @inset_darker_color;
+    border-top-color: @inset_darker_color;
+    border-right-color: @inset_lighter_color;
+    border-bottom-color: @inset_lighter_color;
+}
+
+toggle-group > toggle:focus-visible {
+    outline: 1px dashed @osb_outline_color;
+    outline-offset: -4px;
+}
+
+toggle-group > separator {
+    min-width: 0;
+    min-height: 0;
+    background: none;
+}
+
+viewswitcher {
+    border-spacing: 3px;
+}
+
+viewswitcher button.toggle > stack > box.wide {
+    padding: 0 8px;
+    border-spacing: 6px;
+}
+
+viewswitcher button.toggle > stack > box.narrow {
+    font-size: 9pt;
+    padding: 2px 4px;
+}
+
+buttoncontent > box {
+    border-spacing: 6px;
+}
+
+/* Diálogos dentro da janela (Adw.Dialog, Adw.AlertDialog): só a folha é
+ * pintada, e a janela por baixo escurece, em vez de sumir. */
+
+dialog-host > dialog, dialog-host > dialog.background {
+    background-color: transparent;
+}
+
+dialog-host > dialog sheet, bottom-sheet > sheet {
+    background-color: var(--dialog-bg-color);
+    color: var(--dialog-fg-color);
+}
+
+floating-sheet > dimming, bottom-sheet > dimming {
+    background-color: alpha(@black_color, 0.35);
+}
+
+floating-sheet > sheet, bottom-sheet > sheet {
+    border-radius: 0;
+    box-shadow: inset 1px 1px @outset_lighter_color, inset -1px -1px @darker_color,
+        0 0 0 1px @black_color, 6px 6px 0 alpha(@black_color, 0.35);
+}
+
+dialog.alert .heading, window.messagedialog .heading, window.dialog-window.alert .heading {
+    font-size: 13pt;
+    font-weight: 700;
+}
+
+dialog.alert .message-area, window.messagedialog .message-area,
+window.dialog-window.alert .message-area {
+    padding: 24px 24px 12px 24px;
+    border-spacing: 10px;
+}
+
+dialog.alert .response-area, window.messagedialog .response-area,
+window.dialog-window.alert .response-area {
+    padding: 12px;
+    border-spacing: 8px;
+}
+
+/* Abas (Adw.TabBar, Adw.InlineViewSwitcher) */
+
+tabbar tabbox {
+    padding: 3px;
+}
+
+tabbar tabbox > tabboxchild {
+    border-radius: 0;
+}
+
+tabbar tab {
+    background-color: @darker_color;
+    min-height: 24px;
+    padding: 2px 4px;
+    border-left: 1px solid @outset_lighter_color;
+    border-top: 1px solid @outset_lighter_color;
+    border-right: 1px solid @outset_darker_color;
+}
+
+tabbar tab:selected {
+    background-color: @lighter_color;
+    color: @view_fg_color;
+}
+
+tabbar tab button.image-button {
+    min-width: 16px;
+    min-height: 16px;
+    padding: 1px;
+}
+
+/* AshyTerm: o aplicativo pinta o fundo das barras dele com a cor do esquema do
+ * terminal (escura) ou com @headerbar_bg_color, conforme a preferência, e não
+ * diz a cor do texto. As barras ficam escuras com texto branco nos dois casos,
+ * por uma camada sobre o fundo que o aplicativo escolheu. */
+window.ashyterm-window headerbar.main-header-bar > windowhandle {
+    background-color: alpha(#2b2b2b, 0.9);
+    color: @white_color;
+}
+
+window.ashyterm-window .command-toolbar,
+window.ashyterm-window .terminal-pane .header-bar,
+window.ashyterm-window searchbar > revealer > box {
+    box-shadow: inset 0 0 0 200px alpha(#2b2b2b, 0.9);
+    color: @white_color;
+}
+
+/* As abas dele são caixas na barra, sem fundo nem filete: não se via onde
+ * cada uma começa. */
+.custom-tab-button {
+    background-color: alpha(currentColor, 0.1);
+    border: 1px solid alpha(currentColor, 0.4);
+}
+
+.custom-tab-button.active {
+    border-color: currentColor;
+    font-weight: bold;
+}
+
+/* Faixa de aviso (Adw.Banner) */
+
+banner > revealer > widget {
+    background-color: @darker_color;
+    color: @white_color;
+    padding: 6px;
+    border-bottom: 1px solid @outset_darker_color;
+}
+
+/* Janela dividida (Adw.OverlaySplitView, Adw.NavigationSplitView) */
+
+.sidebar-pane {
+    background-color: var(--sidebar-bg-color);
+    color: var(--sidebar-fg-color);
+}
+
+.sidebar-pane:dir(ltr) {
+    border-right: 1px solid @sidebar_border_color;
+}
+
+.sidebar-pane:dir(rtl) {
+    border-left: 1px solid @sidebar_border_color;
 }
 
 /* Avisos (Adw.Toast): um painel com filete preto e sombra reta */
@@ -305,4 +567,30 @@ toast {
 .osd {
     background-color: alpha(@black_color, 0.8);
     color: @white_color;
+}
+
+/* Iniciais no lugar da foto (Adw.Avatar) e o número de novidades de uma
+ * página (Adw.ViewSwitcher). */
+
+avatar {
+    background-color: @darker_color;
+    color: @white_color;
+    font-weight: bold;
+}
+
+avatar.image {
+    background-color: transparent;
+}
+
+indicatorbin > indicator {
+    background-color: @listitem_selected_bg_color;
+    min-width: 6px;
+    min-height: 6px;
+}
+
+indicatorbin > indicator > label {
+    color: @listitem_selected_fg_color;
+    font-size: 8pt;
+    font-weight: bold;
+    padding: 0 3px;
 }

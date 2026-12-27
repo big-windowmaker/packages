@@ -1,0 +1,345 @@
+--- a/gtk-3.0/gtk.css
++++ b/gtk-3.0/gtk.css
+@@ -19,7 +19,7 @@
+ /* Derived colors */
+ /**********************************************/
+ 
+-@define-color headerbar_bg_color @black_color;
++@define-color headerbar_bg_color @base_color;
+ @define-color button_selected_bg_color @darker_color;
+ @define-color text_selected_bg_color @darker_color;
+ @define-color text_selected_fg_color @lighter_color;
+@@ -60,41 +60,27 @@
+ /**********************************************/
+ 
+ headerbar, messagedialog .titlebar {
+-    background-color: @headerbar_bg_color; /* fond de barre */
+-    color: @headerbar_fg_color; /* séparations verticales dans la barre */
+-    border-radius: 6px 6px 0px 0px;
+-    min-height: 26px;
++    background-color: @headerbar_bg_color;
++    color: @theme_fg_color;
++    border-top: 1px solid @outset_lighter_color;
++    border-bottom: 1px solid @outset_darker_color;
++    min-height: 32px;
+ }
+ 
+ .titlebar .title {
+-    color: @white_color;
+     font-weight: bold;
+ }
+ 
+-headerbar *:backdrop, .titlebar .title:backdrop, .titlebar:backdrop {
+-    color: @base_color;
+-}
+-
+ .pathbar { /* dconf-editor */
+-    color: @white_color;
+     font-weight: bold;
+ }
+ 
+-/* ombres des fenêtres */
++/* Square and ringed in black, as the frames the window manager draws. */
+ decoration {
+-    /* arrondi des angles la barre de titre */
+-    border-radius: 6px 6px 0px 0px;
+-
+     /* the resize cursor area */
+     margin: 10px;
+ 
+-    /* box-shadow: [inset] horizontal_offset vertical_offset blur_radius color; */
+-    box-shadow: 5px 5px 5px 0px shade(@darker_color,0.2);
+-}
+-
+-/* ajout du 7 jan 2023 */
+-window {
+-    border-radius: 6px  6px 0px 0px;
++    box-shadow: 0 0 0 1px @black_color;
+ }
+ 
+ 
+@@ -156,36 +142,45 @@
+     color: @darker_color;
+ }
+ 
+-headerbar button, headerbar button:selected, headerbar button:hover {
+-    background-color: transparent; /* fond de bouton de headerbar */
+-    color: @white_color; /* couleur int bouton de barre */
+-    border : none;
+-}
+-
+-headerbar button:checked, headerbar button:checked:hover {
+-    border: none;
+-    background-color: transparent; /* fond de bouton de headerbar */
+-    color: @white_color; /* couleur int bouton de barre */
+-    font-weight: bold;
++/* Flat on the bar and in relief under the pointer, as in toolbar button;
++ * a text button keeps its relief. */
++headerbar button {
++    background-color: transparent;
++    color: inherit;
++    border-color: transparent;
++    min-width: 22px;
++    min-height: 22px;
+ }
+ 
+-headerbar button:active:hover  { /* bouton de headerbar cliqué */
+-    border: none;
+-    background-color: transparent;
+-    color: @white_color;
++headerbar button:hover {
++    border-left-color: @outset_lighter_color;
++    border-top-color: @outset_lighter_color;
++    border-right-color: @outset_darker_color;
++    border-bottom-color: @outset_darker_color;
+ }
+ 
+-headerbar button:backdrop {
+-    color: @lighter_color;
++headerbar button.text-button, headerbar button.suggested-action, headerbar button.destructive-action, headerbar button.raised {
++    padding: 3px 8px;
++    background-color: @base_color;
++    color: @theme_fg_color;
++    border-left-color: @outset_lighter_color;
++    border-top-color: @outset_lighter_color;
++    border-right-color: @outset_darker_color;
++    border-bottom-color: @outset_darker_color;
+ }
+ 
+-/*ajouts du 21 jan 2024*/
+-headerbar button:hover {
+-    color: @base_color;
++headerbar button:checked, headerbar button:checked:hover, headerbar button:active, headerbar button:active:hover {
++    background-color: @darker_color;
++    border-left-color: @inset_darker_color;
++    border-top-color: @inset_darker_color;
++    border-right-color: @inset_lighter_color;
++    border-bottom-color: @inset_lighter_color;
+ }
+ 
+-headerbar button:disabled {
++headerbar button:disabled, headerbar button:disabled:hover {
++    background-color: transparent;
+     color: @darker_color;
++    border-color: transparent;
+ }
+ 
+ headerbar button.close:hover {
+@@ -964,10 +959,9 @@
+ /**********************************************/
+ 
+ popover {
+-    border-left: 1px solid @outset_lighter_color;
+-    border-top: 1px solid @outset_lighter_color;
+-    border-right: 1.3px solid @outset_darker_color;
+-    border-bottom: 1.3px solid @outset_darker_color;
++    padding: 3px;
++    border: 1px solid @black_color;
++    box-shadow: inset 1px 1px @outset_lighter_color, inset -1px -1px @darker_color;
+ }
+ 
+ popover modelbutton {
+--- a/gtk-4.0/gtk.css
++++ b/gtk-4.0/gtk.css
+@@ -19,7 +19,7 @@
+ /* Derived colors */
+ /**********************************************/
+ 
+-@define-color headerbar_bg_color @black_color;
++@define-color headerbar_bg_color @base_color;
+ @define-color button_selected_bg_color @darker_color;
+ @define-color text_selected_bg_color @darker_color;
+ @define-color text_selected_fg_color @lighter_color;
+@@ -27,7 +27,6 @@
+ @define-color menuitem_selected_fg_color @black_color;
+ @define-color listitem_selected_bg_color @darker_color;
+ @define-color listitem_selected_fg_color @lighter_color;
+-@define-color text_view_bg @lighter_color; /* hack for gnome terminal 27 sep 2020 */
+ 
+ /**********************************************/
+ /* Button border colors */
+@@ -62,31 +61,25 @@
+ /* color: séparations verticales dans la barre */
+ 
+ headerbar, messagedialog .titlebar {
+-    background-color: @headerbar_bg_color; /* fond de barre */
+-    color: @white_color; /* séparations verticales dans la barre */
+-    border-radius: 5px 5px 0px 0px;
+-    min-height: 26px;
++    background-color: var(--headerbar-bg-color);
++    color: var(--headerbar-fg-color);
++    border-top: 1px solid @outset_lighter_color;
++    border-bottom: 1px solid @outset_darker_color;
++    min-height: 32px;
+ }
+ 
+ .titlebar .title {
+-    color: @white_color;
+     font-weight: bold;
+ }
+ 
+-headerbar *:backdrop, .titlebar .title:backdrop, .titlebar:backdrop {
+-    color: @base_color;
+-}
+-
+ .pathbar { /* dconf-editor */
+-    color: @white_color;
+     font-weight: bold;
+ }
+ 
++/* Square and ringed in black, as the frames the window manager draws. */
+ window.csd {
+     margin: 0;
+-    border-radius: 6px 6px 0 0;
+-    box-shadow: 6px 6px 6px 0 shade(@darker_color,0.5), 0 0 0 1px @headerbar_bg_color;
+-    /* le 2e item est pour fermer la fenêtre par un filet */
++    box-shadow: 0 0 0 1px @black_color;
+ }
+ 
+ 
+@@ -152,8 +145,7 @@
+ 
+ /*ajout du 1er mars 2024: widgetfactory*/
+ button image:active {
+-    color: @black_color;
+-    background-color: @darker_color;;
++    color: inherit;
+ }
+ 
+ /*ajout du 2 fév 2024: pages/print/miseenpage*/
+@@ -163,32 +155,45 @@
+     padding: 0;
+ }
+ 
++/* Flat on the bar and in relief under the pointer, as in toolbar button;
++ * a text button keeps its relief. */
+ headerbar button {
+-    border : none;
+-    margin: 0;
+-    padding: 0;
+-    padding-left: 3pt;
+-    padding-right: 3pt;
+-    background-color: @green;
+-    color: @white_color;
++    background-color: transparent;
++    color: inherit;
++    border-color: transparent;
++    min-width: 22px;
++    min-height: 22px;
+ }
+ 
++headerbar button:hover {
++    border-left-color: @outset_lighter_color;
++    border-top-color: @outset_lighter_color;
++    border-right-color: @outset_darker_color;
++    border-bottom-color: @outset_darker_color;
++}
+ 
+-/* bouton sélectionné, actif ? */
+-headerbar button:checked, headerbar button:checked:hover, headerbar button:active, headerbar button:active:hover {
+-    background-color: @headerbar_bg_color;
+-    color: @white_color;
+-    font-weight: bold;
+-    border: none;
++headerbar button.text-button, headerbar button.suggested-action, headerbar button.destructive-action, headerbar button.raised {
++    padding: 3px 8px;
++    background-color: @base_color;
++    color: @theme_fg_color;
++    border-left-color: @outset_lighter_color;
++    border-top-color: @outset_lighter_color;
++    border-right-color: @outset_darker_color;
++    border-bottom-color: @outset_darker_color;
+ }
+ 
+-/*ajouts du 21 jan 2024*/
+-headerbar button:hover {
+-    color: @base_color;
++headerbar button:checked, headerbar button:checked:hover, headerbar button:active, headerbar button:active:hover {
++    background-color: @darker_color;
++    border-left-color: @inset_darker_color;
++    border-top-color: @inset_darker_color;
++    border-right-color: @inset_lighter_color;
++    border-bottom-color: @inset_lighter_color;
+ }
+ 
+-headerbar button:disabled {
++headerbar button:disabled, headerbar button:disabled:hover {
++    background-color: transparent;
+     color: @darker_color;
++    border-color: transparent;
+ }
+ 
+ headerbar windowcontrols .close:hover {
+@@ -281,11 +286,24 @@
+ /* popover */
+ /**********************************************/
+ 
+-popover {
+-    border-left: 1px solid @outset_lighter_color;
+-    border-top: 1px solid @outset_lighter_color;
+-    border-right: 2px solid @outset_darker_color;
+-    border-bottom: 2px solid @outset_darker_color;
++/* The popover node also covers the room of its arrow and shadow: only the
++ * contents and the arrow are drawn. */
++popover, popover.background {
++    background-color: transparent;
++    border: none;
++}
++
++popover > contents {
++    background-color: var(--popover-bg-color);
++    color: var(--popover-fg-color);
++    padding: 3px;
++    border: 1px solid @black_color;
++    box-shadow: inset 1px 1px @outset_lighter_color, inset -1px -1px @darker_color;
++}
++
++popover > arrow {
++    background-color: var(--popover-bg-color);
++    border: 1px solid @black_color;
+ }
+ 
+ popover modelbutton {
+@@ -728,7 +746,9 @@
+    color: @black_color;
+ }
+ 
+-grid *:selected, grid *:active {
++/* No "*:active" in this sheet: GTK 4 sets that state on every ancestor of
++ * the pressed widget, up to the window. */
++calendar > grid > label.day-number:selected {
+     background-color: @text_selected_bg_color;
+     color: @text_selected_fg_color;
+ }
+@@ -834,10 +854,6 @@
+     color: @listitem_selected_fg_color;
+ }
+ 
+-list row:active {
+-    background-color: @listitem_selected_bg_color;
+-}
+-
+ treeview *:selected {
+     background-color: @listitem_selected_bg_color;
+     color: @listitem_selected_fg_color;
+@@ -1270,11 +1286,6 @@
+ /* tweaks */
+ /**********************************************/
+ 
+-/* gnome-control-center */
+-navigation-view-page preferencespage clamp {
+-    background-color: #a0a0a0;
+-}
+-
+ /*
+ preferencespage preferencesgroup list row {
+     border-bottom : 1px solid @darker_color;
+@@ -1329,7 +1340,7 @@
+     margin: 0;
+ }
+ 
+-gridview *:selected, gridview *:active {
++gridview > child:selected {
+     background-color: @darker_color;
+     color: @white_color;
+ }
