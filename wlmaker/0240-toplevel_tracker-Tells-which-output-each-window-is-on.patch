@@ -1,4 +1,4 @@
-From 49b0c40e94eed22a8383eaa81bb49c2916cd6ad7 Mon Sep 17 00:00:00 2001
+From d154f64654bed27f7fc9ffa80f24ea09fe3d5383 Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Fri, 25 Dec 2026 20:37:41 -0300
 Subject: [PATCH] toplevel_tracker: Tells which output each window is on
@@ -9,7 +9,8 @@ output is the one holding the window's center: It is updated when the window
 is mapped, moves, changes size or workspace, and when an output comes or goes.
 
 Adds the window's size_changed event. An output preferred by a window counts
-only while it is in the layout: It was used after it had been destroyed.
+only while it is in the layout: It was used after it had been destroyed. The one
+asked for with fullscreen is forgotten when that ends.
 ---
  include/toolkit/window.h |   4 +
  src/server.c             |   3 +-
@@ -17,8 +18,8 @@ only while it is in the layout: It was used after it had been destroyed.
  src/toolkit/window.c     |  33 +++--
  src/toplevel_tracker.c   | 280 ++++++++++++++++++++++++++++++++++++++-
  src/toplevel_tracker.h   |   5 +-
- src/xdg_toplevel.c       |   3 +-
- 7 files changed, 316 insertions(+), 13 deletions(-)
+ src/xdg_toplevel.c       |   7 +-
+ 7 files changed, 320 insertions(+), 13 deletions(-)
 
 diff --git a/include/toolkit/window.h b/include/toolkit/window.h
 index b8eea6c7..8e14ec19 100644
@@ -573,10 +574,21 @@ index 6c87442f..1f96e18b 100644
  /**
   * Creates a toplevel handle.
 diff --git a/src/xdg_toplevel.c b/src/xdg_toplevel.c
-index 9c80e752..5d87e850 100644
+index 9c80e752..c23f729d 100644
 --- a/src/xdg_toplevel.c
 +++ b/src/xdg_toplevel.c
-@@ -1288,7 +1288,8 @@ void *_wlmaker_xdg_toplevel_test_setup(void)
+@@ -989,6 +989,10 @@ void _wlmaker_xdg_toplevel_handle_surface_commit(
+ 
+     if (wxt_ptr->wlr_xdg_toplevel_ptr->current.fullscreen !=
+         wlmtk_window_is_fullscreen(wxt_ptr->window_ptr)) {
++        // The output asked for was for fullscreen only.
++        if (!wxt_ptr->wlr_xdg_toplevel_ptr->current.fullscreen) {
++            wlmtk_window_set_preferred_wlr_output(wxt_ptr->window_ptr, NULL);
++        }
+         wlmtk_window_commit_fullscreen(
+             wxt_ptr->window_ptr,
+             wxt_ptr->wlr_xdg_toplevel_ptr->current.fullscreen);
+@@ -1288,7 +1292,8 @@ void *_wlmaker_xdg_toplevel_test_setup(void)
          &td_ptr->test_layout.wlr_output);
  
      td_ptr->server.toplevel_tracker_ptr = wlmaker_toplevel_tracker_create(
@@ -586,6 +598,3 @@ index 9c80e752..5d87e850 100644
      td_ptr->server.wlr_output_layout_ptr =
          td_ptr->test_layout.wlr_output_layout_ptr;
      td_ptr->server.style_ptr = &td_ptr->style;
--- 
-2.56.1
-

@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 916a379c59d924c2a84ed7c7b8127db5df91c400 Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Fri, 25 Dec 2026 23:45:00 -0300
 Subject: [PATCH] toolkit: Windows stay clear of panels and docks
@@ -14,19 +14,21 @@ across the edge stays there, as does a borderless game that covers the output.
 A tiled window keeps the size it was given. A client that answers each time by
 growing again has its way, so that this ends.
 ---
- include/toolkit/window.h |   28 +++++++
- src/toolkit/window.c     |  189 ++++++++++++++++++++++++++++++++++++++++++++++
- src/toolkit/workspace.c  |  186 +++++++++++++++++++++++++++++++++++++++++++++
- src/xwl_surface.c        |    4 +
- 4 files changed, 404 insertions(+), 3 deletions(-)
+ include/toolkit/window.h |  28 +++++
+ src/toolkit/window.c     | 233 ++++++++++++++++++++++++++++++++++++++-
+ src/toolkit/workspace.c  | 219 +++++++++++++++++++++++++++++++++++-
+ src/xwl_surface.c        |   4 +-
+ 4 files changed, 476 insertions(+), 8 deletions(-)
 
 diff --git a/include/toolkit/window.h b/include/toolkit/window.h
+index 8e14ec19..f6780352 100644
 --- a/include/toolkit/window.h
 +++ b/include/toolkit/window.h
-@@ -271,6 +271,34 @@
+@@ -270,6 +270,34 @@ void wlmtk_window_position_changed(wlmtk_window_t *window_ptr);
+  */
  void wlmtk_window_set_tiled_edges(wlmtk_window_t *window_ptr, uint32_t edges);
  
- /**
++/**
 + * Whether the window's size is given: Tiled, maximized or fullscreen. The
 + * client's own wishes for a size do not count then.
 + *
@@ -54,14 +56,14 @@ diff --git a/include/toolkit/window.h b/include/toolkit/window.h
 +    const struct wlr_box *from_ptr,
 +    const struct wlr_box *to_ptr);
 +
-+/**
+ /**
   * Sets properties for the window.
   *
-  * @param window_ptr
 diff --git a/src/toolkit/window.c b/src/toolkit/window.c
+index b6fc618c..e6e24598 100644
 --- a/src/toolkit/window.c
 +++ b/src/toolkit/window.c
-@@ -130,6 +130,14 @@
+@@ -130,9 +130,24 @@ struct _wlmtk_window_t {
       * @ref wlmtk_window_get_size.
       */
      struct wlr_box            committed_size;
@@ -71,16 +73,27 @@ diff --git a/src/toolkit/window.c b/src/toolkit/window.c
 +    int                       shrink_requests;
 +    /** When it was asked last. */
 +    uint64_t                  shrink_request_nsec;
-+    /** It was put at a stored place: Has to fit once it has its size. */
-+    bool                      fit_due;
++    /**
++     * It was put at a stored place: Has to fit once it has its size, if that
++     * comes until then. See @ref _wlmtk_window_expect_size.
++     */
++    uint64_t                  fit_until_nsec;
  
      /** Edges to anchor on when resizing. */
      uint32_t                  resize_edges;
-@@ -192,6 +200,15 @@
++    /** The ones of the resizing that ended: Its last size is yet to come. */
++    uint32_t                  settling_edges;
++    /** Until when @ref wlmtk_window_t::settling_edges are anchored on. */
++    uint64_t                  settling_until_nsec;
+     /** Current box size when resizing. */
+     struct wlr_box            old_box;
+ 
+@@ -192,6 +207,16 @@ static void _wlmtk_window_container_element_get_dimensions(
          int *x2_ptr,
          int *y2_ptr);
  
 +static bool _wlmtk_window_may_shrink(wlmtk_window_t *window_ptr);
++static void _wlmtk_window_expect_size(wlmtk_window_t *window_ptr);
 +static void _wlmtk_window_keep_tiled_size(
 +    wlmtk_window_t *window_ptr,
 +    const struct wlr_box *old_size_ptr);
@@ -92,18 +105,29 @@ diff --git a/src/toolkit/window.c b/src/toolkit/window.c
  static void _wlmtk_window_apply_decoration(wlmtk_window_t *window_ptr);
  static void _wlmtk_window_create_titlebar(wlmtk_window_t *window_ptr);
  static void _wlmtk_window_create_resizebar(wlmtk_window_t *window_ptr);
-@@ -439,6 +456,7 @@
+@@ -218,6 +243,9 @@ static void _wlmtk_window_request_maximized_size(
+ 
+ /* == Data ================================================================= */
+ 
++/** How long a client is given to take the size asked for. */
++static const uint64_t _wlmtk_window_answer_nsec = 2000000000;
++
+ /** Virtual method table for the window's element superclass. */
+ static const wlmtk_element_vmt_t window_element_vmt = {
+     .pointer_button = _wlmtk_window_element_pointer_button,
+@@ -439,6 +467,7 @@ void wlmtk_window_request_bounding_box(
      wlmtk_workspace_set_window_position(
          window_ptr->workspace_ptr, window_ptr,
          box_ptr->x - (bbox.x - x), box_ptr->y - (bbox.y - y));
-+    window_ptr->fit_due = 0 == window_ptr->tiled_edges;
++    if (0 == window_ptr->tiled_edges) _wlmtk_window_expect_size(window_ptr);
      wlmtk_window_request_bounding_size(
          window_ptr, box_ptr->width, box_ptr->height);
  }
-@@ -508,6 +526,73 @@
+@@ -507,6 +536,73 @@ void wlmtk_window_set_tiled_edges(wlmtk_window_t *window_ptr, uint32_t edges)
+     wl_signal_emit(&window_ptr->events.tiled_changed, &edges);
  }
  
- /* ------------------------------------------------------------------------- */
++/* ------------------------------------------------------------------------- */
 +bool wlmtk_window_is_size_given(const wlmtk_window_t *window_ptr)
 +{
 +    return 0 != window_ptr->tiled_edges || window_ptr->maximized ||
@@ -170,19 +194,19 @@ diff --git a/src/toolkit/window.c b/src/toolkit/window.c
 +    }
 +}
 +
-+/* ------------------------------------------------------------------------- */
+ /* ------------------------------------------------------------------------- */
  void wlmtk_window_set_properties(
      wlmtk_window_t *window_ptr,
-     uint32_t properties)
-@@ -705,6 +790,7 @@
+@@ -705,6 +801,8 @@ void wlmtk_window_request_size(
          wl_signal_emit(&window_ptr->events.request_maximized, &not_maximized);
      }
  
 +    window_ptr->requested_size = *box_ptr;
++    window_ptr->settling_edges = 0;
      wl_signal_emit(&window_ptr->events.request_size, (void*)box_ptr);
  }
  
-@@ -713,6 +799,7 @@
+@@ -713,6 +811,7 @@ void wlmtk_window_commit_size(
      wlmtk_window_t *window_ptr,
      int width, int height)
  {
@@ -190,7 +214,7 @@ diff --git a/src/toolkit/window.c b/src/toolkit/window.c
      window_ptr->committed_size = (struct wlr_box){
          .width = width, .height = height };
  
-@@ -726,6 +813,7 @@
+@@ -726,6 +825,7 @@ void wlmtk_window_commit_size(
  
      wlmtk_element_layout(wlmtk_window_element(window_ptr));
      wlmtk_element_invalidate_parent_layout(wlmtk_window_element(window_ptr));
@@ -198,7 +222,16 @@ diff --git a/src/toolkit/window.c b/src/toolkit/window.c
  }
  
  /* ------------------------------------------------------------------------- */
-@@ -845,6 +933,7 @@
+@@ -739,6 +839,8 @@ void wlmtk_window_set_resize_edges(
+     wlmtk_window_t *window_ptr,
+     uint32_t edges)
+ {
++    window_ptr->settling_edges = 0 == edges ? window_ptr->resize_edges : 0;
++    window_ptr->settling_until_nsec = bs_mono_nsec() + _wlmtk_window_answer_nsec;
+     window_ptr->resize_edges = edges;
+     window_ptr->old_box = wlmtk_element_get_dimensions_box(
+         wlmtk_bordered_element(&window_ptr->bordered));
+@@ -845,6 +947,7 @@ void wlmtk_window_commit_fullscreen(
      _wlmtk_window_request_fullscreen_size(window_ptr, fullscreen);
  
      window_ptr->inorganic_sizing = false;
@@ -206,7 +239,7 @@ diff --git a/src/toolkit/window.c b/src/toolkit/window.c
      wl_signal_emit(&window_ptr->events.state_changed, window_ptr);
  }
  
-@@ -894,6 +983,7 @@
+@@ -894,6 +997,7 @@ void wlmtk_window_commit_maximized(
      _wlmtk_window_request_maximized_size(window_ptr, maximized);
  
      window_ptr->inorganic_sizing = false;
@@ -214,7 +247,24 @@ diff --git a/src/toolkit/window.c b/src/toolkit/window.c
      wl_signal_emit(&window_ptr->events.state_changed, window_ptr);
  }
  
-@@ -1350,11 +1440,108 @@
+@@ -1336,10 +1440,14 @@ void _wlmtk_window_element_layout(
+     int x, y;
+     wlmtk_element_get_position(
+         wlmtk_bordered_element(&window_ptr->bordered), &x, &y);
+-    if (window_ptr->resize_edges & WLR_EDGE_LEFT) {
++    uint32_t anchored_edges = window_ptr->resize_edges;
++    if (bs_mono_nsec() < window_ptr->settling_until_nsec) {
++        anchored_edges |= window_ptr->settling_edges;
++    }
++    if (anchored_edges & WLR_EDGE_LEFT) {
+         x += window_ptr->old_box.width - new_box.width;
+     }
+-    if (window_ptr->resize_edges & WLR_EDGE_TOP) {
++    if (anchored_edges & WLR_EDGE_TOP) {
+         y += window_ptr->old_box.height - new_box.height;
+     }
+     // TODO: Should we rather use wlmtk_workspace_set_window_position ?
+@@ -1350,11 +1458,115 @@ void _wlmtk_window_element_layout(
          wlmtk_bordered_element(&window_ptr->bordered), x, y);
      bool resized = window_ptr->old_box.width != new_box.width ||
          window_ptr->old_box.height != new_box.height;
@@ -281,10 +331,17 @@ diff --git a/src/toolkit/window.c b/src/toolkit/window.c
 +}
 +
 +/* ------------------------------------------------------------------------- */
++/** The client is about to have another size: Has it fit then. */
++void _wlmtk_window_expect_size(wlmtk_window_t *window_ptr)
++{
++    window_ptr->fit_until_nsec = bs_mono_nsec() + _wlmtk_window_answer_nsec;
++}
++
++/* ------------------------------------------------------------------------- */
 +/** Restored to where it was, which the area may no longer hold: Has it fit. */
 +void _wlmtk_window_restored(wlmtk_window_t *window_ptr)
 +{
-+    window_ptr->fit_due = true;
++    _wlmtk_window_expect_size(window_ptr);
 +    // An XDG toplevel has the size already; X11 windows get it later.
 +    if (window_ptr->committed_size.width !=
 +        window_ptr->organic_bounding_box.width ||
@@ -311,28 +368,104 @@ diff --git a/src/toolkit/window.c b/src/toolkit/window.c
 +    struct wlr_box area = wlmtk_workspace_get_maximize_extents(
 +        window_ptr->workspace_ptr, wlr_output_ptr);
 +    struct wlr_box box = wlmtk_window_get_bounding_box(window_ptr);
-+    if (!window_ptr->fit_due) {
++    if (bs_mono_nsec() >= window_ptr->fit_until_nsec) {
 +        bool too_large = box.width > area.width || box.height > area.height;
 +        if (too_large && !_wlmtk_window_may_shrink(window_ptr)) return;
 +        wlmtk_window_fit(window_ptr, was_ptr, &area, &area);
 +        return;
 +    }
-+    window_ptr->fit_due = false;
++    window_ptr->fit_until_nsec = 0;
 +    struct wlr_box extents = wlmtk_workspace_get_fullscreen_extents(
 +        window_ptr->workspace_ptr, wlr_output_ptr);
 +    wlmtk_window_fit(window_ptr, &box, &extents, &area);
  }
  
  /* ------------------------------------------------------------------------- */
+@@ -1848,6 +2060,21 @@ void test_decoration(bs_test_t *test_ptr)
+         WLR_EDGE_TOP | WLR_EDGE_LEFT,
+         wlmtk_window_get_resize_edges(w));
+ 
++    // The last size comes after the button was released: Still anchored. The
++    // next one asked for is not.
++    wlmtk_window_set_resize_edges(w, 0);
++    wlmtk_fake_element_set_dimensions(fe, 30, 9);
++    wlmtk_element_layout(wlmtk_window_element(w));
++    WLMTK_TEST_VERIFY_WLRBOX_EQ(
++        test_ptr, 22, 11, 34, 30,
++        wlmtk_window_get_bounding_box(w));
++    wlmtk_window_request_size(w, &(struct wlr_box){ .width = 40, .height = 9 });
++    wlmtk_fake_element_set_dimensions(fe, 40, 9);
++    wlmtk_element_layout(wlmtk_window_element(w));
++    WLMTK_TEST_VERIFY_WLRBOX_EQ(
++        test_ptr, 22, 11, 44, 30,
++        wlmtk_window_get_bounding_box(w));
++
+     wlmtk_window_destroy(w);
+     wlmtk_element_destroy(&fe->element);
+ }
 diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
+index 6319034a..97ce28db 100644
 --- a/src/toolkit/workspace.c
 +++ b/src/toolkit/workspace.c
-@@ -516,12 +516,23 @@
+@@ -148,6 +148,12 @@ struct wlmtk_workspace_output_extents {
+      * maximized windows.
+      */
+     struct wlr_box            usable_area;
++    /**
++     * The usable area that the windows were fit into last. It outlasts a
++     * change of the output layout, where the usable area is the whole output
++     * until the panels are arranged again.
++     */
++    struct wlr_box            fitted_area;
+ };
+ 
+ static void _wlmtk_workspace_window_element_destroy(wlmtk_element_t *element_ptr);
+@@ -471,8 +477,11 @@ void wlmtk_workspace_refresh_output_layout(wlmtk_workspace_t *workspace_ptr)
+     workspace_ptr->x2 = extents.x + extents.width;
+     workspace_ptr->y2 = extents.y + extents.height;
+ 
+-    // Reset the extents entry for each output.
+-    bs_avltree_flush(workspace_ptr->output_tree_ptr);
++    // New extents for each output, but the area the windows were fit into.
++    bs_avltree_t *output_tree_ptr = bs_avltree_create(
++        _wlmtk_workspace_output_extents_cmp,
++        _wlmtk_workspace_output_extents_destroy);
++    if (NULL == output_tree_ptr) return;
+     struct wlr_output_layout_output *wlr_output_layout_output_ptr;
+     wl_list_for_each(
+         wlr_output_layout_output_ptr,
+@@ -484,13 +493,23 @@ void wlmtk_workspace_refresh_output_layout(wlmtk_workspace_t *workspace_ptr)
+                 workspace_ptr->wlr_output_layout_ptr,
+                 wlr_output_layout_output_ptr->output);
+         if (NULL != extents_ptr) {
++            bs_avltree_node_t *old_node_ptr = bs_avltree_lookup(
++                workspace_ptr->output_tree_ptr, extents_ptr->wlr_output_ptr);
++            if (NULL != old_node_ptr) {
++                extents_ptr->fitted_area = BS_CONTAINER_OF(
++                    old_node_ptr,
++                    struct wlmtk_workspace_output_extents,
++                    avlnode)->fitted_area;
++            }
+             bs_avltree_insert(
+-                workspace_ptr->output_tree_ptr,
++                output_tree_ptr,
+                 extents_ptr->wlr_output_ptr,
+                 &extents_ptr->avlnode,
+                 true);
+         }
+     }
++    bs_avltree_destroy(workspace_ptr->output_tree_ptr);
++    workspace_ptr->output_tree_ptr = output_tree_ptr;
+ 
+     bs_dllist_for_each(
+         &workspace_ptr->windows,
+@@ -516,12 +535,24 @@ void wlmtk_workspace_set_maximize_extents(
  
      if (wlr_box_equal(&e->usable_area, extents_ptr)) return;
  
-+    const struct wlr_box old_area = e->usable_area;
++    const struct wlr_box old_area = e->fitted_area;
      e->usable_area = *extents_ptr;
++    e->fitted_area = *extents_ptr;
  
      bs_dllist_for_each(
          &workspace_ptr->windows,
@@ -351,7 +484,7 @@ diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
  }
  
  /* ------------------------------------------------------------------------- */
-@@ -1470,7 +1481,10 @@
+@@ -1470,7 +1501,10 @@ void _wlmtk_window_reposition_window(
  
      wlmtk_workspace_set_window_position(
          workspace_ptr, window_ptr, output_box.x, output_box.y);
@@ -363,7 +496,7 @@ diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
  }
  
  /* ------------------------------------------------------------------------- */
-@@ -1693,6 +1707,9 @@
+@@ -1693,6 +1727,9 @@ void _wlmtk_workspace_place_window(wlmtk_workspace_t *workspace_ptr,
      wlmtk_element_set_position(
          wlmtk_window_element(window_ptr), wbox.x - dx, wbox.y - dy);
      wlmtk_window_position_changed(window_ptr);
@@ -373,7 +506,15 @@ diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
  }
  
  /* ------------------------------------------------------------------------- */
-@@ -1936,6 +1953,8 @@
+@@ -1893,6 +1930,7 @@ struct wlmtk_workspace_output_extents *wlmtk_workspace_output_extents_create(
+         wlr_output_ptr,
+         &e->extents);
+     e->usable_area = e->extents;
++    e->fitted_area = e->extents;
+     return e;
+ }
+ 
+@@ -1936,6 +1974,8 @@ static void test_placement_center(bs_test_t *test_ptr);
  static void test_placement_pointer_output(bs_test_t *test_ptr);
  static void test_multi_output_extents(bs_test_t *test_ptr);
  static void test_multi_output_reposition(bs_test_t *test_ptr);
@@ -382,7 +523,7 @@ diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
  static void test_output_windows(bs_test_t *test_ptr);
  static void test_send(bs_test_t *test_ptr);
  static void test_window_position(bs_test_t *test_ptr);
-@@ -1964,6 +1983,8 @@
+@@ -1964,6 +2004,8 @@ static const bs_test_case_t _wlmtk_workspace_test_cases[] = {
      { 1, "activate_cycling", test_activate_cycling },
      { 1, "minimize", test_minimize },
      { 1, "placement_center", test_placement_center },
@@ -391,10 +532,11 @@ diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
      { 1, "placement_pointer_output", test_placement_pointer_output },
      { 1, "multi_output_extents", test_multi_output_extents },
      { 1, "multi_output_reposition", test_multi_output_reposition },
-@@ -3296,6 +3317,169 @@
+@@ -3295,6 +3337,175 @@ void test_minimize(bs_test_t *test_ptr)
+ }
  
  
- /* ------------------------------------------------------------------------- */
++/* ------------------------------------------------------------------------- */
 +/** A decorated window: 200x100 content, on a 1000x600 output without panels. */
 +typedef struct {
 +    struct wl_display         *display_ptr;
@@ -481,6 +623,12 @@ diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
 +    test_fit_set_area(&t, 480);
 +    WLMTK_TEST_VERIFY_WLRBOX_EQ(
 +        test_ptr, 10, 450, 200, 100, wlmtk_window_get_bounding_box(w));
++    // Nor does a change of the output layout move it, where the panels are
++    // arranged again.
++    wlmtk_workspace_refresh_output_layout(ws_ptr);
++    test_fit_set_area(&t, 480);
++    WLMTK_TEST_VERIFY_WLRBOX_EQ(
++        test_ptr, 10, 450, 200, 100, wlmtk_window_get_bounding_box(w));
 +
 +    // Grows by itself: Moves up while that is enough...
 +    wlmtk_workspace_set_window_position(ws_ptr, w, 10, 300);
@@ -557,14 +705,14 @@ diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
 +    test_fit_teardown(&t);
 +}
 +
-+/* ------------------------------------------------------------------------- */
+ /* ------------------------------------------------------------------------- */
  /**
   * Tests center placement within the usable area of a desktop (excluding a
-  * panel's exclusive zone), cascading, hints and maximize extents.
 diff --git a/src/xwl_surface.c b/src/xwl_surface.c
+index 0db19c8b..ad772c35 100644
 --- a/src/xwl_surface.c
 +++ b/src/xwl_surface.c
-@@ -1087,8 +1087,10 @@
+@@ -1087,8 +1087,10 @@ void _xwl_surface_handle_request_configure(
      // lost the focus, asks for the windowed size (also just before it asks
      // to be minimized). Granted, the restored game no longer covered its
      // output, and Wine dropped fullscreen: Windowed, or only after toggling.
