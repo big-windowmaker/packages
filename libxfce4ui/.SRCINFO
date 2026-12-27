@@ -1,7 +1,7 @@
 pkgbase = libxfce4ui
 	pkgdesc = Widgets library for the Xfce desktop environment (4.21 series, for thunar-git)
 	pkgver = 4.21.9
-	pkgrel = 1
+	pkgrel = 2
 	url = https://docs.xfce.org/xfce/libxfce4ui/start
 	arch = x86_64
 	license = GPL-2.0-only
