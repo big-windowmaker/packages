@@ -17,7 +17,7 @@ its slot when it starts.
  protocols/wlmaker-dock-control-unstable-v1.xml |  100 ++++++++++++++++++++++++++++++++++++++++++++++++++
  src/clip.c                                     |    4 ++++
  src/CMakeLists.txt                             |    2 ++
- src/dock_control.c                             |  501 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ src/dock_control.c                             |  502 ++++++++++++++++++++++++++++++++++++++++++++++++++
  src/dock_control.h                             |   56 ++++++++++++++++++++++++++++++++++++++++++++++++++
  src/icon_manager.c                             |   62 ++++++++++++++++++++++++++++++++++++++++++++++++++-----------
  src/icon_manager.h                             |   10 ++++++++++
@@ -25,7 +25,7 @@ its slot when it starts.
  src/server.h                                   |    3 +++
  src/tile_drag.c                                |  174 ++++++++++++++++++++++++++++++++++++++++++++++++++--------------------
  src/tile_drag.h                                |   17 +++++++++++++++++
- 12 files changed, 874 insertions(+), 72 deletions(-)
+ 12 files changed, 875 insertions(+), 72 deletions(-)
 
 diff --git a/protocols/CMakeLists.txt b/protocols/CMakeLists.txt
 --- a/protocols/CMakeLists.txt
@@ -206,7 +206,7 @@ diff --git a/src/dock_control.c b/src/dock_control.c
 new file mode 100644
 --- /dev/null
 +++ b/src/dock_control.c
-@@ -0,0 +1,501 @@
+@@ -0,0 +1,502 @@
 +/* ========================================================================= */
 +/**
 + * @file dock_control.c
@@ -691,8 +691,9 @@ new file mode 100644
 +    wlmaker_dock_column_t column;
 +    if (!wlmaker_clip_column_id(server_ptr, id, &column)) return false;
 +    if (0 > cell.slot) {
-+        // Already there: It may stay.
++        // Already there: It stays, at the next login too.
 +        if (id == wlmaker_clip_dockapps_column_of(server_ptr, tile_ptr)) {
++            if (column.grid) wlmaker_clip_freeze_grid(server_ptr);
 +            return true;
 +        }
 +        const wlmaker_clip_grid_t *grid_ptr = column.grid ?

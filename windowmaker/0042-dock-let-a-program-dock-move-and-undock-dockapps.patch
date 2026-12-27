@@ -12,6 +12,7 @@ icons that follow, saves its state at once and only ends the dockapp in the
 icon that was removed. What is docked, where, and whether it runs is published
 on the root window, and changes there as it changes on the screen.
 ---
+ po/Makefile.am    |    1 +
  src/Makefile.am   |    2 ++
  src/appicon.c     |    5 +++++
  src/dock.c        |  132 ++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -22,8 +23,19 @@ on the root window, and changes there as it changes on the screen.
  src/event.c       |    3 +++
  src/screen.h      |    2 ++
  src/startup.c     |    2 ++
- 10 files changed, 602 insertions(+), 0 deletions(-)
+ 11 files changed, 603 insertions(+), 0 deletions(-)
 
+diff --git a/po/Makefile.am b/po/Makefile.am
+--- a/po/Makefile.am
++++ b/po/Makefile.am
+@@ -24,6 +24,7 @@
+ 	$(top_srcdir)/src/defaults.c \
+ 	$(top_srcdir)/src/dialog.c \
+ 	$(top_srcdir)/src/dock.c \
++	$(top_srcdir)/src/dockcontrol.c \
+ 	$(top_srcdir)/src/dockedapp.c \
+ 	$(top_srcdir)/src/event.c \
+ 	$(top_srcdir)/src/framewin.c \
 diff --git a/src/Makefile.am b/src/Makefile.am
 --- a/src/Makefile.am
 +++ b/src/Makefile.am

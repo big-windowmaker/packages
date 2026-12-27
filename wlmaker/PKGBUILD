@@ -566,6 +566,11 @@
 #   0243  A Central de DockApps acopla, move e retira dockapps com a sessão
 #         aberta, pelo protocolo wlmaker-dock-control: segue o caminho de
 #         arrastar e soltar, com os vizinhos abrindo espaço
+#   0244  Tirar um dockapp do X11 do Dock encerra o programa também quando ele
+#         não diz o próprio processo (wmcube, wmcalc...): ficava rodando sem
+#         ladrilho
+#   0245  A posição guardada de um dockapp vale também antes de haver uma
+#         ordem guardada (Dockapps.plist só com Cells)
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
@@ -848,6 +853,8 @@ _patches=(
   0241-toolkit-Windows-stay-clear-of-panels-and-docks.patch
   0242-xdg_toplevel-The-last-size-requested-is-sent.patch
   0243-dock_control-Lets-programs-put-move-and-remove-dock-.patch
+  0244-xwl-take-the-process-of-an-X11-dock-app-from-the-X-se.patch
+  0245-dockapps-read-the-cells-stored-without-an-order.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -1094,7 +1101,9 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             '0f4f33a600fe2ec1000c0fb3a0086561ba1adee2eb0741c528bd0d3b666a6516'
             '664e53e0fba807abef7065c52c5609f7436d60baa8b91f8dfe05fbbe8d9b21aa'
             'b5b09ab20f63b2624fe7b8026fec3b6c09997de573abd8fc2a8c30513263fd79'
-            'c105ac34bfc461eba18f8792a3bcb7601a549eadf3c5489c02fc26abb23a1122'
+            'ab2688f071919ee8fb73f396aa3ef031b1c47d99a786ae0ce3a98b40bd017c57'
+            '1359f558170a773428718b53b3d06158e89ad1a0d531408f240b8b7d0f92017b'
+            'd016cf4edf9f9e25a4777fee682e80c634186e6433780fb9e02a08c3df84f263'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5'
