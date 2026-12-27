@@ -14,15 +14,15 @@ on the root window, and changes there as it changes on the screen.
 ---
  src/Makefile.am   |    2 ++
  src/appicon.c     |    5 +++++
- src/dock.c        |  131 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ src/dock.c        |  132 ++++++++++++++++++++++++++++++++++++++++++++++++++
  src/dock.h        |   12 ++++++++++++
- src/dockcontrol.c |  380 ++++++++++++++++++++++++++++++++++++++++++++++++++
- src/dockcontrol.h |   50 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ src/dockcontrol.c |  390 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ src/dockcontrol.h |   52 ++++++++++++++++++++++++++++++++++++++++++++++++++
  src/dockedapp.c   |    2 ++
  src/event.c       |    3 +++
  src/screen.h      |    2 ++
  src/startup.c     |    2 ++
- 10 files changed, 589 insertions(+), 0 deletions(-)
+ 10 files changed, 602 insertions(+), 0 deletions(-)
 
 diff --git a/src/Makefile.am b/src/Makefile.am
 --- a/src/Makefile.am
@@ -94,7 +94,15 @@ diff --git a/src/dock.c b/src/dock.c
  	if (!wPreferences.flags.noclip) {
  		scr->clip_icon->dock = scr->workspaces[workspace]->clip;
  		if (scr->current_workspace != workspace) {
-@@ -5631,3 +5636,129 @@
+@@ -4432,6 +4437,7 @@
+ 				XUnmapWindow(dpy, scr->dock_shadow);
+ 				moveDock(dock, shad_x, shad_y);
+ 				XResizeWindow(dpy, scr->dock_shadow, ICON_SIZE, ICON_SIZE);
++				wDockControlChanged(scr);
+ 			}
+ 			if (head_changed) {
+ 				/* the icon yards of both monitors changed */
+@@ -5631,3 +5637,129 @@
  		// Note: scr->drawers was updated when the the drawer was created
  	}
  }
@@ -250,7 +258,7 @@ diff --git a/src/dockcontrol.c b/src/dockcontrol.c
 new file mode 100644
 --- /dev/null
 +++ b/src/dockcontrol.c
-@@ -0,0 +1,380 @@
+@@ -0,0 +1,390 @@
 +/*
 + *  Window Maker window manager
 + *
@@ -280,6 +288,7 @@ new file mode 100644
 +#include "screen.h"
 +#include "window.h"
 +#include "workspace.h"
++#include "xinerama.h"
 +
 +/* The longest request, in 32 bit units: the names and a command line. */
 +#define REQUEST_MAX	4096
@@ -330,10 +339,19 @@ new file mode 100644
 +	append(text, buffer, end);
 +}
 +
-+static void appendPlace(Text *text, const char *name)
++/* The tiles that fit on each side of the first one, on its monitor. */
++static void appendPlace(WScreen *scr, Text *text, const char *name, WDock *dock)
 +{
++	int size = wPreferences.icon_size;
++	int head = wGetHeadForPoint(scr, wmkpoint(dock->x_pos + size / 2, dock->y_pos + size / 2));
++	WMRect rect = wGetRectForHead(scr, head);
++
 +	append(text, "place", '\t');
-+	append(text, name, '\n');
++	append(text, name, '\t');
++	appendNumber(text, WMAX(0, dock->x_pos - rect.pos.x) / size, '\t');
++	appendNumber(text, WMAX(0, rect.pos.x + (int)rect.size.width - dock->x_pos - size) / size, '\t');
++	appendNumber(text, WMAX(0, dock->y_pos - rect.pos.y) / size, '\t');
++	appendNumber(text, WMAX(0, rect.pos.y + (int)rect.size.height - dock->y_pos - size) / size, '\n');
 +}
 +
 +static const char *placeName(WDock *dock)
@@ -409,9 +427,9 @@ new file mode 100644
 +	appendNumber(&text, scr->current_workspace, '\t');
 +	append(&text, scr->workspaces[scr->current_workspace]->name, '\n');
 +	if (scr->dock)
-+		appendPlace(&text, "dock");
++		appendPlace(scr, &text, "dock", scr->dock);
 +	if (scr->workspaces[scr->current_workspace]->clip)
-+		appendPlace(&text, "clip");
++		appendPlace(scr, &text, "clip", scr->workspaces[scr->current_workspace]->clip);
 +	eachIcon(scr, appendIcon, &text);
 +	if (!scr->dock_state || strcmp(scr->dock_state, text.data) != 0) {
 +		XChangeProperty(dpy, scr->root_win, stateAtom, utf8Atom, 8, PropModeReplace,
@@ -635,7 +653,7 @@ diff --git a/src/dockcontrol.h b/src/dockcontrol.h
 new file mode 100644
 --- /dev/null
 +++ b/src/dockcontrol.h
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,52 @@
 +/*
 + *  Window Maker window manager
 + *
@@ -657,7 +675,9 @@ new file mode 100644
 + * fact, with tabs between the fields:
 + *
 + *   workspace  NUMBER  NAME          the one shown now
-+ *   place  dock|clip                 a place that exists
++ *   place  dock|clip  LEFT  RIGHT  UP  DOWN
++ *                                    a place that exists, and how many tiles
++ *                                    fit on each side of its first one
 + *   icon  PLACE  WORKSPACE  X  Y  INSTANCE  CLASS  AUTOLAUNCH  RUNNING  LOCKED  COMMAND
 + *
 + * PLACE is dock, clip or drawer. WORKSPACE is -1 for the Dock, a drawer and
