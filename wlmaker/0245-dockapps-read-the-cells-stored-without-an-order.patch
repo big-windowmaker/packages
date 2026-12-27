@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 4b4d44d783897ea6d4bf4bfae9be4c6683c10fbf Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Sun, 27 Dec 2026 13:00:00 -0300
 Subject: [PATCH] dockapps: read the cells stored without an order
@@ -6,13 +6,14 @@ Subject: [PATCH] dockapps: read the cells stored without an order
 A state file with the cells of the Clip's icons, and no order of the dock-apps
 yet, lost the cells at the next login.
 ---
- src/dockapps.c |   32 ++++++++++++++++++++++----------
- 1 files changed, 22 insertions(+), 10 deletions(-)
+ src/dockapps.c | 32 ++++++++++++++++++++++----------
+ 1 file changed, 22 insertions(+), 10 deletions(-)
 
 diff --git a/src/dockapps.c b/src/dockapps.c
+index 817c3ba6..840b1835 100644
 --- a/src/dockapps.c
 +++ b/src/dockapps.c
-@@ -196,17 +196,17 @@
+@@ -196,17 +196,17 @@ wlmaker_dockapps_t *wlmaker_dockapps_create_with_key(
                      _wlmaker_dockapps_load_after(
                          dockapps_ptr, bspl_dict_from_object(o));
                  }
@@ -37,7 +38,7 @@ diff --git a/src/dockapps.c b/src/dockapps.c
              if (NULL != o) bspl_object_unref(o);
          }
      }
-@@ -1569,8 +1569,8 @@
+@@ -1569,8 +1569,8 @@ void test_cells(bs_test_t *test_ptr)
      struct wlmtk_dock_style style = {};
      wlmtk_dock_t *dock_ptr = wlmtk_dock_create(&pos, &style);
      BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, dock_ptr);
@@ -48,7 +49,7 @@ diff --git a/src/dockapps.c b/src/dockapps.c
          BS_TEST_VERIFY_TRUE_OR_RETURN(
              test_ptr, wlmtk_tile_init(&t[i], &_test_tile_style));
      }
-@@ -1601,6 +1601,18 @@
+@@ -1601,6 +1601,18 @@ void test_cells(bs_test_t *test_ptr)
      BS_TEST_VERIFY_EQ(test_ptr, 2, c.lane);
      BS_TEST_VERIFY_EQ(test_ptr, 0, c.slot);
  
@@ -67,7 +68,7 @@ diff --git a/src/dockapps.c b/src/dockapps.c
      // Removed (the dock-app exited): Its cell stays. Detached: Forgotten.
      wlmaker_dockapps_remove(d, &t[0]);
      BS_TEST_VERIFY_EQ(test_ptr, 1, calls[1]);
-@@ -1629,7 +1641,7 @@
+@@ -1629,7 +1641,7 @@ void test_cells(bs_test_t *test_ptr)
      wlmaker_dockapps_remove(d, &t[0]);
      wlmaker_dockapps_remove(d, &t[1]);
      wlmaker_dockapps_destroy(d);
@@ -76,6 +77,3 @@ diff --git a/src/dockapps.c b/src/dockapps.c
      wlmtk_dock_destroy(dock_ptr);
      unlink(fname_ptr);
      char *old_ptr = bs_strdupf("%s.old", fname_ptr);
--- 
-2.52.0
-

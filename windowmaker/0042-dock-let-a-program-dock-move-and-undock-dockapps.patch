@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From a6d4b13d8f2fe75bd72805a8ced4db66893d4478 Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Sun, 27 Dec 2026 13:00:00 -0300
 Subject: [PATCH] dock: let a program dock, move and undock dockapps
@@ -12,23 +12,28 @@ icons that follow, saves its state at once and only ends the dockapp in the
 icon that was removed. What is docked, where, and whether it runs is published
 on the root window, and changes there as it changes on the screen.
 ---
- po/Makefile.am    |    1 +
- src/Makefile.am   |    2 ++
- src/appicon.c     |    5 +++++
- src/dock.c        |  132 ++++++++++++++++++++++++++++++++++++++++++++++++++
- src/dock.h        |   12 ++++++++++++
- src/dockcontrol.c |  391 ++++++++++++++++++++++++++++++++++++++++++++++++++
- src/dockcontrol.h |   53 ++++++++++++++++++++++++++++++++++++++++++++++++++
- src/dockedapp.c   |    2 ++
- src/event.c       |    3 +++
- src/screen.h      |    2 ++
- src/startup.c     |    2 ++
- 11 files changed, 605 insertions(+), 0 deletions(-)
+ po/Makefile.am    |   1 +
+ src/Makefile.am   |   2 +
+ src/appicon.c     |   5 +
+ src/appicon.h     |   1 +
+ src/dock.c        | 222 ++++++++++++++++++++++--
+ src/dock.h        |  16 ++
+ src/dockcontrol.c | 428 ++++++++++++++++++++++++++++++++++++++++++++++
+ src/dockcontrol.h |  55 ++++++
+ src/dockedapp.c   |   2 +
+ src/event.c       |   3 +
+ src/screen.h      |   2 +
+ src/startup.c     |   2 +
+ src/workspace.c   |   2 +
+ 13 files changed, 728 insertions(+), 13 deletions(-)
+ create mode 100644 src/dockcontrol.c
+ create mode 100644 src/dockcontrol.h
 
 diff --git a/po/Makefile.am b/po/Makefile.am
+index b442ec2d..c1d3a03e 100644
 --- a/po/Makefile.am
 +++ b/po/Makefile.am
-@@ -24,6 +24,7 @@
+@@ -24,6 +24,7 @@ POTFILES  = \
  	$(top_srcdir)/src/defaults.c \
  	$(top_srcdir)/src/dialog.c \
  	$(top_srcdir)/src/dock.c \
@@ -37,9 +42,10 @@ diff --git a/po/Makefile.am b/po/Makefile.am
  	$(top_srcdir)/src/event.c \
  	$(top_srcdir)/src/framewin.c \
 diff --git a/src/Makefile.am b/src/Makefile.am
+index 74b931ca..677d583e 100644
 --- a/src/Makefile.am
 +++ b/src/Makefile.am
-@@ -33,6 +33,8 @@
+@@ -33,6 +33,8 @@ wmaker_SOURCES = 	\
  	dialog.c \
  	dialog.h \
  	dock.c \
@@ -49,6 +55,7 @@ diff --git a/src/Makefile.am b/src/Makefile.am
  	dockedapp.h \
  	dock.h \
 diff --git a/src/appicon.c b/src/appicon.c
+index e06f0231..10da9fde 100644
 --- a/src/appicon.c
 +++ b/src/appicon.c
 @@ -38,6 +38,7 @@
@@ -59,7 +66,7 @@ diff --git a/src/appicon.c b/src/appicon.c
  #include "main.h"
  #include "defaults.h"
  #include "workspace.h"
-@@ -404,6 +405,10 @@
+@@ -404,6 +405,10 @@ void wAppIconPaint(WAppIcon *aicon)
  	WApplication *wapp;
  	WScreen *scr = aicon->icon->core->screen_ptr;
  
@@ -70,10 +77,31 @@ diff --git a/src/appicon.c b/src/appicon.c
  	if (aicon->icon->owner)
  		wapp = wApplicationOf(aicon->icon->owner->main_window);
  	else
+diff --git a/src/appicon.h b/src/appicon.h
+index 5507e1f2..d5b553f5 100644
+--- a/src/appicon.h
++++ b/src/appicon.h
+@@ -66,6 +66,7 @@ typedef struct WAppIcon {
+ 	unsigned int buggy_app:1;	 /* do not make dock rely on hints
+ 					  * set by app */
+ 	unsigned int lock:1;		 /* do not allow to be destroyed */
++	unsigned int dockapp:1;		 /* docked as one, wDockAddApplication() */
+ } WAppIcon;
+ 
+ WAppIcon *wAppIconCreateForDock(WScreen *scr, const char *command, const char *wm_instance,
 diff --git a/src/dock.c b/src/dock.c
+index f0abe7af..41348a7a 100644
 --- a/src/dock.c
 +++ b/src/dock.c
-@@ -46,6 +46,7 @@
+@@ -33,6 +33,7 @@
+ #include <math.h>
+ #include <limits.h>
+ #include <ctype.h>
++#include <signal.h>
+ 
+ #ifndef PATH_MAX
+ #define PATH_MAX DEFAULT_PATH_MAX
+@@ -46,6 +47,7 @@
  #include "actions.h"
  #include "stacking.h"
  #include "dock.h"
@@ -81,7 +109,49 @@ diff --git a/src/dock.c b/src/dock.c
  #ifdef USE_RANDR
  #include "randr.h"
  #endif
-@@ -2603,6 +2604,7 @@
+@@ -474,24 +476,28 @@ static void omnipresentCallback(WMenu *menu, WMenuEntry *entry)
+ 	}
+ }
+ 
++static void removeIcon(WDock *dock, WAppIcon *aicon)
++{
++	const Bool keepit = aicon->running && wApplicationOf(aicon->main_window);
++
++	wDockDetach(dock, aicon);
++	if (keepit) {
++		/* XXX: can: aicon->icon == NULL ? */
++		PlaceIcon(dock->screen_ptr, &aicon->x_pos, &aicon->y_pos,
++			wGetHeadForWindow(aicon->icon->owner));
++		XMoveWindow(dpy, aicon->icon->core->window, aicon->x_pos, aicon->y_pos);
++		if (!dock->mapped || dock->collapsed)
++			XMapWindow(dpy, aicon->icon->core->window);
++	}
++}
++
+ static void removeIcons(WMArray *icons, WDock *dock)
+ {
+ 	WAppIcon *aicon;
+-	int keepit;
+ 	WMArrayIterator it;
+ 
+-	WM_ITERATE_ARRAY(icons, aicon, it) {
+-		keepit = aicon->running && wApplicationOf(aicon->main_window);
+-		wDockDetach(dock, aicon);
+-		if (keepit) {
+-			/* XXX: can: aicon->icon == NULL ? */
+-			PlaceIcon(dock->screen_ptr, &aicon->x_pos, &aicon->y_pos,
+-				wGetHeadForWindow(aicon->icon->owner));
+-			XMoveWindow(dpy, aicon->icon->core->window, aicon->x_pos, aicon->y_pos);
+-			if (!dock->mapped || dock->collapsed)
+-				XMapWindow(dpy, aicon->icon->core->window);
+-		}
+-	}
++	WM_ITERATE_ARRAY(icons, aicon, it)
++		removeIcon(dock, aicon);
+ 	WMFreeArray(icons);
+ 
+ 	if (wPreferences.auto_arrange_icons)
+@@ -2603,6 +2609,7 @@ void wDockReattachIcon(WDock *dock, WAppIcon *icon, int x, int y)
  
  	icon->x_pos = dock->x_pos + x * ICON_SIZE;
  	icon->y_pos = dock->y_pos + y * ICON_SIZE;
@@ -89,7 +159,7 @@ diff --git a/src/dock.c b/src/dock.c
  }
  
  Bool wDockMoveIconBetweenDocks(WDock *src, WDock *dest, WAppIcon *icon, int x, int y)
-@@ -2726,6 +2728,8 @@
+@@ -2726,6 +2733,8 @@ void wDockDetach(WDock *dock, WAppIcon *icon)
  	int index;
  	Bool update_icon = False;
  
@@ -98,7 +168,7 @@ diff --git a/src/dock.c b/src/dock.c
  	/* make the settings panel be closed */
  	if (icon->panel)
  		DestroyDockAppSettingsPanel(icon->panel);
-@@ -3813,6 +3817,7 @@
+@@ -3813,6 +3822,7 @@ void wDockTrackWindowLaunch(WDock *dock, Window window)
  
  void wClipUpdateForWorkspaceChange(WScreen *scr, int workspace)
  {
@@ -106,7 +176,7 @@ diff --git a/src/dock.c b/src/dock.c
  	if (!wPreferences.flags.noclip) {
  		scr->clip_icon->dock = scr->workspaces[workspace]->clip;
  		if (scr->current_workspace != workspace) {
-@@ -4432,6 +4437,7 @@
+@@ -4432,6 +4442,7 @@ static void handleDockMove(WDock *dock, WAppIcon *aicon, XEvent *event)
  				XUnmapWindow(dpy, scr->dock_shadow);
  				moveDock(dock, shad_x, shad_y);
  				XResizeWindow(dpy, scr->dock_shadow, ICON_SIZE, ICON_SIZE);
@@ -114,34 +184,51 @@ diff --git a/src/dock.c b/src/dock.c
  			}
  			if (head_changed) {
  				/* the icon yards of both monitors changed */
-@@ -5631,3 +5637,129 @@
+@@ -5631,3 +5642,188 @@ void wDrawersRestoreState(WScreen *scr)
  		// Note: scr->drawers was updated when the the drawer was created
  	}
  }
 +
-+static WAppIcon *iconAtSlot(WDock *dock, int x, int y)
++/* The next clip to look at after `clip`: only the dock itself, or each one. */
++static WDock *nextClip(WDock *dock, WDock *clip, Bool all_clips)
 +{
 +	WScreen *scr = dock->screen_ptr;
++	int i = 0;
++
++	if (!all_clips)
++		return clip ? NULL : dock;
++	while (clip && scr->workspaces[i++]->clip != clip)
++		;
++	return i < scr->workspace_count ? scr->workspaces[i]->clip : NULL;
++}
++
++static WAppIcon *iconAtSlot(WDock *dock, int x, int y)
++{
 +	WAppIconChain *chain;
 +	int i;
 +
 +	for (i = 0; i < dock->max_icons; i++)
 +		if (dock->icon_array[i] && dock->icon_array[i]->xindex == x && dock->icon_array[i]->yindex == y)
 +			return dock->icon_array[i];
-+	for (chain = dock->type == WM_CLIP ? scr->global_icons : NULL; chain; chain = chain->next)
++	for (chain = dock->type == WM_CLIP ? dock->screen_ptr->global_icons : NULL; chain; chain = chain->next)
 +		if (chain->aicon->xindex == x && chain->aicon->yindex == y)
 +			return chain->aicon;
 +	return NULL;
 +}
 +
-+static Bool drawerAtSlot(WDock *dock, int y)
++static Bool slotIsFree(WDock *dock, WAppIcon *moving, Bool all_clips, int x, int y)
 +{
-+	WDrawerChain *dc;
++	WDock *clip = NULL;
++	WAppIcon *icon;
 +
-+	for (dc = dock->type == WM_DOCK ? dock->screen_ptr->drawers : NULL; dc; dc = dc->next)
-+		if (dc->adrawer->y_pos == dock->y_pos + y * ICON_SIZE)
-+			return True;
-+	return False;
++	if (dock->type == WM_DOCK && getDrawer(dock->screen_ptr, y))
++		return False;
++	while ((clip = nextClip(dock, clip, all_clips))) {
++		icon = iconAtSlot(clip, x, y);
++		if (icon && icon != moving)
++			return False;
++	}
++	return True;
 +}
 +
 +static Bool slotExists(WDock *dock, int x, int y)
@@ -150,11 +237,39 @@ diff --git a/src/dock.c b/src/dock.c
 +	       onScreen(dock->screen_ptr, dock->x_pos + x * ICON_SIZE, dock->y_pos + y * ICON_SIZE);
 +}
 +
-+Bool wDockFirstFreeSlot(WDock *dock, int *y)
++Bool wDockFirstFreeSlot(WDock *dock, WAppIcon *moving, Bool all_clips, int *x, int *y)
 +{
-+	for (; slotExists(dock, 0, *y); (*y)++)
-+		if (!iconAtSlot(dock, 0, *y) && !drawerAtSlot(dock, *y))
++	WScreen *scr = dock->screen_ptr;
++	const int farthest = WMAX(scr->scr_width, scr->scr_height) / ICON_SIZE;
++	int distance;
++
++	if (dock->type == WM_DOCK) {
++		*x = 0;
++		for (*y = 1; slotExists(dock, *x, *y); (*y)++)
++			if (slotIsFree(dock, moving, False, *x, *y))
++				return True;
++		return False;
++	}
++	if (!all_clips)
++		return wDockFindFreeSlot(dock, x, y);
++	for (distance = 1; distance <= farthest; distance++)
++		for (*y = -distance; *y <= distance; (*y)++)
++			for (*x = -distance; *x <= distance; (*x)++)
++				if (WMAX(abs(*x), abs(*y)) == distance && slotExists(dock, *x, *y) &&
++				    slotIsFree(dock, moving, True, *x, *y))
++					return True;
++	return False;
++}
++
++/* The free slot closest to y in this direction, in column x. */
++static Bool findRoom(WDock *dock, WAppIcon *moving, Bool all_clips, int x, int y, int step, int *room)
++{
++	for (; slotExists(dock, x, y) && (x != 0 || y != 0); y += step) {
++		if (slotIsFree(dock, moving, all_clips, x, y)) {
++			*room = y;
 +			return True;
++		}
++	}
 +	return False;
 +}
 +
@@ -164,58 +279,71 @@ diff --git a/src/dock.c b/src/dock.c
 +	XMoveWindow(dpy, icon->icon->core->window, icon->x_pos, icon->y_pos);
 +}
 +
-+/* The free slot closest to y in this direction, in column x. */
-+static Bool findRoom(WDock *dock, WAppIcon *moving, int x, int y, int step, int *room)
++Bool wDockMakeRoom(WDock *dock, WAppIcon *moving, Bool all_clips, int x, int *y)
 +{
-+	WAppIcon *icon;
-+
-+	for (; slotExists(dock, x, y) && (x != 0 || y != 0); y += step) {
-+		icon = iconAtSlot(dock, x, y);
-+		if ((!icon || icon == moving) && !drawerAtSlot(dock, y)) {
-+			*room = y;
-+			return True;
-+		}
-+	}
-+	return False;
-+}
-+
-+Bool wDockMakeRoom(WDock *dock, WAppIcon *moving, int x, int *y)
-+{
++	WDock *clip = NULL;
 +	WAppIcon *icon;
 +	int room, slot, step = 1;
 +
-+	while (drawerAtSlot(dock, *y))
++	/* An icon of every workspace may be among those that move on */
++	if (dock->type == WM_CLIP && dock->screen_ptr->global_icon_count > 0)
++		all_clips = True;
++	while (dock->type == WM_DOCK && getDrawer(dock->screen_ptr, *y))
 +		(*y)++;
 +	if (!slotExists(dock, x, *y))
 +		return False;
-+	if (!findRoom(dock, moving, x, *y, step, &room)) {
++	if (!findRoom(dock, moving, all_clips, x, *y, step, &room)) {
 +		step = -1;
-+		if (!findRoom(dock, moving, x, *y, step, &room))
++		if (!findRoom(dock, moving, all_clips, x, *y, step, &room))
 +			return False;
 +	}
 +	for (slot = room; slot != *y; ) {
 +		slot -= step;
-+		icon = iconAtSlot(dock, x, slot);
-+		if (icon && icon != moving) {
-+			moveIconToSlot(icon->dock, icon, x, room);
-+			room = slot;
++		if (slotIsFree(dock, moving, all_clips, x, slot))
++			continue;
++		if (dock->type == WM_DOCK && getDrawer(dock->screen_ptr, slot))
++			continue;
++		while ((clip = nextClip(dock, clip, all_clips))) {
++			icon = iconAtSlot(clip, x, slot);
++			if (icon && icon != moving)
++				moveIconToSlot(icon->dock, icon, x, room);
 +		}
++		room = slot;
 +	}
 +	return True;
 +}
 +
 +void wDockPlaceIcon(WDock *dock, WAppIcon *icon, int x, int y)
 +{
-+	Bool shown = dock->mapped && !dock->collapsed;
++	WDock *from = icon->dock;
 +
-+	if (icon->dock != dock)
-+		wDockMoveIconBetweenDocks(icon->dock, dock, icon, x, y);
++	if (from != dock)
++		wDockMoveIconBetweenDocks(from, dock, icon, x, y);
++	if (from != dock && from->type == WM_DRAWER)
++		drawerConsolidateIcons(from);
 +	moveIconToSlot(dock, icon, x, y);
 +	ChangeStackingLevel(icon->icon->core, dock->lowered ? WMNormalLevel : WMDockLevel);
-+	if (shown)
++	if (dock->type == WM_DOCK || (dock->mapped && !dock->collapsed))
 +		XMapWindow(dpy, icon->icon->core->window);
 +	else
 +		XUnmapWindow(dpy, icon->icon->core->window);
++}
++
++void wDockRemoveIcon(WDock *dock, WAppIcon *icon)
++{
++	WWindow *owner = icon->icon->owner;
++	const pid_t starting = icon->dockapp && icon->launching ? icon->pid : 0;
++
++	if (owner && owner->flags.is_dockapp) {
++		wDockDetach(dock, icon);
++		wClientKill(owner);
++	} else {
++		removeIcon(dock, icon);
++	}
++	if (starting > 0)
++		kill(starting, SIGTERM);
++	if (dock->type == WM_DRAWER)
++		drawerConsolidateIcons(dock);
 +}
 +
 +WAppIcon *wDockAddApplication(WDock *dock, const char *command, const char *instance,
@@ -236,6 +364,7 @@ diff --git a/src/dock.c b/src/dock.c
 +	icon->icon->core->descriptor.parent_type = WCLASS_DOCK_ICON;
 +	icon->icon->core->descriptor.parent = icon;
 +	icon->docked = 1;
++	icon->dockapp = 1;
 +	icon->dock = dock;
 +	dock->icon_array[index] = icon;
 +	dock->icon_count++;
@@ -245,32 +374,38 @@ diff --git a/src/dock.c b/src/dock.c
 +	return icon;
 +}
 diff --git a/src/dock.h b/src/dock.h
+index bd87cb50..d673cbf1 100644
 --- a/src/dock.h
 +++ b/src/dock.h
-@@ -113,6 +113,18 @@
+@@ -113,6 +113,22 @@ void wDrawersSaveState(WScreen *scr);
  void wDrawersRestoreState(WScreen *scr);
  int wIsADrawer(WAppIcon *aicon);
  
 +/* Docks a new icon at the free slot x,y and launches its command.  */
 +WAppIcon *wDockAddApplication(WDock *dock, const char *command, const char *instance,
 +			      const char *class, int x, int y);
-+/* Puts a docked icon, of this dock or of another, at the free slot x,y. */
++/* Puts a docked icon, of this dock or of another, at the free slot x,y. An icon
++ * that goes to the Dock needs a command. */
 +void wDockPlaceIcon(WDock *dock, WAppIcon *icon, int x, int y);
-+/* Finds the first free slot of the Dock from *y on. */
-+Bool wDockFirstFreeSlot(WDock *dock, int *y);
++/* Undocks the icon and ends the dockapp in it. Another program goes on, with
++ * its icon in the icon yard. */
++void wDockRemoveIcon(WDock *dock, WAppIcon *icon);
++/* In the two below, `moving` counts as gone, and all_clips asks for a slot that
++ * is free in the clip of each workspace. False if there is no room. */
++Bool wDockFirstFreeSlot(WDock *dock, WAppIcon *moving, Bool all_clips, int *x, int *y);
 +/* Frees the slot x,*y: the icon there and the ones right after it move on by
-+ * one slot; *y changes if a drawer is there. `moving` counts as gone. False if
-+ * there is no room on the screen. */
-+Bool wDockMakeRoom(WDock *dock, WAppIcon *moving, int x, int *y);
++ * one slot; *y changes if a drawer is there. */
++Bool wDockMakeRoom(WDock *dock, WAppIcon *moving, Bool all_clips, int x, int *y);
 +
  void wClipUpdateForWorkspaceChange(WScreen *scr, int workspace);
  
  RImage *wClipMakeTile(RImage *normalTile);
 diff --git a/src/dockcontrol.c b/src/dockcontrol.c
 new file mode 100644
+index 00000000..b03d8b5c
 --- /dev/null
 +++ b/src/dockcontrol.c
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,428 @@
 +/*
 + *  Window Maker window manager
 + *
@@ -284,7 +419,6 @@ new file mode 100644
 +
 +#include "wconfig.h"
 +
-+#include <signal.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -293,7 +427,6 @@ new file mode 100644
 +
 +#include "WindowMaker.h"
 +#include "appicon.h"
-+#include "client.h"
 +#include "dock.h"
 +#include "dockcontrol.h"
 +#include "icon.h"
@@ -305,6 +438,8 @@ new file mode 100644
 +/* The longest request, in 32 bit units: the names and a command line. */
 +#define REQUEST_MAX	4096
 +#define MAX_FIELDS	12
++/* Far beyond any tile, workspace or flag. */
++#define MAX_NUMBER	9999
 +
 +static Atom stateAtom, requestAtom, replyAtom, utf8Atom;
 +
@@ -464,131 +599,165 @@ new file mode 100644
 +
 +/* Requests */
 +
++/* PLACE WORKSPACE X Y */
 +typedef struct {
-+	const char *place, *instance, *class;
++	const char *place;
 +	int workspace, x, y;
++	Bool first_free;	/* x and y were "-" */
++} Slot;
++
++typedef struct {
++	Slot slot;
++	const char *instance, *class;
 +} IconName;
++
++static Bool readNumber(const char *text, int *number)
++{
++	char *end;
++	const long value = strtol(text, &end, 10);
++
++	*number = value;
++	return end != text && *end == '\0' && labs(value) <= MAX_NUMBER;
++}
++
++static Bool readSlot(char **fields, Slot *slot)
++{
++	slot->place = fields[0];
++	slot->x = slot->y = 0;
++	slot->first_free = strcmp(fields[2], "-") == 0 && strcmp(fields[3], "-") == 0;
++	return readNumber(fields[1], &slot->workspace) &&
++	       (slot->first_free || (readNumber(fields[2], &slot->x) && readNumber(fields[3], &slot->y)));
++}
 +
 +static Bool isIcon(WScreen *scr, WDock *dock, WAppIcon *icon, void *data)
 +{
-+	IconName *name = data;
++	const IconName *name = data;
 +
-+	return icon->xindex == name->x && icon->yindex == name->y &&
-+	       strcmp(placeName(dock), name->place) == 0 &&
-+	       iconWorkspace(scr, dock, icon) == name->workspace &&
++	return icon->xindex == name->slot.x && icon->yindex == name->slot.y &&
++	       strcmp(placeName(dock), name->slot.place) == 0 &&
++	       iconWorkspace(scr, dock, icon) == name->slot.workspace &&
 +	       strcmp(icon->wm_instance ? icon->wm_instance : "", name->instance) == 0 &&
 +	       strcmp(icon->wm_class ? icon->wm_class : "", name->class) == 0;
 +}
 +
-+static WAppIcon *findIcon(WScreen *scr, char **fields)
++static const char *findIcon(WScreen *scr, char **fields, WAppIcon **icon)
 +{
-+	IconName name = {
-+		.place = fields[0], .workspace = atoi(fields[1]), .x = atoi(fields[2]), .y = atoi(fields[3]),
-+		.instance = fields[4], .class = fields[5]
-+	};
++	IconName name = { .instance = fields[4], .class = fields[5] };
 +
-+	return eachIcon(scr, isIcon, &name);
++	if (!readSlot(fields, &name.slot))
++		return "bad-request";
++	*icon = eachIcon(scr, isIcon, &name);
++	if (!*icon)
++		return "gone";
++	return (*icon)->editing ? "busy" : NULL;
 +}
 +
-+/* The place named by PLACE WORKSPACE X Y, with room made there for an icon:
-+ * a new one, or `moving`. Returns an error, or NULL. */
-+static const char *findPlace(WScreen *scr, char **fields, WAppIcon *moving, WDock **dock, int *x, int *y)
++/* Whether the clip of each workspace can take one more icon. */
++static Bool clipsHaveRoom(WScreen *scr)
 +{
-+	Bool free_place = strcmp(fields[2], "-") == 0 || strcmp(fields[3], "-") == 0;
++	int i;
 +
-+	if (strcmp(fields[0], "dock") == 0)
++	for (i = 0; i < scr->workspace_count; i++)
++		if (scr->workspaces[i]->clip->icon_count + scr->global_icon_count >=
++		    scr->workspaces[i]->clip->max_icons)
++			return False;
++	return True;
++}
++
++/* The dock of the slot, with room made there for an icon: a new one, or
++ * `moving`. Returns an error, or NULL. */
++static const char *findPlace(WScreen *scr, Slot *slot, WAppIcon *moving, WDock **dock)
++{
++	Bool all_clips;
++
++	if (strcmp(slot->place, "dock") == 0)
 +		*dock = scr->dock;
-+	else if (strcmp(fields[0], "clip") == 0)
++	else if (strcmp(slot->place, "clip") == 0)
 +		*dock = scr->workspaces[scr->current_workspace]->clip;
 +	else
 +		return "bad-request";
 +	if (!*dock)
 +		return "no-place";
++	all_clips = (*dock)->type == WM_CLIP && slot->workspace < 0;
 +	if ((!moving || moving->dock != *dock) && (*dock)->icon_count >= (*dock)->max_icons)
 +		return "full";
-+	if (free_place && (*dock)->type == WM_CLIP)
-+		return wDockFindFreeSlot(*dock, x, y) ? NULL : "full";
-+	*x = free_place ? 0 : atoi(fields[2]);
-+	*y = free_place ? 1 : atoi(fields[3]);
-+	if ((*x == 0 && *y == 0) || ((*dock)->type == WM_DOCK && (*x != 0 || *y < 0)))
++	if (all_clips && !(moving && moving->omnipresent) && !clipsHaveRoom(scr))
++		return "full";
++	if (slot->first_free)
++		return wDockFirstFreeSlot(*dock, moving, all_clips, &slot->x, &slot->y) ? NULL : "full";
++	if ((slot->x == 0 && slot->y == 0) || ((*dock)->type == WM_DOCK && (slot->x != 0 || slot->y < 0)))
 +		return "bad-request";
-+	if (free_place)
-+		return wDockFirstFreeSlot(*dock, y) ? NULL : "full";
-+	return wDockMakeRoom(*dock, moving, *x, y) ? NULL : "full";
++	return wDockMakeRoom(*dock, moving, all_clips, slot->x, &slot->y) ? NULL : "full";
 +}
 +
 +static const char *addIcon(WScreen *scr, char **fields)
 +{
 +	WDock *dock;
 +	WAppIcon *icon;
-+	int x, y;
++	Slot slot;
++	int auto_launch, lock;
 +	const char *error;
 +
-+	if (!*fields[4] || !*fields[5] || !*fields[8])
++	if (!readSlot(fields, &slot) || !*fields[4] || !*fields[5] ||
++	    !readNumber(fields[6], &auto_launch) || !readNumber(fields[7], &lock) || !*fields[8])
 +		return "bad-request";
-+	error = findPlace(scr, fields, NULL, &dock, &x, &y);
++	error = findPlace(scr, &slot, NULL, &dock);
 +	if (error)
 +		return error;
-+	icon = wDockAddApplication(dock, fields[8], fields[4], fields[5], x, y);
++	icon = wDockAddApplication(dock, fields[8], fields[4], fields[5], slot.x, slot.y);
 +	if (!icon)
 +		return "full";
-+	icon->auto_launch = atoi(fields[6]) != 0;
-+	icon->lock = atoi(fields[7]) != 0;
-+	if (dock->type == WM_CLIP && atoi(fields[1]) < 0)
++	icon->auto_launch = auto_launch != 0;
++	icon->lock = lock != 0;
++	if (dock->type == WM_CLIP && slot.workspace < 0)
 +		wClipMakeIconOmnipresent(icon, True);
 +	return NULL;
 +}
 +
 +static const char *moveIcon(WScreen *scr, char **fields)
 +{
-+	WAppIcon *icon = findIcon(scr, fields);
++	WAppIcon *icon;
 +	WDock *dock;
-+	int x, y;
-+	const char *error;
++	Slot slot;
++	const char *error = findIcon(scr, fields, &icon);
 +
-+	if (!icon)
-+		return "gone";
-+	if (icon->editing)
-+		return "busy";
-+	error = findPlace(scr, fields + 6, icon, &dock, &x, &y);
 +	if (error)
 +		return error;
-+	if (atoi(fields[7]) >= 0)
++	/* The Dock launches what it holds */
++	if (!readSlot(fields + 6, &slot) || (strcmp(slot.place, "dock") == 0 && !icon->command))
++		return "bad-request";
++	error = findPlace(scr, &slot, icon, &dock);
++	if (error)
++		return error;
++	if (slot.workspace >= 0)
 +		wClipMakeIconOmnipresent(icon, False);
-+	wDockPlaceIcon(dock, icon, x, y);
-+	if (dock->type == WM_CLIP && atoi(fields[7]) < 0)
++	wDockPlaceIcon(dock, icon, slot.x, slot.y);
++	if (dock->type == WM_CLIP && slot.workspace < 0)
 +		wClipMakeIconOmnipresent(icon, True);
 +	return NULL;
 +}
 +
-+/* Undocks the icon and ends the dockapp in it, and only that one. */
 +static const char *removeIcon(WScreen *scr, char **fields)
 +{
-+	WAppIcon *icon = findIcon(scr, fields);
-+	WWindow *owner;
-+	pid_t pid;
++	WAppIcon *icon;
++	const char *error = findIcon(scr, fields, &icon);
 +
-+	if (!icon)
-+		return "gone";
-+	if (icon->editing)
-+		return "busy";
-+	owner = icon->icon->owner;
-+	pid = icon->launching ? icon->pid : 0;
-+	wDockDetach(icon->dock, icon);
-+	if (owner)
-+		wClientKill(owner);
-+	else if (pid > 0)
-+		kill(pid, SIGTERM);
-+	return NULL;
++	if (!error)
++		wDockRemoveIcon(icon->dock, icon);
++	return error;
 +}
 +
 +static const char *setAutoLaunch(WScreen *scr, char **fields)
 +{
-+	WAppIcon *icon = findIcon(scr, fields);
++	WAppIcon *icon;
++	int auto_launch;
++	const char *error = findIcon(scr, fields, &icon);
 +
-+	if (!icon)
-+		return "gone";
-+	icon->auto_launch = atoi(fields[6]) != 0;
++	if (error)
++		return error;
++	if (!readNumber(fields[6], &auto_launch))
++		return "bad-request";
++	icon->auto_launch = auto_launch != 0;
 +	return NULL;
 +}
 +
@@ -645,15 +814,18 @@ new file mode 100644
 +		return False;
 +	scr = wScreenForRootWindow(event->xclient.window);
 +	requestor = (Window) event->xclient.data.l[0];
-+	line = scr ? takeRequest(requestor) : NULL;
-+	if (!line)
++	if (!scr)
 +		return True;
++	line = takeRequest(requestor);
 +	/* A dialog or a drag holds on to icons. */
-+	if (scr->flags.startup || !WCHECK_STATE(WSTATE_NORMAL))
++	if (!line)
++		error = "bad-request";
++	else if (scr->flags.startup || !WCHECK_STATE(WSTATE_NORMAL))
 +		error = "busy";
 +	else
 +		error = run(scr, line);
-+	XFree(line);
++	if (line)
++		XFree(line);
 +	if (!error) {
 +		wDockControlChanged(scr);
 +		wScreenSaveState(scr);
@@ -664,9 +836,10 @@ new file mode 100644
 +}
 diff --git a/src/dockcontrol.h b/src/dockcontrol.h
 new file mode 100644
+index 00000000..c7aa12b6
 --- /dev/null
 +++ b/src/dockcontrol.h
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,55 @@
 +/*
 + *  Window Maker window manager
 + *
@@ -707,7 +880,9 @@ new file mode 100644
 + *   remove  ICON
 + *   autolaunch  ICON  0|1
 + *
-+ * An icon in the way moves on, with the ones right after it. The answer is
++ * An icon in the way moves on, with the ones right after it. "remove" ends a
++ * dockapp; any other program goes on without its icon in the Dock. An icon
++ * without a command does not move to the Dock. The answer is
 + * in _WINDOWMAKER_DOCK_REPLY of the same window: "ok", or "error" and one of
 + * bad-request, no-place, full, gone or busy. A locked icon is removed too: it
 + * is for the client to ask first.
@@ -721,6 +896,7 @@ new file mode 100644
 +
 +#endif
 diff --git a/src/dockedapp.c b/src/dockedapp.c
+index 18c33099..e9016ea3 100644
 --- a/src/dockedapp.c
 +++ b/src/dockedapp.c
 @@ -31,6 +31,7 @@
@@ -731,7 +907,7 @@ diff --git a/src/dockedapp.c b/src/dockedapp.c
  #include "dockedapp.h"
  #include "dialog.h"
  #include "misc.h"
-@@ -210,6 +211,7 @@
+@@ -210,6 +211,7 @@ static void panelBtnCallback(WMWidget * self, void *data)
  		updatePasteCommand(panel->editedIcon, text);
  
  		panel->editedIcon->auto_launch = WMGetButtonSelected(panel->autoLaunchBtn);
@@ -740,6 +916,7 @@ diff --git a/src/dockedapp.c b/src/dockedapp.c
  		panel->editedIcon->lock = WMGetButtonSelected(panel->lockBtn);
  	}
 diff --git a/src/event.c b/src/event.c
+index cddfdf65..70253186 100644
 --- a/src/event.c
 +++ b/src/event.c
 @@ -62,6 +62,7 @@
@@ -750,7 +927,7 @@ diff --git a/src/event.c b/src/event.c
  #include "framewin.h"
  #include "properties.h"
  #include "balloon.h"
-@@ -1087,6 +1088,8 @@
+@@ -1087,6 +1088,8 @@ static void handleClientMessage(XEvent * event)
  
  		wfree(command);
  
@@ -760,9 +937,10 @@ diff --git a/src/event.c b/src/event.c
  		WApplication *wapp;
  		int done = 0;
 diff --git a/src/screen.h b/src/screen.h
+index f6183a1d..77f339df 100644
 --- a/src/screen.h
 +++ b/src/screen.h
-@@ -243,6 +243,7 @@
+@@ -249,6 +249,7 @@ typedef struct _WScreen {
      struct WMenu *icon_menu;	       /* icon/appicon menu */
      struct WMenu *workspace_submenu;   /* workspace list for window_menu */
  
@@ -770,7 +948,7 @@ diff --git a/src/screen.h b/src/screen.h
      struct WDock *dock;		       /* the application dock */
      struct WMenu *dock_pos_menu;       /* Dock position menu */
      struct WMenu *dock_monitor_menu;   /* Dock monitor menu (rebuilt when opened) */
-@@ -328,6 +329,7 @@
+@@ -334,6 +335,7 @@ typedef struct _WScreen {
  
      struct {
          unsigned int startup:1;	       /* during window manager startup */
@@ -779,6 +957,7 @@ diff --git a/src/screen.h b/src/screen.h
          unsigned int dnd_data_convertion_status:1;
          unsigned int root_menu_changed_shortcuts:1;
 diff --git a/src/startup.c b/src/startup.c
+index 5111be39..a7cc02f5 100644
 --- a/src/startup.c
 +++ b/src/startup.c
 @@ -55,6 +55,7 @@
@@ -789,7 +968,7 @@ diff --git a/src/startup.c b/src/startup.c
  #include "workspace.h"
  #include "keybind.h"
  #include "framewin.h"
-@@ -861,6 +862,7 @@
+@@ -861,6 +862,7 @@ static void manageAllWindows(WScreen * scr, int crashRecovery)
  
  	XFree(children);
  	scr->flags.startup = 0;
@@ -797,6 +976,23 @@ diff --git a/src/startup.c b/src/startup.c
  	scr->flags.startup2 = 1;
  
  	while (XPending(dpy)) {
--- 
-2.52.0
-
+diff --git a/src/workspace.c b/src/workspace.c
+index cbc0bfed..dd7e8859 100644
+--- a/src/workspace.c
++++ b/src/workspace.c
+@@ -42,6 +42,7 @@
+ #include "menu.h"
+ #include "application.h"
+ #include "dock.h"
++#include "dockcontrol.h"
+ #include "actions.h"
+ #include "workspace.h"
+ #include "appicon.h"
+@@ -726,6 +727,7 @@ void wWorkspaceRename(WScreen *scr, int workspace, const char *name)
+ 	/* update workspace */
+ 	wfree(scr->workspaces[workspace]->name);
+ 	scr->workspaces[workspace]->name = wstrdup(buf);
++	wDockControlChanged(scr);
+ 
+ 	if (scr->clip_ws_menu) {
+ 		if (strcmp(scr->clip_ws_menu->entries[workspace + MC_WORKSPACE1]->text, buf) != 0) {
