@@ -17,7 +17,7 @@ a core that is turned off shows an empty bar.
  
  	This program is free software; you can redistribute it and/or modify
  	it under the terms of the GNU General Public License as published by
-@@ -57,37 +57,56 @@
+@@ -57,37 +57,59 @@
  }
  
  
@@ -30,7 +30,8 @@ a core that is turned off shows an empty bar.
 +	unsigned int usage;	// percent, since the previous read
 +};
 +
-+// Reads the lines "cpuN" of /proc/stat. Returns how many cores there are.
++// Reads the lines "cpuN" of /proc/stat into cores[N]; a core that is turned off
++// has none, and no usage. Returns the last N of a core, plus one.
 +static unsigned int read_cores(struct core *cores, unsigned int max) {
 +	unsigned long long user, nice, syst, idle, total;
 +	unsigned int count = 0, n;
@@ -41,21 +42,23 @@ a core that is turned off shows an empty bar.
 +	  printf("\nUnable to open file /proc/stat\n");
 +	  exit(1);
 +	}
++	for(n = 0; n < max; n++)
++	  cores[n].usage = 0;
 +	while(fgets(line, sizeof(line), in) && !strncmp(line, "cpu", 3)) {
 +	  if(sscanf(line, "cpu%u %llu %llu %llu %llu", &n, &user, &nice, &syst, &idle) != 5)
 +	    continue;
-+	  if(count < max) {
-+	    struct core *core = &cores[count];
++	  if(n < max) {
++	    struct core *core = &cores[n];
 +
 +	    total = user + nice + syst + idle;
-+	    core->usage = 0;
 +	    // the kernel may count the idle time a little back
 +	    if(total > core->total && idle >= core->idle && total - core->total >= idle - core->idle)
 +	      core->usage = 100 - 100 * (idle - core->idle) / (total - core->total);
 +	    core->total = total;
 +	    core->idle = idle;
 +	  }
-+	  count++;
++	  if(n >= count)
++	    count = n + 1;
 +	}
 +	fclose(in);
 +	return count;
@@ -91,13 +94,13 @@ a core that is turned off shows an empty bar.
 -	char tmp[200];
 -	FILE *in;
 +	unsigned int cpu_max;	// number of detected cpus in the system
-+	unsigned int count;	// cpus that are online now
++	unsigned int count;	// cpus in one bar
 +	unsigned int bar, bars, per_bar;
 +	struct core *cores;
  
  	XEvent Event;
  
-@@ -113,31 +132,17 @@
+@@ -113,31 +135,17 @@
  
  
  	// Check how many cpu cores are present
@@ -137,7 +140,7 @@ a core that is turned off shows an empty bar.
  
  
  	// the main loop
-@@ -157,55 +162,29 @@
+@@ -157,55 +165,27 @@
  
  
  	  // get the cpu core usage
@@ -165,9 +168,7 @@ a core that is turned off shows an empty bar.
 -	    }
 -	    fclose(in);
 -	  }
-+	  count = read_cores(cores, cpu_max);
-+	  for(cpu=count; cpu<cpu_max; cpu++)
-+	    cores[cpu].usage = 0;
++	  read_cores(cores, cpu_max);
  
  	  // Display total usage over all cores in upper display field
  	  t=0;

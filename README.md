@@ -684,7 +684,7 @@ cada pacote.
 ## In English
 
 PKGBUILDs of the Big WindowMaker packages: Window Maker and wlmaker from
-pinned upstream commits plus the Big WindowMaker patches, 33 curated
+pinned upstream commits plus the Big WindowMaker patches, 40 curated
 dockapps, wmpulsemixer, wmake-zones, the Sun Type 6 USB keyboard support,
 the wdm login screen, the labwc of the recovery session, the Thunar extension
 library (with libxfce4ui 4.21), gtk-nocsd, retro themes and the
