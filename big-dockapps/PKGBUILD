@@ -94,7 +94,7 @@ _wmeyes_ver=1.2
 # são código-fonte); o namcap avisa por causa dele.
 _zenwalk=https://download.zenwalk.org/x86_64/people/jp/dockapps
 pkgver=20260412
-pkgrel=16
+pkgrel=17
 pkgdesc='Curated Window Maker dockapps for Big WindowMaker'
 arch=(x86_64)
 url='https://www.dockapps.net/'
@@ -173,6 +173,7 @@ source=(
   wmcliphist-last-copy.patch
   wmcliphist-private-and-rich.patch
   wmcube-read-all-events.patch
+  wmcube-draw-at-start.patch
   wmfsm-getmntent.patch
   # O cache do FreeBSD não tem https válido: cópia exata (mesmo sha256) no
   # release fontes-externas deste repositório.
@@ -211,6 +212,7 @@ sha256sums=('cc9753fa925323b52110c595f4920da1aec6e1ae124a40be4062048991daed81'
             'd883a6bdc9313691d2bac3140a9155198f69ba13594ac3cd8024856dc87d42f6'
             '0a0a802a1ea9548d5c65be6fdd0aa39388ee673fac97a3d7e52698e38bc51c03'
             'a3e2c66cf58df01faa0051cdabec0f4bed7cb2833aad727f06fa7634d5bee0d2'
+            '1268af16a850cc140722bdfb263191439ab70081073e063b33126fc65bf4485b'
             'd43a856482700b58751056ed2615c278eb95d243c70ecf8cf21cd1a55aa565be'
             'c09c88d4915cb06ddf116f474d33ecd9c5d813103c350d1817c72e8cc33ae551'
             'dfbc12399ff18680dd493381add40fdde9ff667ef17d6cb80b566c26c4663aba'
@@ -267,6 +269,8 @@ prepare() {
   # mouse rápido sobre ele enfileirava movimentos e o clique demorava
   # segundos para trocar o objeto).
   patch -Np1 -i ../wmcube-read-all-events.patch
+  # wmcube: desenha desde o início (o ladrilho ficava branco por 3 s).
+  patch -Np1 -i ../wmcube-draw-at-start.patch
   # wmfsm: getmntent em vez de fscanf em buffers fixos (as montagens
   # overlay do containerd/docker estouravam a pilha e o dockapp caía ao
   # iniciar); só discos, datasets ZFS e compartilhamentos de rede, um por

@@ -1,0 +1,29 @@
+wmcube: draws from the start, not after 3 seconds of a white tile
+
+The start sequence drew the name and version once, before the window
+manager mapped the icon, and slept 3 s without looking at the Expose
+event: the tile stayed white in the Dock, in the Clip and in the preview
+of the DockApp Center. It draws again every 100 ms, and the sequence takes
+1 s instead of 3.
+
+diff --git a/wmcube/wmcube/wmcube.c b/wmcube/wmcube/wmcube.c
+index 7a4ebd4..a7d6780 100644
+--- a/wmcube/wmcube/wmcube.c
++++ b/wmcube/wmcube/wmcube.c
+@@ -423,10 +423,12 @@ void startup_seq()
+ 	RedrawWindow();
+ 	BlitString("WMCUBE",13,22);
+ 	BlitString(tmp,15,31);
+-	RedrawWindow();
+-	RedrawWindow();
+-	usleep(3000000);
+-	RedrawWindow();
++	/* The window is only on the screen later, when it is mapped: what was
++	 * drawn before that is lost. */
++	for (int i = 0; i < 10; i++) {
++		RedrawWindow();
++		usleep(100000);
++	}
+ 	
+ 	zoff = 1200;
+ 
