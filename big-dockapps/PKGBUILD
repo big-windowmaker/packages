@@ -99,8 +99,6 @@ _wmapmload_ver=0.3.4
 _mountapp_ver=3.0
 _wmweather_ver=2.4.8
 _wmeyes_ver=1.2
-# "x86_64" aqui é só o nome do diretório no servidor da Zenwalk (os tarballs
-# são código-fonte); o namcap avisa por causa dele.
 _zenwalk=https://download.zenwalk.org/x86_64/people/jp/dockapps
 pkgver=20260412
 pkgrel=18
@@ -152,10 +150,11 @@ source=(
   "dockapps::git+https://github.com/window-maker/dockapps.git#commit=${_commit}"
   "https://downloads.sourceforge.net/project/wmudmount/wmudmount/wmudmount-${_wmudmount_ver}.tar.gz"
   "https://downloads.sourceforge.net/wmsystemtray/wmsystemtray-${_wmsystemtray_ver}.tar.gz"
-  "${_zenwalk}/minidock-${_minidock_ver}.tar.gz"
-  "${_zenwalk}/minicontrol-${_minicontrol_ver}.tar.gz"
-  # O servidor do autor só tem http: cópia exata (mesmo sha256) no release
-  # fontes-externas deste repositório.
+  # Cópias exatas (mesmo sha256) no release fontes-externas deste repositório:
+  # o servidor da Zenwalk recusa o GitHub Actions (403) e o do wmapmload só
+  # tem http.
+  "https://github.com/big-windowmaker/packages/releases/download/fontes-externas/minidock-${_minidock_ver}.tar.gz"
+  "https://github.com/big-windowmaker/packages/releases/download/fontes-externas/minicontrol-${_minicontrol_ver}.tar.gz"
   "https://github.com/big-windowmaker/packages/releases/download/fontes-externas/wmapmload-${_wmapmload_ver}.tar.gz"
   "https://downloads.sourceforge.net/project/mountapp/mountapp/${_mountapp_ver}/mountapp-${_mountapp_ver}.tar.gz"
   "https://people.debian.org/~godisch/wmweather/wmweather-${_wmweather_ver}.tar.gz"

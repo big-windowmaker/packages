@@ -32,8 +32,8 @@ pkgbase = big-dockapps
 	source = dockapps::git+https://github.com/window-maker/dockapps.git#commit=251e851a9d59d8bd0263ba1eebe08196f98f6d0b
 	source = https://downloads.sourceforge.net/project/wmudmount/wmudmount/wmudmount-3.0.tar.gz
 	source = https://downloads.sourceforge.net/wmsystemtray/wmsystemtray-1.4.tar.gz
-	source = https://download.zenwalk.org/x86_64/people/jp/dockapps/minidock-1.9.tar.gz
-	source = https://download.zenwalk.org/x86_64/people/jp/dockapps/minicontrol-0.2.tar.gz
+	source = https://github.com/big-windowmaker/packages/releases/download/fontes-externas/minidock-1.9.tar.gz
+	source = https://github.com/big-windowmaker/packages/releases/download/fontes-externas/minicontrol-0.2.tar.gz
 	source = https://github.com/big-windowmaker/packages/releases/download/fontes-externas/wmapmload-0.3.4.tar.gz
 	source = https://downloads.sourceforge.net/project/mountapp/mountapp/3.0/mountapp-3.0.tar.gz
 	source = https://people.debian.org/~godisch/wmweather/wmweather-2.4.8.tar.gz
