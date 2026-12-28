@@ -1,0 +1,175 @@
+From d64fe4f199b29bb0a7bc2f2e8ac9d189a9efdce5 Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Sun, 27 Dec 2026 20:33:02 -0300
+Subject: [PATCH 248/250] xwl_surface: Give managed transients a window of
+ their own
+
+Every X11 window with a parent, other than modal ones, was drawn inside
+that parent: a search or preferences dialog had no title bar, covered the
+menu bar and could not be moved. Only what places itself stays a child:
+override-redirect windows, menus, tooltips.
+---
+ src/xwl_surface.c | 77 ++++++++++++++++++++++++++++++++---------------
+ 1 file changed, 53 insertions(+), 24 deletions(-)
+
+diff --git a/src/xwl_surface.c b/src/xwl_surface.c
+index e6685552..1e61032f 100644
+--- a/src/xwl_surface.c
++++ b/src/xwl_surface.c
+@@ -381,6 +381,8 @@ static bool _xwl_surface_covers_an_output(wlmaker_xwl_surface_t *xs_ptr,
+                                           struct wlr_box *output_box_ptr);
+ static void _xwl_surface_place_child(wlmaker_xwl_surface_t *xwl_surface_ptr);
+ static void _xwl_surface_update_parent(wlmaker_xwl_surface_t *xs_ptr);
++static bool _xwl_surface_is_child(const struct wlr_xwayland_surface *s);
++static void _xwl_surface_join_parent(wlmaker_xwl_surface_t *xs_ptr);
+ static void _xwl_surface_leave_parent(wlmaker_xwl_surface_t *xs_ptr);
+ static wlmtk_element_t *_xwl_surface_toplevel_element(
+     wlmaker_xwl_surface_t *xs_ptr);
+@@ -1193,10 +1195,10 @@ void _xwl_surface_handle_associate(
+         return;
+     }
+ 
+-    // Parent-less windows AND modal windows have a window of their own.
+-    if (NULL == xwl_surface_ptr->wlr_xwayland_surface_ptr->parent ||
+-        xwl_surface_ptr->wlr_xwayland_surface_ptr->modal) {
+-
++    if (_xwl_surface_is_child(xwl_surface_ptr->wlr_xwayland_surface_ptr)) {
++        // The window type may have come after the parent.
++        _xwl_surface_join_parent(xwl_surface_ptr);
++    } else {
+         BS_ASSERT(NULL == xwl_surface_ptr->window_ptr);
+         xwl_surface_ptr->window_ptr = wlmtk_window_create(
+             _xwl_surface_toplevel_element(xwl_surface_ptr),
+@@ -1597,19 +1599,44 @@ void _xwl_surface_handle_set_parent(
+     wlmaker_xwl_surface_t *xwl_surface_ptr = BS_CONTAINER_OF(
+         listener_ptr, wlmaker_xwl_surface_t, set_parent_listener);
+ 
+-    wlmaker_xwl_surface_t *parent_xwl_surface_ptr = NULL;
+-    if (NULL != xwl_surface_ptr->wlr_xwayland_surface_ptr->parent) {
+-        parent_xwl_surface_ptr =
+-            xwl_surface_ptr->wlr_xwayland_surface_ptr->parent->data;
+-    }
+-
+-    // A window (modal, or the transient came after it was mapped) stays one:
+-    // Its element is in the window.
++    // A window stays one: Its element is in the window.
+     if (NULL != xwl_surface_ptr->window_ptr) {
+         _xwl_surface_update_parent(xwl_surface_ptr);
+         return;
+     }
++    _xwl_surface_join_parent(xwl_surface_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Whether the surface is drawn in the window it is transient for, as menus and
++ * tooltips are. Any other one is a window for the window manager to manage.
++ */
++bool _xwl_surface_is_child(const struct wlr_xwayland_surface *s)
++{
++    if (NULL == s->parent || s->modal) return false;
++    static const enum wlr_xwayland_net_wm_window_type types[] = {
++        WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
++        WLR_XWAYLAND_NET_WM_WINDOW_TYPE_POPUP_MENU,
++        WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLTIP,
++        WLR_XWAYLAND_NET_WM_WINDOW_TYPE_COMBO,
++        WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DND,
++    };
++    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
++        if (wlr_xwayland_surface_has_window_type(s, types[i])) return true;
++    }
++    return s->override_redirect;
++}
+ 
++/* ------------------------------------------------------------------------- */
++/** Puts the surface in the parent it is a child of, and out of any other. */
++void _xwl_surface_join_parent(wlmaker_xwl_surface_t *xwl_surface_ptr)
++{
++    wlmaker_xwl_surface_t *parent_xwl_surface_ptr = NULL;
++    if (_xwl_surface_is_child(xwl_surface_ptr->wlr_xwayland_surface_ptr)) {
++        parent_xwl_surface_ptr =
++            xwl_surface_ptr->wlr_xwayland_surface_ptr->parent->data;
++    }
+     if (xwl_surface_ptr->parent_surface_ptr == parent_xwl_surface_ptr) return;
+     // A dock-app's menu stays an overlay (@ref _xwl_surface_overlay_associate).
+     if (xwl_surface_ptr->overlay) return;
+@@ -1621,10 +1648,6 @@ void _xwl_surface_handle_set_parent(
+     _xwl_surface_leave_parent(xwl_surface_ptr);
+ 
+     if (NULL == parent_xwl_surface_ptr) return;
+-
+-    // A modal one gets its own window (@ref _xwl_surface_handle_associate).
+-    if (xwl_surface_ptr->wlr_xwayland_surface_ptr->modal) return;
+-
+     wlmtk_base_push_element(
+         &parent_xwl_surface_ptr->base,
+         wlmtk_base_element(&xwl_surface_ptr->base));
+@@ -1672,10 +1695,8 @@ void _xwl_surface_leave_parent(wlmaker_xwl_surface_t *xs_ptr)
+ /**
+  * The element for the surface's own window, out of any parent.
+  *
+- * A dialog that X made transient before modal (GTK: GParted's "New
+- * partition") was pushed into its parent as a child by set_parent: It is a
+- * window now, not a child. Else wlmtk_window_create finds the element in a
+- * container (BS_ASSERT, the session ends).
++ * It may have been a child until it became modal, or until its window type
++ * changed. wlmtk_window_create asserts that the element is in no container.
+  *
+  * @param xs_ptr
+  *
+@@ -2699,6 +2720,7 @@ void test_nested(bs_test_t *test_ptr)
+ 
+     // A child at root 130, 80: 30, 30 from its parent. Again: The same
+     // (the old code subtracted the child's previous position: alternated).
++    surface2.override_redirect = true;
+     surface2.parent = &surface1;
+     wl_signal_emit_mutable(&surface2.events.set_parent, NULL);
+     surface2.x = 130;
+@@ -2721,6 +2743,7 @@ void test_nested(bs_test_t *test_ptr)
+     surface3.x = 150;
+     surface3.y = 90;
+     wl_signal_emit_mutable(&surface3.events.set_geometry, NULL);
++    surface3.override_redirect = true;
+     surface3.parent = &surface1;
+     wl_signal_emit_mutable(&surface3.events.set_parent, NULL);
+     wlmtk_element_t *e3 = wlmtk_base_element(&surface3_ptr->base);
+@@ -2742,6 +2765,7 @@ void test_nested(bs_test_t *test_ptr)
+     wlmaker_xwl_surface_t *surface4_ptr = wlmaker_xwl_surface_create(
+         &surface4, NULL, &server);
+     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, surface4_ptr);
++    surface4.override_redirect = true;
+     surface4.parent = &surface2;
+     wl_signal_emit_mutable(&surface4.events.set_parent, NULL);
+     surface4.x = -370;
+@@ -2760,9 +2784,8 @@ void test_nested(bs_test_t *test_ptr)
+ 
+ /* ------------------------------------------------------------------------- */
+ /**
+- * A dialog that X made transient before it became modal (GTK: GParted's
+- * "New partition") was pushed into its parent as a child: Before it gets a
+- * window of its own it leaves the parent (else wlmtk_window_create found
++ * A surface that was a child of its parent before it became modal leaves the
++ * parent before it gets a window of its own (else wlmtk_window_create found
+  * its element in a container: BS_ASSERT, the session ended). A transient
+  * that comes after the surface has its window does not push it.
+  */
+@@ -2781,9 +2804,15 @@ void test_transient_then_modal(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, dialog_ptr);
+     wlmtk_element_t *e_ptr = wlmtk_base_element(&dialog_ptr->base);
+ 
+-    // WM_TRANSIENT_FOR first, not yet modal: A child of the parent.
++    // A transient for the window manager to manage: No child, modal or not.
+     dialog.parent = &parent;
+     wl_signal_emit_mutable(&dialog.events.set_parent, NULL);
++    BS_TEST_VERIFY_EQ(test_ptr, NULL, dialog_ptr->parent_surface_ptr);
++    BS_TEST_VERIFY_EQ(test_ptr, NULL, e_ptr->parent_container_ptr);
++
++    // Placing itself, not yet modal: A child of the parent.
++    dialog.override_redirect = true;
++    wl_signal_emit_mutable(&dialog.events.set_parent, NULL);
+     BS_TEST_VERIFY_EQ(test_ptr, parent_ptr, dialog_ptr->parent_surface_ptr);
+     BS_TEST_VERIFY_NEQ(test_ptr, NULL, e_ptr->parent_container_ptr);
+ 
+-- 
+2.56.1
+

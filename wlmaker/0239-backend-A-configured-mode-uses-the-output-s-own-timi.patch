@@ -1,0 +1,197 @@
+From bd2665c53a7ecd05c205edfcf07383df7284b3cb Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Fri, 25 Dec 2026 17:14:54 -0300
+Subject: [PATCH] backend: A configured mode uses the output's own timings
+
+An output that comes back is created with its stored mode, which was always
+set as a custom mode: The DRM backend then computes CVT timings. For 3440x1440
+at 85 Hz these need 611 MHz, more than HDMI 2.0 permits (600 MHz), where the
+mode of the monitor needs 460.5 MHz. The test of the state failed, and the
+monitor stayed off until the next session.
+---
+ include/backend/output.h |   3 ++
+ src/backend/output.c     | 111 +++++++++++++++++++++++++++++++++++++--
+ tests/backend_test.c     |   2 +
+ 3 files changed, 111 insertions(+), 5 deletions(-)
+
+diff --git a/include/backend/output.h b/include/backend/output.h
+index 72958f94..91d8e157 100644
+--- a/include/backend/output.h
++++ b/include/backend/output.h
+@@ -109,6 +109,9 @@ bs_dllist_node_t *wlmbe_dlnode_from_output(wlmbe_output_t *output_ptr);
+ /** Returns the @ref wlmbe_output_t for @ref wlmbe_output_t::dlnode. */
+ wlmbe_output_t *wlmbe_output_from_dlnode(bs_dllist_node_t *dlnode_ptr);
+ 
++/** Unit test cases. */
++extern const bs_test_set_t wlmbe_output_test_set;
++
+ #ifdef __cplusplus
+ }  // extern "C"
+ #endif  // __cplusplus
+diff --git a/src/backend/output.c b/src/backend/output.c
+index 39919a2a..30e462bb 100644
+--- a/src/backend/output.c
++++ b/src/backend/output.c
+@@ -70,6 +70,9 @@ struct _wlmbe_output_t {
+     bs_dllist_t               *dllist_ptr;
+ };
+ 
++static struct wlr_output_mode *_wlmbe_output_find_mode(
++    struct wlr_output *wlr_output_ptr,
++    const wlmbe_output_config_mode_t *config_mode_ptr);
+ static void _wlmbe_output_state_set_attributes(
+     wlmbe_output_t *output_ptr,
+     struct wlr_output_state *state_ptr,
+@@ -88,6 +91,17 @@ static void _wlmbe_output_handle_request_state(
+ 
+ /* == Data ================================================================= */
+ 
++static void _wlmbe_output_test_configured_mode(bs_test_t *test_ptr);
++
++/** Unit test cases. */
++static const bs_test_case_t _wlmbe_output_test_cases[] = {
++    { 1, "configured_mode", _wlmbe_output_test_configured_mode },
++    BS_TEST_CASE_SENTINEL()
++};
++
++const bs_test_set_t wlmbe_output_test_set = BS_TEST_SET(
++    true, "output", _wlmbe_output_test_cases);
++
+ /* == Exported methods ===================================================== */
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -254,6 +268,30 @@ wlmbe_output_t *wlmbe_output_from_dlnode(bs_dllist_node_t *dlnode_ptr)
+ 
+ /* == Local (static) methods =============================================== */
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * Finds the output's own mode for the configured size and refresh rate.
++ *
++ * @param wlr_output_ptr
++ * @param config_mode_ptr
++ *
++ * @return The mode, or NULL if the output does not list it.
++ */
++struct wlr_output_mode *_wlmbe_output_find_mode(
++    struct wlr_output *wlr_output_ptr,
++    const wlmbe_output_config_mode_t *config_mode_ptr)
++{
++    struct wlr_output_mode *mode_ptr;
++    wl_list_for_each(mode_ptr, &wlr_output_ptr->modes, link) {
++        // A refresh rate read from a plist may be off by one mHz.
++        if (mode_ptr->width == config_mode_ptr->width &&
++            mode_ptr->height == config_mode_ptr->height &&
++            1 >= llabs((int64_t)mode_ptr->refresh -
++                       config_mode_ptr->refresh)) return mode_ptr;
++    }
++    return NULL;
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Sets mode, scale and transformation from the configured attributes.
+@@ -287,11 +325,20 @@ void _wlmbe_output_state_set_attributes(
+ 
+     // Set modes for backends that have them.
+     if (attr_ptr->has_mode) {
+-        wlr_output_state_set_custom_mode(
+-            state_ptr,
+-            attr_ptr->mode.width,
+-            attr_ptr->mode.height,
+-            attr_ptr->mode.refresh);
++        // For a custom mode, the DRM backend computes CVT timings. These can
++        // need a higher pixel clock than the link permits, where the output's
++        // own mode of the same size and refresh rate fits.
++        struct wlr_output_mode *mode_ptr = _wlmbe_output_find_mode(
++            wlr_output_ptr, &attr_ptr->mode);
++        if (NULL != mode_ptr) {
++            wlr_output_state_set_mode(state_ptr, mode_ptr);
++        } else {
++            wlr_output_state_set_custom_mode(
++                state_ptr,
++                attr_ptr->mode.width,
++                attr_ptr->mode.height,
++                attr_ptr->mode.refresh);
++        }
+     } else {
+         if (!wl_list_empty(&wlr_output_ptr->modes)) {
+             struct wlr_output_mode *mode_ptr = wlr_output_preferred_mode(
+@@ -400,4 +447,58 @@ void _wlmbe_output_handle_request_state(
+     }
+ }
+ 
++/* == Unit tests =========================================================== */
++
++/* ------------------------------------------------------------------------- */
++/** A configured mode uses the output's own mode, if it has that one. */
++void _wlmbe_output_test_configured_mode(bs_test_t *test_ptr)
++{
++    struct wlr_output wlr_output = {};
++    wl_list_init(&wlr_output.modes);
++    struct wlr_output_mode modes[] = {
++        { .width = 3440, .height = 1440, .refresh = 84957, .preferred = true },
++        { .width = 3440, .height = 1440, .refresh = 49953 },
++        { .width = 2560, .height = 1440, .refresh = 49953 },
++    };
++    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
++        wl_list_insert(wlr_output.modes.prev, &modes[i].link);
++    }
++    wlmbe_output_t output = { .wlr_output_ptr = &wlr_output };
++
++    const struct {
++        wlmbe_output_config_mode_t mode;
++        struct wlr_output_mode *expected_ptr;
++    } cases[] = {
++        { { 3440, 1440, 84957 }, &modes[0] },
++        { { 3440, 1440, 49953 }, &modes[1] },
++        { { 3440, 1440, 49952 }, &modes[1] },
++        { { 2560, 1440, 49953 }, &modes[2] },
++        { { 3440, 1440, 60000 }, NULL },
++        { { 1920, 1080, 49953 }, NULL },
++    };
++    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
++        wlmbe_output_config_attributes_t attributes = {
++            .scale = 1.0, .has_mode = true, .mode = cases[i].mode
++        };
++        struct wlr_output_state state;
++        wlr_output_state_init(&state);
++        _wlmbe_output_state_set_attributes(&output, &state, &attributes, 0, 0);
++        if (NULL != cases[i].expected_ptr) {
++            BS_TEST_VERIFY_EQ(
++                test_ptr, WLR_OUTPUT_STATE_MODE_FIXED, state.mode_type);
++            BS_TEST_VERIFY_EQ(test_ptr, cases[i].expected_ptr, state.mode);
++        } else {
++            BS_TEST_VERIFY_EQ(
++                test_ptr, WLR_OUTPUT_STATE_MODE_CUSTOM, state.mode_type);
++            BS_TEST_VERIFY_EQ(
++                test_ptr, cases[i].mode.width, state.custom_mode.width);
++            BS_TEST_VERIFY_EQ(
++                test_ptr, cases[i].mode.height, state.custom_mode.height);
++            BS_TEST_VERIFY_EQ(
++                test_ptr, cases[i].mode.refresh, state.custom_mode.refresh);
++        }
++        wlr_output_state_finish(&state);
++    }
++}
++
+ /* == End of output.c ====================================================== */
+diff --git a/tests/backend_test.c b/tests/backend_test.c
+index 2810d5e3..d9b646c3 100644
+--- a/tests/backend_test.c
++++ b/tests/backend_test.c
+@@ -23,12 +23,14 @@
+ #include <stddef.h>
+ 
+ #include "backend/backend.h"
++#include "backend/output.h"
+ #include "backend/output_config.h"
+ #include "backend/zoom.h"
+ 
+ /** Backend unit tests. */
+ const bs_test_set_t *backend_test_sets[] = {
+     &wlmbe_backend_test_set,
++    &wlmbe_output_test_set,
+     &wlmbe_output_config_test_set,
+     &wlmbe_zoom_test_set,
+     NULL,

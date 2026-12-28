@@ -1,0 +1,213 @@
+wmcore: any number of cores
+
+The arrays had room for 20 cores and were written past their end on a
+larger machine, and above 44 cores each bar was zero pixels high. The
+counters of /proc/stat did not fit an int after a few months of uptime.
+With more cores than lines, each bar is the average of neighbor cores;
+a core that is turned off shows an empty bar.
+
+--- a/wmcore/wmcore.c
++++ b/wmcore/wmcore.c
+@@ -10,7 +10,7 @@
+ 	lower display showing one graph per each core.
+ 
+ 	It detects the number of cores and computes the usage to be represented as a bar graph.
+-	wmcore works with a variable number of cores, I have tested the display with 1 up to 16 (simulated) cores.
++	wmcore works with a variable number of cores.
+ 
+ 	This program is free software; you can redistribute it and/or modify
+ 	it under the terms of the GNU General Public License as published by
+@@ -57,37 +57,59 @@
+ }
+ 
+ 
+-#define MAX_CPU 20
++#define BARS_HEIGHT 44	// lines of the lower display
+ 
++struct core {
++	unsigned long long idle;
++	unsigned long long total;
++	unsigned int usage;	// percent, since the previous read
++};
++
++// Reads the lines "cpuN" of /proc/stat into cores[N]; a core that is turned off
++// has none, and no usage. Returns the last N of a core, plus one.
++static unsigned int read_cores(struct core *cores, unsigned int max) {
++	unsigned long long user, nice, syst, idle, total;
++	unsigned int count = 0, n;
++	char line[512];
++	FILE *in;
++
++	if((in = fopen("/proc/stat","r")) == NULL) {
++	  printf("\nUnable to open file /proc/stat\n");
++	  exit(1);
++	}
++	for(n = 0; n < max; n++)
++	  cores[n].usage = 0;
++	while(fgets(line, sizeof(line), in) && !strncmp(line, "cpu", 3)) {
++	  if(sscanf(line, "cpu%u %llu %llu %llu %llu", &n, &user, &nice, &syst, &idle) != 5)
++	    continue;
++	  if(n < max) {
++	    struct core *core = &cores[n];
++
++	    total = user + nice + syst + idle;
++	    // the kernel may count the idle time a little back
++	    if(total > core->total && idle >= core->idle && total - core->total >= idle - core->idle)
++	      core->usage = 100 - 100 * (idle - core->idle) / (total - core->total);
++	    core->total = total;
++	    core->idle = idle;
++	  }
++	  if(n >= count)
++	    count = n + 1;
++	}
++	fclose(in);
++	return count;
++}
+ 
+ 
+ int main(int argc, char **argv) {
+ 	short c;
+ 	int delay = 1000000;
+ 	unsigned int t;
+-	unsigned char h;
++	unsigned int h;		// height of each bar
+ 	unsigned int cpu;	// current number of cpu when looping over all cpus
+-	unsigned int cpu_max=0;	// number of detected cpus in the system
+-
+-	unsigned int  curr_user[MAX_CPU];
+-	unsigned int  curr_nice[MAX_CPU];
+-	unsigned int  curr_syst[MAX_CPU];
+-	unsigned int  curr_idle[MAX_CPU];
+-	unsigned int  curr_total[MAX_CPU];
+-
+-	unsigned int  prev_idle[MAX_CPU];
+-	unsigned int  prev_total[MAX_CPU];
+-
+-	unsigned int  diff_idle[MAX_CPU];
+-	unsigned int  diff_total[MAX_CPU];
+-	unsigned int  diff_usage[MAX_CPU];
+-
+-
+-	char * token;
+-
+-
+-	char tmp[200];
+-	FILE *in;
++	unsigned int cpu_max;	// number of detected cpus in the system
++	unsigned int count;	// cpus in one bar
++	unsigned int bar, bars, per_bar;
++	struct core *cores;
+ 
+ 	XEvent Event;
+ 
+@@ -113,31 +135,17 @@
+ 
+ 
+ 	// Check how many cpu cores are present
+- 	if((in = fopen("/proc/stat","r")) == NULL)
+- 	{
+-	  printf("\nUnable to open file /proc/stat\n");
++	cpu_max = read_cores(NULL, 0);
++	if(cpu_max == 0 || (cores = calloc(cpu_max, sizeof(*cores))) == NULL) {
++	  printf("No CPU cores found\n");
+ 	  exit(1);
+-	} else {
+-	  fgets(tmp,200,in);
+-	  while( strstr(tmp, "cpu") ) {
+-	    fgets(tmp,200,in);
+-	    cpu_max++;
+-	  }
+-	  cpu_max--;
+-	  fclose(in);
+ 	}
+-	printf("CPU-Cores detected: %i\n",cpu_max);
++	printf("CPU-Cores detected: %u\n",cpu_max);
+ 
+-
+-	// Calculate the height per bar, to fit in the screen
+-	h=44/cpu_max;
+-
+-
+-	// Init values
+-	for(cpu=0; cpu<cpu_max; cpu++) {
+-	  prev_idle[cpu]=0;
+-	  prev_total[cpu]=0;
+-	}
++	// More cores than lines: each bar is the average of neighbor cores
++	per_bar = (cpu_max + BARS_HEIGHT - 1) / BARS_HEIGHT;
++	bars = (cpu_max + per_bar - 1) / per_bar;
++	h = BARS_HEIGHT / bars;
+ 
+ 
+ 	// the main loop
+@@ -157,55 +165,27 @@
+ 
+ 
+ 	  // get the cpu core usage
+- 	  if((in = fopen("/proc/stat","r")) == NULL)
+- 	  {
+-	    printf("\nUnable to open file /proc/stat\n");
+-	    exit(1);
+-	  } else {
+-    	    fgets(tmp,200,in);
+-	    for(cpu=0; cpu < cpu_max; cpu++) {
+-    	      fgets(tmp,200,in);	// read next line
+-	      token = strtok(tmp," ");
+-	      curr_user[cpu]  = atoi(strtok(NULL," "));
+-	      curr_nice[cpu]  = atoi(strtok(NULL," "));
+-	      curr_syst[cpu]  = atoi(strtok(NULL," "));
+-	      curr_idle[cpu]  = atoi(strtok(NULL," "));
+-	      curr_total[cpu] = curr_user[cpu] + curr_nice[cpu] + curr_syst[cpu] + curr_idle[cpu];
+-	      diff_idle[cpu]  = curr_idle[cpu]-prev_idle[cpu];
+-	      diff_total[cpu] = curr_total[cpu]-prev_total[cpu];
+-	      if(diff_total[cpu]>0){
+-	        diff_usage[cpu] = (unsigned int) (1000*(diff_total[cpu]-diff_idle[cpu])/diff_total[cpu]+5)/10 ;
+-	      } else {
+-	        diff_usage[cpu] = 0;
+-	      }
+-	    }
+-	    fclose(in);
+-	  }
++	  read_cores(cores, cpu_max);
+ 
+ 	  // Display total usage over all cores in upper display field
+ 	  t=0;
+-	  for(cpu=0; cpu<cpu_max; cpu++) {
+-		t=t+diff_usage[cpu];
+-          }
+-	  t=t/cpu_max;
+-  	  t=((t*60)/100);
++	  for(cpu=0; cpu<cpu_max; cpu++)
++	    t += cores[cpu].usage;
++	  t = t * 60 / (100 * cpu_max);
+ 	  copyXPMArea(129,0,   61,8, 1, 2 );	// blank preveous bar
+ 	  copyXPMArea(65,0,     t,8, 1, 2 );	// draw new bar
+ 
+-
+-
+-	  // Display the bar graphs for each core in lower display field
+-	  for(cpu=0; cpu<cpu_max; cpu++) {
+-	    // erase preveous bar
+-	    copyXPMArea(129,0,   61,h, 1, 18+(cpu*h));
+-
+-	    // calculate the length of the bar and display
+-  	    t=((diff_usage[cpu]*60)/100);
+-	    copyXPMArea(65,0,  t,h, 1, 18+(cpu*h));
+-
+-	    // Remember the total and idle CPU times for the next run.
+-	    prev_total[cpu]=curr_total[cpu];
+-	    prev_idle[cpu]=curr_idle[cpu];
++	  // Display the bar graphs in lower display field
++	  for(bar=0; bar<bars; bar++) {
++	    t=0;
++	    count=0;
++	    for(cpu=bar*per_bar; cpu<cpu_max && cpu<(bar+1)*per_bar; cpu++) {
++	      t += cores[cpu].usage;
++	      count++;
++	    }
++	    t = t * 60 / (100 * count);
++	    copyXPMArea(129,0,   61,h, 1, 18+(bar*h));
++	    copyXPMArea(65,0,  t,h, 1, 18+(bar*h));
+ 	  }
+ 
+ 	  RedrawWindow();

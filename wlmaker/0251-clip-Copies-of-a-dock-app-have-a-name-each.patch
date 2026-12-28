@@ -1,0 +1,234 @@
+From b0b8d8dddc9e4a4b5b96138ebd1c919627d7d1ff Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Sun, 27 Dec 2026 23:16:07 -0300
+Subject: [PATCH] clip: Copies of a dock-app have a name each
+
+Two copies of a dock-app had the same name: a program could not tell them
+apart, and at the next login both were put in the same place.
+
+The second is "name:2", the third "name:3" and so on. One that starts takes
+the name a program asked a slot for, or else one that was there before.
+---
+ .../wlmaker-dock-control-unstable-v1.xml      |   6 +-
+ src/clip.c                                    | 100 +++++++++++++++++-
+ src/dock_control.c                            |  11 +-
+ src/dock_control.h                            |  13 +++
+ 4 files changed, 125 insertions(+), 5 deletions(-)
+
+diff --git a/protocols/wlmaker-dock-control-unstable-v1.xml b/protocols/wlmaker-dock-control-unstable-v1.xml
+index bbe40bb0..115ccc27 100644
+--- a/protocols/wlmaker-dock-control-unstable-v1.xml
++++ b/protocols/wlmaker-dock-control-unstable-v1.xml
+@@ -16,7 +16,7 @@
+     limitations under the License.
+   </copyright>
+ 
+-  <interface name="zwlmaker_dock_control_v1" version="1">
++  <interface name="zwlmaker_dock_control_v1" version="2">
+     <description summary="What is on the Dock and the Clip, and placing it">
+       For programs that manage dock-apps. The compositor sends what is on the
+       Dock, the Clip and the drawers when the object is created, and again
+@@ -24,6 +24,10 @@
+       icon, then done.
+ 
+       Each request but destroy is answered by one result event, in order.
++
++      Since version 2, a dock-app that runs more than once has a name for each
++      copy: "name", then "name:2", "name:3" and so on. A copy that starts takes
++      the name that a put request waits for.
+     </description>
+ 
+     <enum name="place">
+diff --git a/src/clip.c b/src/clip.c
+index 8b997ef4..743ccd3a 100644
+--- a/src/clip.c
++++ b/src/clip.c
+@@ -62,6 +62,9 @@
+ 
+ /* == Declarations ========================================================= */
+ 
++/** Copies of a dock-app looked for by name: More than a Dock holds. */
++#define _WLMAKER_CLIP_MAX_COPIES 32
++
+ /**
+  * A lane of the Clip's grid beyond its column: A dock along the edge, at a
+  * distance from it, holding the dock-apps of that lane and empty tiles
+@@ -1010,14 +1013,90 @@ static bool _wlmaker_clip_name_after(
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+-bool wlmaker_clip_add_dockapp(
++/** @return Whether a dock-app with that name is on the docks. */
++static bool _wlmaker_clip_has_dockapp(
++    wlmaker_server_t *server_ptr, const char *name_ptr)
++{
++    for (int id = 0; id < wlmaker_clip_columns(server_ptr); ++id) {
++        wlmaker_dockapps_t *d_ptr = wlmaker_clip_dockapps_id(server_ptr, id);
++        for (size_t i = 0;
++             NULL != d_ptr && i < wlmaker_dockapps_size(d_ptr);
++             ++i) {
++            const char *n_ptr = wlmaker_dockapps_name(
++                d_ptr, wlmaker_dockapps_tile_at(d_ptr, i));
++            if (NULL != n_ptr && 0 == strcmp(n_ptr, name_ptr)) return true;
++        }
++    }
++    return false;
++}
++
++/* ------------------------------------------------------------------------- */
++/** @return Whether that name has a place from before, and was not removed. */
++static bool _wlmaker_clip_keeps_dockapp(
++    wlmaker_server_t *server_ptr, const char *name_ptr)
++{
++    for (int id = 0; id < wlmaker_clip_columns(server_ptr); ++id) {
++        wlmaker_dockapps_t *d_ptr = wlmaker_clip_dockapps_id(server_ptr, id);
++        if (NULL != d_ptr && wlmaker_dockapps_has_name(d_ptr, name_ptr)) {
++            return !wlmaker_dockapps_is_removed(
++                server_ptr->clip_ptr->dockapps_fname_ptr, name_ptr);
++        }
++    }
++    return false;
++}
++
++/* ------------------------------------------------------------------------- */
++/**
++ * Names the tile of a dock-app that may run more than once: "name", then
++ * "name:2", "name:3" and so on, so that each has a place of its own.
++ *
++ * Of the names not in use, takes the first one that a program asked a slot
++ * for. Else, the first one that was there before; else, the first one.
++ *
++ * @return The name, to be freed; or NULL on error.
++ */
++static char *_wlmaker_clip_name_dockapp(
++    wlmaker_server_t *server_ptr, const char *name_ptr)
++{
++    char *free_ptr = NULL, *kept_ptr = NULL;
++    for (int i = 1;
++         i <= _WLMAKER_CLIP_MAX_COPIES || (NULL == free_ptr && NULL == kept_ptr);
++         ++i) {
++        char *n_ptr = 1 == i ? logged_strdup(name_ptr) :
++            bs_strdupf("%s:%d", name_ptr, i);
++        if (NULL == n_ptr) break;
++        if (!_wlmaker_clip_has_dockapp(server_ptr, n_ptr)) {
++            if (wlmaker_dock_control_waits_for(
++                    server_ptr->dock_control_ptr, n_ptr)) {
++                free(free_ptr);
++                free(kept_ptr);
++                return n_ptr;
++            }
++            if (NULL == kept_ptr &&
++                _wlmaker_clip_keeps_dockapp(server_ptr, n_ptr)) {
++                kept_ptr = n_ptr;
++                continue;
++            }
++            if (NULL == free_ptr) {
++                free_ptr = n_ptr;
++                continue;
++            }
++        }
++        free(n_ptr);
++    }
++    if (NULL == kept_ptr) return free_ptr;
++    free(free_ptr);
++    return kept_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Places the dock-app's tile where that name was before, or at the end. */
++static bool _wlmaker_clip_place_dockapp(
+     wlmaker_server_t *server_ptr,
+     wlmtk_tile_t *tile_ptr,
+     const char *name_ptr)
+ {
+     wlmaker_clip_t *clip_ptr = server_ptr->clip_ptr;
+-    if (NULL == clip_ptr) return false;
+-    wlmaker_dock_control_changed(server_ptr->dock_control_ptr);
+     // Started (again) by the user: No longer removed.
+     if (NULL != name_ptr &&
+         wlmaker_dockapps_is_removed(clip_ptr->dockapps_fname_ptr, name_ptr)) {
+@@ -1070,6 +1149,21 @@ bool wlmaker_clip_add_dockapp(
+     return wlmaker_dockapps_add(clip_ptr->dockapps_ptr, tile_ptr, name_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++bool wlmaker_clip_add_dockapp(
++    wlmaker_server_t *server_ptr,
++    wlmtk_tile_t *tile_ptr,
++    const char *name_ptr)
++{
++    if (NULL == server_ptr->clip_ptr) return false;
++    char *own_name_ptr = NULL != name_ptr ?
++        _wlmaker_clip_name_dockapp(server_ptr, name_ptr) : NULL;
++    bool rv = _wlmaker_clip_place_dockapp(server_ptr, tile_ptr, own_name_ptr);
++    if (NULL != own_name_ptr) free(own_name_ptr);
++    wlmaker_dock_control_changed(server_ptr->dock_control_ptr);
++    return rv;
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmaker_clip_remove_dockapp(
+     wlmaker_server_t *server_ptr,
+diff --git a/src/dock_control.c b/src/dock_control.c
+index 78344c40..fcb5467c 100644
+--- a/src/dock_control.c
++++ b/src/dock_control.c
+@@ -133,7 +133,7 @@ wlmaker_dock_control_t *wlmaker_dock_control_create(
+     dock_control_ptr->wl_global_ptr = wl_global_create(
+         server_ptr->wl_display_ptr,
+         &zwlmaker_dock_control_v1_interface,
+-        1,
++        2,
+         dock_control_ptr,
+         _wlmaker_dock_control_bind);
+     if (NULL == dock_control_ptr->wl_global_ptr) {
+@@ -185,6 +185,15 @@ void wlmaker_dock_control_changed(wlmaker_dock_control_t *dock_control_ptr)
+         dock_control_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++bool wlmaker_dock_control_waits_for(
++    wlmaker_dock_control_t *dock_control_ptr,
++    const char *name_ptr)
++{
++    return NULL != dock_control_ptr && NULL !=
++        _wlmaker_dock_control_find_waiting(dock_control_ptr, name_ptr);
++}
++
+ /* == Local (static) methods =============================================== */
+ 
+ /* ------------------------------------------------------------------------- */
+diff --git a/src/dock_control.h b/src/dock_control.h
+index 11cd1bfc..e9290d5a 100644
+--- a/src/dock_control.h
++++ b/src/dock_control.h
+@@ -24,6 +24,8 @@
+ #ifndef __WLMAKER_DOCK_CONTROL_H__
+ #define __WLMAKER_DOCK_CONTROL_H__
+ 
++#include <stdbool.h>
++
+ /** Forward definition: Handle. */
+ typedef struct _wlmaker_dock_control_t wlmaker_dock_control_t;
+ 
+@@ -48,6 +50,17 @@ void wlmaker_dock_control_destroy(wlmaker_dock_control_t *dock_control_ptr);
+  */
+ void wlmaker_dock_control_changed(wlmaker_dock_control_t *dock_control_ptr);
+ 
++/**
++ * @return Whether a program asked for a slot for `name_ptr`, which has not
++ *     started yet.
++ *
++ * @param dock_control_ptr    May be NULL.
++ * @param name_ptr
++ */
++bool wlmaker_dock_control_waits_for(
++    wlmaker_dock_control_t *dock_control_ptr,
++    const char *name_ptr);
++
+ #ifdef __cplusplus
+ }  // extern "C"
+ #endif  // __cplusplus
+-- 
+2.56.1
+

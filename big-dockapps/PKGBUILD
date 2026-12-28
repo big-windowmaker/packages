@@ -12,8 +12,9 @@
 #   - git window-maker/dockapps fixado em _commit: libdockapp, wmcpuload,
 #     wmbattery, wmusic, wmshutdown, wmmoonclock, wmcube, wmnet, wmclock,
 #     wmmemload, pclock, wmwifi, wmcalclock, wmtime, wmclockmon, wmtz, wmtop,
-#     wmfsm, wmmon, wmcliphist, wmgtemp, wmsun, wmcalc, wmpager, wmcpufreq e
-#     wmglobe;
+#     wmfsm, wmmon, wmcliphist, wmgtemp, wmsun, wmcalc, wmpager, wmcpufreq,
+#     wmglobe, cnslock, wmcore, wmifinfo, wmMatrix, wmmisc, wmtictactoe e
+#     wmwork;
 #   - wmudmount e wmsystemtray não estão no repositório dockapps: usam os
 #     tarballs oficiais das releases no SourceForge, com checksum;
 #   - minidock e minicontrol (Jean-Philippe Guillemin, Zenwalk), wmapmload
@@ -38,7 +39,8 @@
 #   wmapmload 0.3.4, mountapp 3.0, wmcalclock 1.26, wmtime 1.4,
 #   wmclockmon 1.0.0, wmtz 0.7, wmtop 0.85, wmfsm 0.36, wmmon 1.4,
 #   wmcliphist 2.1, wmgtemp 1.2, wmsun 1.06, wmcalc 0.7, wmpager 1.2,
-#   wmcpufreq 3.0, wmglobe 1.3, wmweather 2.4.8.
+#   wmcpufreq 3.0, wmglobe 1.3, wmweather 2.4.8, cnslock 1.03, wmcore 0.0.4,
+#   wmifinfo 0.11, wmMatrix 0.2, wmmisc 1.2, wmtictactoe 1.1, wmwork 0.2.5.
 # Se algum dockapp sair deste split no futuro, o pacote separado vai precisar
 # de epoch=1 para não "voltar" de versão.
 #
@@ -80,6 +82,13 @@ pkgname=(
   wmglobe
   wmweather
   wmeyes
+  cnslock
+  wmcore
+  wmifinfo
+  wmmatrix
+  wmmisc
+  wmtictactoe
+  wmwork
 )
 _commit=251e851a9d59d8bd0263ba1eebe08196f98f6d0b
 _wmudmount_ver=3.0
@@ -90,11 +99,9 @@ _wmapmload_ver=0.3.4
 _mountapp_ver=3.0
 _wmweather_ver=2.4.8
 _wmeyes_ver=1.2
-# "x86_64" aqui é só o nome do diretório no servidor da Zenwalk (os tarballs
-# são código-fonte); o namcap avisa por causa dele.
 _zenwalk=https://download.zenwalk.org/x86_64/people/jp/dockapps
 pkgver=20260412
-pkgrel=16
+pkgrel=19
 pkgdesc='Curated Window Maker dockapps for Big WindowMaker'
 arch=(x86_64)
 url='https://www.dockapps.net/'
@@ -143,10 +150,11 @@ source=(
   "dockapps::git+https://github.com/window-maker/dockapps.git#commit=${_commit}"
   "https://downloads.sourceforge.net/project/wmudmount/wmudmount/wmudmount-${_wmudmount_ver}.tar.gz"
   "https://downloads.sourceforge.net/wmsystemtray/wmsystemtray-${_wmsystemtray_ver}.tar.gz"
-  "${_zenwalk}/minidock-${_minidock_ver}.tar.gz"
-  "${_zenwalk}/minicontrol-${_minicontrol_ver}.tar.gz"
-  # O servidor do autor só tem http: cópia exata (mesmo sha256) no release
-  # fontes-externas deste repositório.
+  # Cópias exatas (mesmo sha256) no release fontes-externas deste repositório:
+  # o servidor da Zenwalk recusa o GitHub Actions (403) e o do wmapmload só
+  # tem http.
+  "https://github.com/big-windowmaker/packages/releases/download/fontes-externas/minidock-${_minidock_ver}.tar.gz"
+  "https://github.com/big-windowmaker/packages/releases/download/fontes-externas/minicontrol-${_minicontrol_ver}.tar.gz"
   "https://github.com/big-windowmaker/packages/releases/download/fontes-externas/wmapmload-${_wmapmload_ver}.tar.gz"
   "https://downloads.sourceforge.net/project/mountapp/mountapp/${_mountapp_ver}/mountapp-${_mountapp_ver}.tar.gz"
   "https://people.debian.org/~godisch/wmweather/wmweather-${_wmweather_ver}.tar.gz"
@@ -173,12 +181,20 @@ source=(
   wmcliphist-last-copy.patch
   wmcliphist-private-and-rich.patch
   wmcube-read-all-events.patch
+  wmcube-draw-at-start.patch
   wmfsm-getmntent.patch
   # O cache do FreeBSD não tem https válido: cópia exata (mesmo sha256) no
   # release fontes-externas deste repositório.
   "wmeyes-${_wmeyes_ver}.tar.gz::https://github.com/big-windowmaker/packages/releases/download/fontes-externas/wmeyes-${_wmeyes_ver}.tar.gz"
   wmeyes-modern.patch
   wmsystemtray-symbolic-colors.patch
+  cnslock-keyboard-events.patch
+  wmcore-any-number-of-cores.patch
+  wmifinfo-many-interfaces.patch
+  wmMatrix-wayland-and-double-click.patch
+  wmmisc-read-events.patch
+  wmtictactoe-wait-for-events.patch
+  wmwork-wait-and-safe-log.patch
 )
 sha256sums=('cc9753fa925323b52110c595f4920da1aec6e1ae124a40be4062048991daed81'
             '7f1de94264c9593f94337de1ede4bac1d976a03d9af1563b400d46497caaee4e'
@@ -211,16 +227,24 @@ sha256sums=('cc9753fa925323b52110c595f4920da1aec6e1ae124a40be4062048991daed81'
             'd883a6bdc9313691d2bac3140a9155198f69ba13594ac3cd8024856dc87d42f6'
             '0a0a802a1ea9548d5c65be6fdd0aa39388ee673fac97a3d7e52698e38bc51c03'
             'a3e2c66cf58df01faa0051cdabec0f4bed7cb2833aad727f06fa7634d5bee0d2'
+            '1268af16a850cc140722bdfb263191439ab70081073e063b33126fc65bf4485b'
             'd43a856482700b58751056ed2615c278eb95d243c70ecf8cf21cd1a55aa565be'
             'c09c88d4915cb06ddf116f474d33ecd9c5d813103c350d1817c72e8cc33ae551'
             'dfbc12399ff18680dd493381add40fdde9ff667ef17d6cb80b566c26c4663aba'
-            '1f66d3cbd0c6b6675deb57492d04935ccb6318652f0d2c570116d3b12dec5bdc')
+            '1f66d3cbd0c6b6675deb57492d04935ccb6318652f0d2c570116d3b12dec5bdc'
+            '246e44457c9f3f27575a2e67155fa6e737bd0ae6618f13c550c873f71eb5915e'
+            'd0928b994117bb3d949053fc86c0b807d459460ca2c3054f0b7f33fbe8e21596'
+            '609a507f1ba94e6d5cd8f252f796c77d09734d22a7d7dbff51c3a88b62e0a1a7'
+            'b5adc645e9066efb16c35c7618c78f9889b1e0c6354354784675c0d5ced19ed5'
+            '81e7ce39d9cdab4732c48974c42712bfdb731ba019b76c8a9eb37560d3ba12c5'
+            'f737903ffb1b09beaca013902ea9858dbdd8aa2971d44c09e788a487768d24fb'
+            '5c7b95928b34660e40758261172c609b5f896e0fb009573dfd600e2e1aa97c65')
 
 # Dockapps do repositório git que usam autotools.
 _autotools=(
   libdockapp wmcpuload wmbattery wmusic wmshutdown wmmoonclock wmnet wmclock
   wmmemload wmwifi wmCalClock wmclockmon wmtop wmfsm wmmon wmgtemp wmcalc
-  wmpager
+  wmpager cnslock wmcore wmmisc wmwork/src
 )
 
 prepare() {
@@ -267,11 +291,23 @@ prepare() {
   # mouse rápido sobre ele enfileirava movimentos e o clique demorava
   # segundos para trocar o objeto).
   patch -Np1 -i ../wmcube-read-all-events.patch
+  # wmcube: desenha desde o início (o ladrilho ficava branco por 3 s).
+  patch -Np1 -i ../wmcube-draw-at-start.patch
   # wmfsm: getmntent em vez de fscanf em buffers fixos (as montagens
   # overlay do containerd/docker estouravam a pilha e o dockapp caía ao
   # iniciar); só discos, datasets ZFS e compartilhamentos de rede, um por
   # dispositivo; uma montagem que o ~/.wmfsmrc inclui sempre entra.
   patch -Np1 -i ../wmfsm-getmntent.patch
+  # Estes acordavam de 20 a 150 vezes por segundo sem nada a fazer; o wmcore
+  # e o wmifinfo caíam com mais de 20 núcleos ou 10 interfaces de rede (ver o
+  # cabeçalho de cada patch).
+  patch -Np1 -i ../cnslock-keyboard-events.patch
+  patch -Np1 -i ../wmcore-any-number-of-cores.patch
+  patch -Np1 -i ../wmifinfo-many-interfaces.patch
+  patch -Np1 -i ../wmMatrix-wayland-and-double-click.patch
+  patch -Np1 -i ../wmmisc-read-events.patch
+  patch -Np1 -i ../wmtictactoe-wait-for-events.patch
+  patch -Np1 -i ../wmwork-wait-and-safe-log.patch
   local _d
   for _d in "${_autotools[@]}"; do
     (cd "${_d}" && autoreconf -fi)
@@ -408,11 +444,17 @@ build() {
   make
 
   local _dockapp
-  for _dockapp in wmCalClock wmclockmon wmtop wmfsm wmmon wmgtemp wmpager; do
+  for _dockapp in wmCalClock wmclockmon wmtop wmfsm wmmon wmgtemp wmpager \
+    cnslock wmcore wmwork/src; do
     cd "${srcdir}/dockapps/${_dockapp}"
     env "${_dockapp_env[@]}" ./configure --prefix=/usr --mandir=/usr/share/man
     env "${_dockapp_env[@]}" make
   done
+
+  # wmmisc chama a libX11 sem ligar nela.
+  cd "${srcdir}/dockapps/wmmisc"
+  env "${_dockapp_env[@]}" LIBS=-lX11 ./configure --prefix=/usr --mandir=/usr/share/man
+  env "${_dockapp_env[@]}" make
 
   # wmcalc procura o wmcalc.conf global em ${sysconfdir}.
   cd "${srcdir}/dockapps/wmcalc"
@@ -443,6 +485,19 @@ build() {
   # ambiente.
   cd "${srcdir}/dockapps/wmcliphist"
   make PREFIX=/usr
+
+  cd "${srcdir}/dockapps/wmifinfo"
+  make CFLAGS="${CFLAGS}" CPPFLAGS="${CPPFLAGS}" LDFLAGS="${LDFLAGS}"
+
+  # O wmMatrix define as mesmas variáveis em mais de um arquivo (-fcommon).
+  cd "${srcdir}/dockapps/wmMatrix"
+  make CFLAGS="${CFLAGS} ${CPPFLAGS} -fcommon" LDFLAGS="${LDFLAGS}"
+
+  # wmtictactoe: um arquivo só (o Makefile fixa as flags).
+  cd "${srcdir}/dockapps/wmtictactoe/wmtictactoe"
+  ${CC:-cc} ${CFLAGS} ${CPPFLAGS} -I"${_stage}/usr/include" \
+    -o wmtictactoe wmtictactoe.c \
+    ${LDFLAGS} -L"${_stage}/usr/lib" -ldockapp -lXpm -lXext -lX11
 
   # O autotools do wmglobe no repositório ficou pela metade (src/Makefile não
   # é gerado): compila direto, como o Makefile.old fazia.
@@ -880,4 +935,82 @@ package_wmeyes() {
   install -Dm755 wmeyes "${pkgdir}/usr/bin/wmeyes"
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/wmeyes/LICENSE"
   install -Dm644 -t "${pkgdir}/usr/share/doc/wmeyes" README ChangeLog
+}
+
+package_cnslock() {
+  pkgdesc='Window Maker dockapp showing the state of Caps Lock, Num Lock and Scroll Lock'
+  url='https://www.dockapps.net/cnslock'
+  license=('GPL-2.0-or-later')
+  depends=(glibc libdockapp libx11)
+
+  cd dockapps/cnslock
+  make DESTDIR="${pkgdir}" install
+  _x11_only_desktop
+}
+
+package_wmcore() {
+  pkgdesc='Window Maker dockapp showing the usage of each processor core'
+  url='https://www.dockapps.net/wmcore'
+  license=('GPL-2.0-or-later')
+  depends=(glibc libdockapp libx11)
+
+  cd dockapps/wmcore
+  make DESTDIR="${pkgdir}" install
+}
+
+package_wmifinfo() {
+  pkgdesc='Window Maker dockapp showing the addresses of the network interfaces'
+  url='https://www.dockapps.net/wmifinfo'
+  license=('GPL-2.0-or-later')
+  depends=(glibc libx11 libxext libxpm)
+
+  cd dockapps/wmifinfo
+  make DESTDIR="${pkgdir}" PREFIX=/usr install
+  install -Dm644 -t "${pkgdir}/usr/share/doc/wmifinfo" README
+}
+
+package_wmmatrix() {
+  pkgdesc='Window Maker dockapp with the falling characters of The Matrix'
+  url='https://www.dockapps.net/wmmatrix'
+  license=('GPL-2.0-or-later AND HPND-sell-variant')
+  depends=(glibc libx11 libxext libxpm)
+
+  cd dockapps/wmMatrix
+  install -Dm755 wmMatrix "${pkgdir}/usr/bin/wmMatrix"
+  install -Dm644 wmMatrix.1 "${pkgdir}/usr/share/man/man1/wmMatrix.1"
+  # O desenho vem do xscreensaver.
+  install -Dm644 COPYING.BSD "${pkgdir}/usr/share/licenses/${pkgname}/COPYING.xscreensaver"
+}
+
+package_wmmisc() {
+  pkgdesc='Window Maker dockapp showing users, processes, uptime and system load'
+  url='https://www.dockapps.net/wmmisc'
+  license=('GPL-2.0-or-later')
+  depends=(glibc libdockapp libx11)
+
+  cd dockapps/wmmisc
+  make DESTDIR="${pkgdir}" install
+  _x11_only_desktop
+}
+
+package_wmtictactoe() {
+  pkgdesc='Window Maker dockapp to play tic-tac-toe against the computer'
+  url='https://www.dockapps.net/wmtictactoe'
+  license=('GPL-2.0-or-later')
+  depends=(glibc libdockapp libx11)
+
+  cd dockapps/wmtictactoe
+  install -Dm755 wmtictactoe/wmtictactoe "${pkgdir}/usr/bin/wmtictactoe"
+  install -Dm644 -t "${pkgdir}/usr/share/doc/wmtictactoe" CHANGES README
+}
+
+package_wmwork() {
+  pkgdesc='Window Maker dockapp that measures the time worked in each project'
+  url='https://www.dockapps.net/wmwork'
+  license=('GPL-2.0-only')
+  depends=(glibc libx11 libxext libxpm)
+
+  cd dockapps/wmwork
+  make -C src DESTDIR="${pkgdir}" install
+  install -Dm644 -t "${pkgdir}/usr/share/doc/wmwork" README
 }

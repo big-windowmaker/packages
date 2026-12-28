@@ -1,0 +1,1182 @@
+From 1ba11afddd398ccbdc9103d977f037d1cc21f762 Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Sun, 27 Dec 2026 13:00:00 -0300
+Subject: [PATCH] dock_control: Lets programs put, move and remove dock-apps
+
+Placing a dock-app took a drag; a program could only edit the state file
+with the compositor stopped.
+
+The private protocol wlmaker_dock_control_unstable_v1 tells its clients what
+is on the Dock, the Clip and the drawers, after each change, and puts a
+dock-app at a slot or removes it. Both go the way of the drag and drop: the
+icons at the slot make room, the state is stored, and a removed dock-app
+does not start with the session again. One that is not running yet goes to
+its slot when it starts.
+---
+ protocols/CMakeLists.txt                      |   6 +
+ .../wlmaker-dock-control-unstable-v1.xml      | 100 ++++
+ src/CMakeLists.txt                            |   2 +
+ src/clip.c                                    |   4 +
+ src/dock_control.c                            | 507 ++++++++++++++++++
+ src/dock_control.h                            |  56 ++
+ src/icon_manager.c                            |  62 ++-
+ src/icon_manager.h                            |  10 +
+ src/server.c                                  |  11 +
+ src/server.h                                  |   3 +
+ src/tile_drag.c                               | 174 +++---
+ src/tile_drag.h                               |  17 +
+ 12 files changed, 880 insertions(+), 72 deletions(-)
+ create mode 100644 protocols/wlmaker-dock-control-unstable-v1.xml
+ create mode 100644 src/dock_control.c
+ create mode 100644 src/dock_control.h
+
+diff --git a/protocols/CMakeLists.txt b/protocols/CMakeLists.txt
+index 8c7d13ab..65762594 100644
+--- a/protocols/CMakeLists.txt
++++ b/protocols/CMakeLists.txt
+@@ -30,6 +30,12 @@ waylandprotocol_add(
+   PROTOCOL_FILE "wlmaker-icon-unstable-v1.xml"
+   SIDE server)
+ 
++waylandprotocol_add(
++  wlmaker_protocols
++  BASE_NAME wlmaker-dock-control-unstable-v1
++  PROTOCOL_FILE "wlmaker-dock-control-unstable-v1.xml"
++  SIDE server)
++
+ waylandprotocol_add(
+   wlmaker_protocols
+   BASE_NAME ext-input-observation-v1
+diff --git a/protocols/wlmaker-dock-control-unstable-v1.xml b/protocols/wlmaker-dock-control-unstable-v1.xml
+new file mode 100644
+index 00000000..bbe40bb0
+--- /dev/null
++++ b/protocols/wlmaker-dock-control-unstable-v1.xml
+@@ -0,0 +1,100 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="wlmaker_dock_control_unstable_v1">
++  <copyright>
++    Copyright 2026 Big WindowMaker contributors
++
++    Licensed under the Apache License, Version 2.0 (the "License");
++    you may not use this file except in compliance with the License.
++    You may obtain a copy of the License at
++
++    https://www.apache.org/licenses/LICENSE-2.0
++
++    Unless required by applicable law or agreed to in writing, software
++    distributed under the License is distributed on an "AS IS" BASIS,
++    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++    See the License for the specific language governing permissions and
++    limitations under the License.
++  </copyright>
++
++  <interface name="zwlmaker_dock_control_v1" version="1">
++    <description summary="What is on the Dock and the Clip, and placing it">
++      For programs that manage dock-apps. The compositor sends what is on the
++      Dock, the Clip and the drawers when the object is created, and again
++      after each change: a place event for each place, an icon event for each
++      icon, then done.
++
++      Each request but destroy is answered by one result event, in order.
++    </description>
++
++    <enum name="place">
++      <entry name="clip" value="0"/>
++      <entry name="dock" value="1"/>
++      <entry name="drawer" value="2"/>
++    </enum>
++
++    <enum name="kind">
++      <entry name="dockapp" value="0"/>
++      <entry name="launcher" value="1"/>
++    </enum>
++
++    <enum name="code">
++      <entry name="ok" value="0" summary="done"/>
++      <entry name="waiting" value="1"
++             summary="not running yet: goes there when it starts"/>
++      <entry name="gone" value="2" summary="no such dock-app"/>
++      <entry name="full" value="3" summary="no room there"/>
++      <entry name="busy" value="4" summary="an icon is being dragged"/>
++    </enum>
++
++    <request name="destroy" type="destructor"/>
++
++    <request name="put">
++      <description summary="Puts a dock-app at a slot">
++        Moves the running dock-app to that slot, as dropping it there would:
++        the icons from there on make room. One that is not running goes there
++        once it starts.
++
++        On the Clip, slots count from it along its edge, and lanes away from
++        that edge; both start at 0, where the Clip is. The Dock has lane 0
++        only. With a slot of -1, the first free one is taken.
++      </description>
++      <arg name="name" type="string" summary="as in the icon event"/>
++      <arg name="place" type="uint" enum="place" summary="clip or dock"/>
++      <arg name="lane" type="int"/>
++      <arg name="slot" type="int"/>
++    </request>
++
++    <request name="remove">
++      <description summary="Removes a dock-app">
++        As dropping it off the docks: it ends, and does not start with the
++        session again. One that waits to start is forgotten.
++      </description>
++      <arg name="name" type="string" summary="as in the icon event"/>
++    </request>
++
++    <event name="place">
++      <description summary="A place there is"/>
++      <arg name="place" type="uint" enum="place"/>
++    </event>
++
++    <event name="icon">
++      <description summary="An icon"/>
++      <arg name="place" type="uint" enum="place"/>
++      <arg name="lane" type="int" summary="of a drawer: which one"/>
++      <arg name="slot" type="int"/>
++      <arg name="kind" type="uint" enum="kind"/>
++      <arg name="name" type="string"
++           summary="the dock-app's name, or the launcher's text"/>
++      <arg name="pid" type="uint" summary="of the dock-app; 0 if unknown"/>
++    </event>
++
++    <event name="done">
++      <description summary="All places and icons were sent"/>
++    </event>
++
++    <event name="result">
++      <description summary="Answers a request"/>
++      <arg name="code" type="uint" enum="code"/>
++    </event>
++  </interface>
++</protocol>
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 9e501722..9584ff7d 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -56,6 +56,7 @@ set(public_header_files
+   dialog.h
+   dnd.h
+   drawer.h
++  dock_control.h
+   dock_fx.h
+   app_keys.h
+   appicons.h
+@@ -100,6 +101,7 @@ target_sources(wlmaker_lib PRIVATE
+   dialog.c
+   dnd.c
+   drawer.c
++  dock_control.c
+   dock_fx.c
+   app_keys.c
+   appicons.c
+diff --git a/src/clip.c b/src/clip.c
+index c14d035f..8b997ef4 100644
+--- a/src/clip.c
++++ b/src/clip.c
+@@ -1017,6 +1017,7 @@ bool wlmaker_clip_add_dockapp(
+ {
+     wlmaker_clip_t *clip_ptr = server_ptr->clip_ptr;
+     if (NULL == clip_ptr) return false;
++    wlmaker_dock_control_changed(server_ptr->dock_control_ptr);
+     // Started (again) by the user: No longer removed.
+     if (NULL != name_ptr &&
+         wlmaker_dockapps_is_removed(clip_ptr->dockapps_fname_ptr, name_ptr)) {
+@@ -1076,6 +1077,7 @@ void wlmaker_clip_remove_dockapp(
+ {
+     wlmaker_dockapps_t *d_ptr = wlmaker_clip_dockapps_of(server_ptr, tile_ptr);
+     if (NULL == d_ptr) return;
++    wlmaker_dock_control_changed(server_ptr->dock_control_ptr);
+     wlmaker_dockapps_remove(d_ptr, tile_ptr);
+     if (d_ptr == server_ptr->clip_ptr->dock_dockapps_ptr) {
+         _wlmaker_clip_publish_dock_tiles(server_ptr->clip_ptr);
+@@ -1204,6 +1206,7 @@ void wlmaker_clip_move_dockapp(
+     wlmaker_dockapps_insert(to_ptr, tile_ptr, name_ptr, index);
+     if (NULL != name_ptr) free(name_ptr);
+     _wlmaker_clip_publish_dock_tiles(server_ptr->clip_ptr);
++    wlmaker_dock_control_changed(server_ptr->dock_control_ptr);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -4036,6 +4039,7 @@ void _wlmaker_clip_arrange(wlmaker_clip_t *clip_ptr)
+     }
+     _wlmaker_clip_publish_layout(clip_ptr);
+     clip_ptr->arranging = false;
++    wlmaker_dock_control_changed(clip_ptr->server_ptr->dock_control_ptr);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+diff --git a/src/dock_control.c b/src/dock_control.c
+new file mode 100644
+index 00000000..78344c40
+--- /dev/null
++++ b/src/dock_control.c
+@@ -0,0 +1,507 @@
++/* ========================================================================= */
++/**
++ * @file dock_control.c
++ *
++ * @copyright
++ * Copyright (c) 2026 Big WindowMaker contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#include "dock_control.h"
++
++#include <libbase/libbase.h>
++#include <libbase/plist.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/types.h>
++#include <wayland-server-core.h>
++
++#include "clip.h"
++#include "clip_grid.h"
++#include "dock_launchers.h"
++#include "dockapps.h"
++#include "icon_manager.h"
++#include "tile_drag.h"
++#include "toolkit/toolkit.h"
++#include "wlmaker-dock-control-unstable-v1-server-protocol.h"
++
++/* == Declarations ========================================================= */
++
++/** Most dock-apps waited for: More than a Dock and a Clip hold. */
++#define _WLMAKER_DOCK_CONTROL_MAX_WAITING 64
++
++/** Lanes and slots: More than fit on any output. */
++#define _WLMAKER_DOCK_CONTROL_MAX_CELL 1024
++
++/** A dock-app that is not running yet, and its slot. */
++typedef struct {
++    /** Node of @ref wlmaker_dock_control_t::waiting. */
++    bs_dllist_node_t          dlnode;
++    /** Name of the dock-app. */
++    char                      *name_ptr;
++    /** Where it goes: @ref WLMAKER_COLUMN_CLIP or _DOCK. */
++    int                       column;
++    /** The cell there. A negative slot: The first free one. */
++    wlmaker_clip_cell_t       cell;
++} wlmaker_dock_control_waiting_t;
++
++/** State of the dock control. */
++struct _wlmaker_dock_control_t {
++    /** Back-link. */
++    wlmaker_server_t          *server_ptr;
++    /** The global. */
++    struct wl_global          *wl_global_ptr;
++    /** Resources of the clients, linked by `wl_resource_get_link`. */
++    struct wl_list            resources;
++    /** Elements of @ref wlmaker_dock_control_waiting_t. */
++    bs_dllist_t               waiting;
++    /** Set while a change is to be handled. */
++    struct wl_event_source    *idle_source_ptr;
++};
++
++static void _wlmaker_dock_control_bind(
++    struct wl_client *wl_client_ptr,
++    void *data_ptr,
++    uint32_t version,
++    uint32_t id);
++static void _wlmaker_dock_control_resource_destroy(
++    struct wl_resource *wl_resource_ptr);
++static void _wlmaker_dock_control_handle_destroy(
++    struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr);
++static void _wlmaker_dock_control_handle_put(
++    struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr,
++    const char *name_ptr,
++    uint32_t place,
++    int32_t lane,
++    int32_t slot);
++static void _wlmaker_dock_control_handle_remove(
++    struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr,
++    const char *name_ptr);
++static void _wlmaker_dock_control_handle_idle(void *ud_ptr);
++static void _wlmaker_dock_control_send(
++    wlmaker_dock_control_t *dock_control_ptr,
++    struct wl_resource *wl_resource_ptr);
++static wlmtk_tile_t *_wlmaker_dock_control_find(
++    wlmaker_dock_control_t *dock_control_ptr,
++    const char *name_ptr);
++static wlmaker_dock_control_waiting_t *_wlmaker_dock_control_find_waiting(
++    wlmaker_dock_control_t *dock_control_ptr,
++    const char *name_ptr);
++static void _wlmaker_dock_control_forget(
++    wlmaker_dock_control_t *dock_control_ptr,
++    wlmaker_dock_control_waiting_t *waiting_ptr);
++static bool _wlmaker_dock_control_put(
++    wlmaker_dock_control_t *dock_control_ptr,
++    wlmtk_tile_t *tile_ptr,
++    int column,
++    wlmaker_clip_cell_t cell);
++
++/* == Data ================================================================= */
++
++/** Implementation of the requests. */
++static const struct zwlmaker_dock_control_v1_interface
++_wlmaker_dock_control_implementation = {
++    .destroy = _wlmaker_dock_control_handle_destroy,
++    .put = _wlmaker_dock_control_handle_put,
++    .remove = _wlmaker_dock_control_handle_remove,
++};
++
++/* == Exported methods ===================================================== */
++
++/* ------------------------------------------------------------------------- */
++wlmaker_dock_control_t *wlmaker_dock_control_create(
++    wlmaker_server_t *server_ptr)
++{
++    wlmaker_dock_control_t *dock_control_ptr = logged_calloc(
++        1, sizeof(wlmaker_dock_control_t));
++    if (NULL == dock_control_ptr) return NULL;
++    dock_control_ptr->server_ptr = server_ptr;
++    wl_list_init(&dock_control_ptr->resources);
++    dock_control_ptr->wl_global_ptr = wl_global_create(
++        server_ptr->wl_display_ptr,
++        &zwlmaker_dock_control_v1_interface,
++        1,
++        dock_control_ptr,
++        _wlmaker_dock_control_bind);
++    if (NULL == dock_control_ptr->wl_global_ptr) {
++        bs_log(BS_ERROR, "Failed wl_global_create");
++        wlmaker_dock_control_destroy(dock_control_ptr);
++        return NULL;
++    }
++    return dock_control_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_dock_control_destroy(wlmaker_dock_control_t *dock_control_ptr)
++{
++    struct wl_resource *wl_resource_ptr, *next_ptr;
++    wl_resource_for_each_safe(wl_resource_ptr, next_ptr,
++                              &dock_control_ptr->resources) {
++        wl_resource_set_user_data(wl_resource_ptr, NULL);
++        wl_list_remove(wl_resource_get_link(wl_resource_ptr));
++        wl_list_init(wl_resource_get_link(wl_resource_ptr));
++    }
++    while (NULL != dock_control_ptr->waiting.head_ptr) {
++        _wlmaker_dock_control_forget(
++            dock_control_ptr,
++            BS_CONTAINER_OF(dock_control_ptr->waiting.head_ptr,
++                            wlmaker_dock_control_waiting_t, dlnode));
++    }
++    if (NULL != dock_control_ptr->idle_source_ptr) {
++        wl_event_source_remove(dock_control_ptr->idle_source_ptr);
++        dock_control_ptr->idle_source_ptr = NULL;
++    }
++    if (NULL != dock_control_ptr->wl_global_ptr) {
++        wl_global_destroy(dock_control_ptr->wl_global_ptr);
++        dock_control_ptr->wl_global_ptr = NULL;
++    }
++    free(dock_control_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_dock_control_changed(wlmaker_dock_control_t *dock_control_ptr)
++{
++    if (NULL == dock_control_ptr ||
++        NULL != dock_control_ptr->idle_source_ptr ||
++        (wl_list_empty(&dock_control_ptr->resources) &&
++         bs_dllist_empty(&dock_control_ptr->waiting))) return;
++    dock_control_ptr->idle_source_ptr = wl_event_loop_add_idle(
++        wl_display_get_event_loop(
++            dock_control_ptr->server_ptr->wl_display_ptr),
++        _wlmaker_dock_control_handle_idle,
++        dock_control_ptr);
++}
++
++/* == Local (static) methods =============================================== */
++
++/* ------------------------------------------------------------------------- */
++/** Binds the global for the client, and tells it what is there. */
++void _wlmaker_dock_control_bind(
++    struct wl_client *wl_client_ptr,
++    void *data_ptr,
++    uint32_t version,
++    uint32_t id)
++{
++    wlmaker_dock_control_t *dock_control_ptr = data_ptr;
++    struct wl_resource *wl_resource_ptr = wl_resource_create(
++        wl_client_ptr, &zwlmaker_dock_control_v1_interface, version, id);
++    if (NULL == wl_resource_ptr) {
++        wl_client_post_no_memory(wl_client_ptr);
++        return;
++    }
++    wl_resource_set_implementation(
++        wl_resource_ptr,
++        &_wlmaker_dock_control_implementation,
++        dock_control_ptr,
++        _wlmaker_dock_control_resource_destroy);
++    wl_list_insert(&dock_control_ptr->resources,
++                   wl_resource_get_link(wl_resource_ptr));
++    _wlmaker_dock_control_send(dock_control_ptr, wl_resource_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Destructor of the resource. */
++void _wlmaker_dock_control_resource_destroy(
++    struct wl_resource *wl_resource_ptr)
++{
++    wl_list_remove(wl_resource_get_link(wl_resource_ptr));
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements `destroy`. */
++void _wlmaker_dock_control_handle_destroy(
++    __UNUSED__ struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr)
++{
++    wl_resource_destroy(wl_resource_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements `put`. */
++void _wlmaker_dock_control_handle_put(
++    __UNUSED__ struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr,
++    const char *name_ptr,
++    uint32_t place,
++    int32_t lane,
++    int32_t slot)
++{
++    wlmaker_dock_control_t *dock_control_ptr = wl_resource_get_user_data(
++        wl_resource_ptr);
++    if (NULL == dock_control_ptr) return;
++    wlmaker_server_t *server_ptr = dock_control_ptr->server_ptr;
++    int column = ZWLMAKER_DOCK_CONTROL_V1_PLACE_DOCK == place ?
++        WLMAKER_COLUMN_DOCK : WLMAKER_COLUMN_CLIP;
++    wlmaker_clip_cell_t cell = { .lane = lane, .slot = slot };
++
++    if (NULL == wlmaker_clip_dockapps_id(server_ptr, column) ||
++        ZWLMAKER_DOCK_CONTROL_V1_PLACE_DRAWER <= place ||
++        0 > lane || _WLMAKER_DOCK_CONTROL_MAX_CELL <= lane ||
++        _WLMAKER_DOCK_CONTROL_MAX_CELL <= slot) {
++        zwlmaker_dock_control_v1_send_result(
++            wl_resource_ptr, ZWLMAKER_DOCK_CONTROL_V1_CODE_FULL);
++        return;
++    }
++    if (NULL != server_ptr->tile_drag_ptr) {
++        zwlmaker_dock_control_v1_send_result(
++            wl_resource_ptr, ZWLMAKER_DOCK_CONTROL_V1_CODE_BUSY);
++        return;
++    }
++    wlmaker_dock_control_waiting_t *waiting_ptr =
++        _wlmaker_dock_control_find_waiting(dock_control_ptr, name_ptr);
++    if (NULL != waiting_ptr) {
++        _wlmaker_dock_control_forget(dock_control_ptr, waiting_ptr);
++    }
++
++    wlmtk_tile_t *tile_ptr = _wlmaker_dock_control_find(
++        dock_control_ptr, name_ptr);
++    if (NULL != tile_ptr) {
++        bool put = _wlmaker_dock_control_put(
++            dock_control_ptr, tile_ptr, column, cell);
++        zwlmaker_dock_control_v1_send_result(
++            wl_resource_ptr,
++            put ? ZWLMAKER_DOCK_CONTROL_V1_CODE_OK :
++            ZWLMAKER_DOCK_CONTROL_V1_CODE_FULL);
++        return;
++    }
++
++    if (_WLMAKER_DOCK_CONTROL_MAX_WAITING <=
++        bs_dllist_size(&dock_control_ptr->waiting)) {
++        zwlmaker_dock_control_v1_send_result(
++            wl_resource_ptr, ZWLMAKER_DOCK_CONTROL_V1_CODE_FULL);
++        return;
++    }
++    waiting_ptr = logged_calloc(1, sizeof(wlmaker_dock_control_waiting_t));
++    if (NULL != waiting_ptr) waiting_ptr->name_ptr = logged_strdup(name_ptr);
++    if (NULL == waiting_ptr || NULL == waiting_ptr->name_ptr) {
++        if (NULL != waiting_ptr) free(waiting_ptr);
++        wl_resource_post_no_memory(wl_resource_ptr);
++        return;
++    }
++    waiting_ptr->column = column;
++    waiting_ptr->cell = cell;
++    bs_dllist_push_back(&dock_control_ptr->waiting, &waiting_ptr->dlnode);
++    zwlmaker_dock_control_v1_send_result(
++        wl_resource_ptr, ZWLMAKER_DOCK_CONTROL_V1_CODE_WAITING);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Implements `remove`. */
++void _wlmaker_dock_control_handle_remove(
++    __UNUSED__ struct wl_client *wl_client_ptr,
++    struct wl_resource *wl_resource_ptr,
++    const char *name_ptr)
++{
++    wlmaker_dock_control_t *dock_control_ptr = wl_resource_get_user_data(
++        wl_resource_ptr);
++    if (NULL == dock_control_ptr) return;
++    wlmaker_dock_control_waiting_t *waiting_ptr =
++        _wlmaker_dock_control_find_waiting(dock_control_ptr, name_ptr);
++    wlmtk_tile_t *tile_ptr = _wlmaker_dock_control_find(
++        dock_control_ptr, name_ptr);
++    uint32_t code = ZWLMAKER_DOCK_CONTROL_V1_CODE_OK;
++
++    if (NULL != dock_control_ptr->server_ptr->tile_drag_ptr) {
++        code = ZWLMAKER_DOCK_CONTROL_V1_CODE_BUSY;
++    } else if (NULL == tile_ptr && NULL == waiting_ptr) {
++        code = ZWLMAKER_DOCK_CONTROL_V1_CODE_GONE;
++    } else {
++        if (NULL != waiting_ptr) {
++            _wlmaker_dock_control_forget(dock_control_ptr, waiting_ptr);
++        }
++        if (NULL != tile_ptr &&
++            !wlmaker_icon_manager_take_off_docks(tile_ptr)) {
++            code = ZWLMAKER_DOCK_CONTROL_V1_CODE_GONE;
++        }
++    }
++    zwlmaker_dock_control_v1_send_result(wl_resource_ptr, code);
++}
++
++/* ------------------------------------------------------------------------- */
++/** Puts the dock-apps waited for, then tells the clients what is there. */
++void _wlmaker_dock_control_handle_idle(void *ud_ptr)
++{
++    wlmaker_dock_control_t *dock_control_ptr = ud_ptr;
++
++    // Kept set: Putting them reports changes, too.
++    for (bs_dllist_node_t *node_ptr = dock_control_ptr->waiting.head_ptr;
++         NULL != node_ptr; ) {
++        wlmaker_dock_control_waiting_t *waiting_ptr = BS_CONTAINER_OF(
++            node_ptr, wlmaker_dock_control_waiting_t, dlnode);
++        node_ptr = node_ptr->next_ptr;
++        wlmtk_tile_t *tile_ptr = _wlmaker_dock_control_find(
++            dock_control_ptr, waiting_ptr->name_ptr);
++        if (NULL == tile_ptr) continue;
++        if (!_wlmaker_dock_control_put(dock_control_ptr, tile_ptr,
++                                       waiting_ptr->column,
++                                       waiting_ptr->cell)) {
++            bs_log(BS_WARNING, "No room for \"%s\" where asked for.",
++                   waiting_ptr->name_ptr);
++        }
++        _wlmaker_dock_control_forget(dock_control_ptr, waiting_ptr);
++    }
++    dock_control_ptr->idle_source_ptr = NULL;
++
++    struct wl_resource *wl_resource_ptr;
++    wl_resource_for_each(wl_resource_ptr, &dock_control_ptr->resources) {
++        _wlmaker_dock_control_send(dock_control_ptr, wl_resource_ptr);
++    }
++}
++
++/* ------------------------------------------------------------------------- */
++/** Sends the places and icons of all columns. */
++void _wlmaker_dock_control_send(
++    wlmaker_dock_control_t *dock_control_ptr,
++    struct wl_resource *wl_resource_ptr)
++{
++    wlmaker_server_t *server_ptr = dock_control_ptr->server_ptr;
++    for (int id = 0; id < wlmaker_clip_columns(server_ptr); ++id) {
++        wlmaker_dockapps_t *dockapps_ptr = wlmaker_clip_dockapps_id(
++            server_ptr, id);
++        wlmaker_dock_column_t column;
++        if (NULL == dockapps_ptr ||
++            !wlmaker_clip_column_id(server_ptr, id, &column)) continue;
++        uint32_t place = WLMAKER_COLUMN_CLIP == id ?
++            ZWLMAKER_DOCK_CONTROL_V1_PLACE_CLIP :
++            (WLMAKER_COLUMN_DOCK == id ? ZWLMAKER_DOCK_CONTROL_V1_PLACE_DOCK :
++             ZWLMAKER_DOCK_CONTROL_V1_PLACE_DRAWER);
++        zwlmaker_dock_control_v1_send_place(wl_resource_ptr, place);
++
++        size_t grid_launchers = 0;
++        const wlmaker_clip_grid_t *grid_ptr = column.grid ?
++            wlmaker_clip_grid(server_ptr, &grid_launchers) : NULL;
++        bspl_array_t *launchers_ptr = wlmaker_dock_launchers_load_column(
++            server_ptr, id);
++        size_t launchers = NULL != launchers_ptr ?
++            bspl_array_size(launchers_ptr) : 0;
++        size_t dockapps = wlmaker_dockapps_size(dockapps_ptr);
++        for (size_t i = 0; i < launchers + dockapps; ++i) {
++            bool dockapp = i >= launchers;
++            size_t index = dockapp ? i - launchers : i;
++            wlmaker_clip_cell_t cell = { .lane = id < 2 ? 0 : id - 2 };
++            if (NULL != grid_ptr) {
++                size_t icon = dockapp ? grid_launchers + index : index;
++                if (icon >= grid_ptr->n) continue;
++                cell = grid_ptr->cells_ptr[icon];
++            } else {
++                cell.slot = 1 + (dockapp ?
++                    wlmaker_dock_column_dockapp_position(&column, index) :
++                    wlmaker_dock_column_launcher_position(&column, index));
++            }
++            if (dockapp) {
++                wlmtk_tile_t *tile_ptr = wlmaker_dockapps_tile_at(
++                    dockapps_ptr, index);
++                const char *name_ptr = wlmaker_dockapps_name(
++                    dockapps_ptr, tile_ptr);
++                zwlmaker_dock_control_v1_send_icon(
++                    wl_resource_ptr, place, cell.lane, cell.slot,
++                    ZWLMAKER_DOCK_CONTROL_V1_KIND_DOCKAPP,
++                    NULL != name_ptr ? name_ptr : "",
++                    wlmaker_icon_manager_dockapp_pid(tile_ptr));
++                continue;
++            }
++            // Its balloon's first line: The application's name.
++            char *text_ptr = wlmaker_dock_launcher_balloon_text(
++                bspl_dict_from_object(bspl_array_at(launchers_ptr, index)));
++            if (NULL != text_ptr) text_ptr[strcspn(text_ptr, "\n")] = '\0';
++            zwlmaker_dock_control_v1_send_icon(
++                wl_resource_ptr, place, cell.lane, cell.slot,
++                ZWLMAKER_DOCK_CONTROL_V1_KIND_LAUNCHER,
++                NULL != text_ptr ? text_ptr : "", 0);
++            if (NULL != text_ptr) free(text_ptr);
++        }
++        if (NULL != launchers_ptr) bspl_array_unref(launchers_ptr);
++    }
++    zwlmaker_dock_control_v1_send_done(wl_resource_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** @return The tile of dock-app `name_ptr`, or NULL if not on the docks. */
++wlmtk_tile_t *_wlmaker_dock_control_find(
++    wlmaker_dock_control_t *dock_control_ptr,
++    const char *name_ptr)
++{
++    wlmaker_server_t *server_ptr = dock_control_ptr->server_ptr;
++    for (int id = 0; id < wlmaker_clip_columns(server_ptr); ++id) {
++        wlmaker_dockapps_t *dockapps_ptr = wlmaker_clip_dockapps_id(
++            server_ptr, id);
++        if (NULL == dockapps_ptr) continue;
++        for (size_t i = 0; i < wlmaker_dockapps_size(dockapps_ptr); ++i) {
++            wlmtk_tile_t *tile_ptr = wlmaker_dockapps_tile_at(dockapps_ptr, i);
++            const char *n_ptr = wlmaker_dockapps_name(dockapps_ptr, tile_ptr);
++            if (NULL != n_ptr && 0 == strcmp(n_ptr, name_ptr)) return tile_ptr;
++        }
++    }
++    return NULL;
++}
++
++/* ------------------------------------------------------------------------- */
++/** @return The entry waiting for dock-app `name_ptr`, or NULL. */
++wlmaker_dock_control_waiting_t *_wlmaker_dock_control_find_waiting(
++    wlmaker_dock_control_t *dock_control_ptr,
++    const char *name_ptr)
++{
++    for (bs_dllist_node_t *node_ptr = dock_control_ptr->waiting.head_ptr;
++         NULL != node_ptr;
++         node_ptr = node_ptr->next_ptr) {
++        wlmaker_dock_control_waiting_t *waiting_ptr = BS_CONTAINER_OF(
++            node_ptr, wlmaker_dock_control_waiting_t, dlnode);
++        if (0 == strcmp(waiting_ptr->name_ptr, name_ptr)) return waiting_ptr;
++    }
++    return NULL;
++}
++
++/* ------------------------------------------------------------------------- */
++/** No longer waits for that dock-app. */
++void _wlmaker_dock_control_forget(
++    wlmaker_dock_control_t *dock_control_ptr,
++    wlmaker_dock_control_waiting_t *waiting_ptr)
++{
++    bs_dllist_remove(&dock_control_ptr->waiting, &waiting_ptr->dlnode);
++    free(waiting_ptr->name_ptr);
++    free(waiting_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++/** @return Whether the tile was put at the cell (or the first free one). */
++bool _wlmaker_dock_control_put(
++    wlmaker_dock_control_t *dock_control_ptr,
++    wlmtk_tile_t *tile_ptr,
++    int id,
++    wlmaker_clip_cell_t cell)
++{
++    wlmaker_server_t *server_ptr = dock_control_ptr->server_ptr;
++    wlmaker_dock_column_t column;
++    if (!wlmaker_clip_column_id(server_ptr, id, &column)) return false;
++    if (0 > cell.slot) {
++        // Already there: It stays, at the next login too.
++        if (id == wlmaker_clip_dockapps_column_of(server_ptr, tile_ptr)) {
++            if (column.grid) wlmaker_clip_freeze_grid(server_ptr);
++            return true;
++        }
++        const wlmaker_clip_grid_t *grid_ptr = column.grid ?
++            wlmaker_clip_grid(server_ptr, NULL) : NULL;
++        if (NULL == grid_ptr) {
++            cell = (wlmaker_clip_cell_t){
++                .slot = 1 + column.launchers + column.dockapps };
++        } else if (!wlmaker_clip_grid_free_cell(grid_ptr, &cell)) {
++            return false;
++        }
++    }
++    return wlmaker_tile_drag_put(server_ptr, tile_ptr, id, &cell);
++}
++
++/* == End of dock_control.c ================================================ */
+diff --git a/src/dock_control.h b/src/dock_control.h
+new file mode 100644
+index 00000000..11cd1bfc
+--- /dev/null
++++ b/src/dock_control.h
+@@ -0,0 +1,56 @@
++/* ========================================================================= */
++/**
++ * @file dock_control.h
++ *
++ * Server side of the `wlmaker_dock_control_unstable_v1` protocol: Tells
++ * programs what is on the Dock, the Clip and the drawers, and puts or
++ * removes dock-apps for them.
++ *
++ * @copyright
++ * Copyright (c) 2026 Big WindowMaker contributors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * https://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#ifndef __WLMAKER_DOCK_CONTROL_H__
++#define __WLMAKER_DOCK_CONTROL_H__
++
++/** Forward definition: Handle. */
++typedef struct _wlmaker_dock_control_t wlmaker_dock_control_t;
++
++#include "server.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif  // __cplusplus
++
++/** @return The handle, or NULL on error. */
++wlmaker_dock_control_t *wlmaker_dock_control_create(
++    wlmaker_server_t *server_ptr);
++
++/** Destroys the handle. */
++void wlmaker_dock_control_destroy(wlmaker_dock_control_t *dock_control_ptr);
++
++/**
++ * Dock-apps or launchers were added, removed or moved: Puts those that were
++ * waited for in their slot, and tells the clients, from the idle loop.
++ *
++ * @param dock_control_ptr    May be NULL.
++ */
++void wlmaker_dock_control_changed(wlmaker_dock_control_t *dock_control_ptr);
++
++#ifdef __cplusplus
++}  // extern "C"
++#endif  // __cplusplus
++
++#endif /* __WLMAKER_DOCK_CONTROL_H__ */
++/* == End of dock_control.h ================================================ */
+diff --git a/src/icon_manager.c b/src/icon_manager.c
+index 21075228..3d567607 100644
+--- a/src/icon_manager.c
++++ b/src/icon_manager.c
+@@ -1078,20 +1078,24 @@ static struct wlr_buffer *_wlmaker_toplevel_icon_snapshot(
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+-/** Starts dragging the dock-app's tile on or off the docks. */
+-static void _wlmaker_toplevel_icon_start_drag(
++/**
++ * Describes the dock-app's tile, for dragging it on or off the docks.
++ *
++ * @return false if it is not on the docks. Else, drop the `image_ptr` with
++ *     wlr_buffer_drop.
++ */
++static bool _wlmaker_toplevel_icon_drag_source(
+     wlmaker_toplevel_icon_t *toplevel_icon_ptr,
+-    double x,
+-    double y)
++    wlmaker_tile_drag_source_t *source_ptr)
+ {
+     wlmaker_server_t *server_ptr = toplevel_icon_ptr->icon_manager_ptr->server_ptr;
+     wlmtk_tile_t *tile_ptr = &toplevel_icon_ptr->super_tile;
+     wlmaker_dockapps_t *d_ptr = wlmaker_clip_dockapps_of(server_ptr, tile_ptr);
+-    if (NULL == d_ptr) return;
++    if (NULL == d_ptr) return false;
+     struct wlr_buffer *image_ptr = _wlmaker_toplevel_icon_snapshot(
+         toplevel_icon_ptr);
+-    if (NULL == image_ptr) return;
+-    wlmaker_tile_drag_source_t source = {
++    if (NULL == image_ptr) return false;
++    *source_ptr = (wlmaker_tile_drag_source_t){
+         .kind = WLMAKER_TILE_DRAG_DOCKAPP,
+         .column = wlmaker_clip_dockapps_column_of(server_ptr, tile_ptr),
+         .index = wlmaker_dockapps_index(d_ptr, tile_ptr),
+@@ -1099,14 +1103,50 @@ static void _wlmaker_toplevel_icon_start_drag(
+         .pid = _wlmaker_toplevel_icon_pid(toplevel_icon_ptr),
+         .name_ptr = wlmaker_dockapps_name(d_ptr, tile_ptr),
+         .image_ptr = image_ptr,
+-        .grab_x = toplevel_icon_ptr->drag_start_x,
+-        .grab_y = toplevel_icon_ptr->drag_start_y,
+         .running = true,
+         .lift = _wlmaker_toplevel_icon_lift,
+         .lift_ud_ptr = toplevel_icon_ptr };
++    return true;
++}
++
++/* ------------------------------------------------------------------------- */
++/** Starts dragging the dock-app's tile on or off the docks. */
++static void _wlmaker_toplevel_icon_start_drag(
++    wlmaker_toplevel_icon_t *toplevel_icon_ptr,
++    double x,
++    double y)
++{
++    wlmaker_tile_drag_source_t source;
++    if (!_wlmaker_toplevel_icon_drag_source(toplevel_icon_ptr, &source)) {
++        return;
++    }
++    source.grab_x = toplevel_icon_ptr->drag_start_x;
++    source.grab_y = toplevel_icon_ptr->drag_start_y;
+     toplevel_icon_ptr->tile_drag_ptr = wlmaker_tile_drag_start(
+-        server_ptr, &source, x, y);
+-    wlr_buffer_drop(image_ptr);
++        toplevel_icon_ptr->icon_manager_ptr->server_ptr, &source, x, y);
++    wlr_buffer_drop(source.image_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++pid_t wlmaker_icon_manager_dockapp_pid(wlmtk_tile_t *tile_ptr)
++{
++    return _wlmaker_toplevel_icon_pid(BS_CONTAINER_OF(
++        tile_ptr, wlmaker_toplevel_icon_t, super_tile));
++}
++
++/* ------------------------------------------------------------------------- */
++bool wlmaker_icon_manager_take_off_docks(wlmtk_tile_t *tile_ptr)
++{
++    wlmaker_toplevel_icon_t *toplevel_icon_ptr = BS_CONTAINER_OF(
++        tile_ptr, wlmaker_toplevel_icon_t, super_tile);
++    wlmaker_tile_drag_source_t source;
++    if (!_wlmaker_toplevel_icon_drag_source(toplevel_icon_ptr, &source)) {
++        return false;
++    }
++    wlmaker_tile_drag_take_off(
++        toplevel_icon_ptr->icon_manager_ptr->server_ptr, &source);
++    wlr_buffer_drop(source.image_ptr);
++    return true;
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+diff --git a/src/icon_manager.h b/src/icon_manager.h
+index df04a051..778108c2 100644
+--- a/src/icon_manager.h
++++ b/src/icon_manager.h
+@@ -81,6 +81,16 @@ bool wlmaker_icon_manager_adopt_layer_surface(
+     wlmaker_icon_manager_t *icon_manager_ptr,
+     struct wlr_layer_surface_v1 *wlr_layer_surface_v1_ptr);
+ 
++/** @return The process of the dock-app of `tile_ptr`, or 0 if unknown. */
++pid_t wlmaker_icon_manager_dockapp_pid(wlmtk_tile_t *tile_ptr);
++
++/**
++ * Takes the dock-app of `tile_ptr` off the docks, as when dropped off them:
++ * It ends, and is remembered as removed.
++ * @return false if it is not on the docks.
++ */
++bool wlmaker_icon_manager_take_off_docks(wlmtk_tile_t *tile_ptr);
++
+ struct wlr_xwayland_surface;
+ 
+ /**
+diff --git a/src/server.c b/src/server.c
+index a347d9c5..8dd837c3 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -421,6 +421,12 @@ wlmaker_server_t *wlmaker_server_create(
+         return NULL;
+     }
+ 
++    server_ptr->dock_control_ptr = wlmaker_dock_control_create(server_ptr);
++    if (NULL == server_ptr->dock_control_ptr) {
++        wlmaker_server_destroy(server_ptr);
++        return NULL;
++    }
++
+     server_ptr->input_observation_manager_ptr =
+         wlmaker_input_observation_manager_create(
+             server_ptr->wl_display_ptr,
+@@ -689,6 +695,11 @@ void wlmaker_server_destroy(wlmaker_server_t *server_ptr)
+         server_ptr->xwl_ptr = NULL;
+     }
+ 
++    if (NULL != server_ptr->dock_control_ptr) {
++        wlmaker_dock_control_destroy(server_ptr->dock_control_ptr);
++        server_ptr->dock_control_ptr = NULL;
++    }
++
+     if (NULL != server_ptr->input_observation_manager_ptr) {
+         wlmaker_input_observation_manager_destroy(
+             server_ptr->input_observation_manager_ptr);
+diff --git a/src/server.h b/src/server.h
+index 9a1ad312..08273b58 100644
+--- a/src/server.h
++++ b/src/server.h
+@@ -47,6 +47,7 @@ typedef struct _wlmaker_server_t wlmaker_server_t;
+ #include "cursor.h"  // IWYU pragma: keep
+ #include "icon_manager.h"  // IWYU pragma: keep
+ #include "idle.h"  // IWYU pragma: keep
++#include "dock_control.h"  // IWYU pragma: keep
+ #include "input_observation.h"
+ #include "layer_shell.h"  // IWYU pragma: keep
+ #include "lock_mgr.h"  // IWYU pragma: keep
+@@ -157,6 +158,8 @@ struct _wlmaker_server_t {
+     struct wl_listener        deactivate_task_list_listener;
+     /** Icon manager. */
+     wlmaker_icon_manager_t    *icon_manager_ptr;
++    /** What is on the docks, for the programs that manage it. */
++    wlmaker_dock_control_t    *dock_control_ptr;
+     /** Input observation. */
+     wlmaker_input_observation_manager_t *input_observation_manager_ptr;
+     /**
+diff --git a/src/tile_drag.c b/src/tile_drag.c
+index e99f0582..44b124fd 100644
+--- a/src/tile_drag.c
++++ b/src/tile_drag.c
+@@ -76,6 +76,7 @@ struct _wlmaker_tile_drag_t {
+     bool                      over_taken;
+ };
+ 
++static void _wlmaker_tile_drag_set_origin(wlmaker_tile_drag_t *tile_drag_ptr);
+ static bool _wlmaker_tile_drag_find_target(
+     wlmaker_tile_drag_t *tile_drag_ptr,
+     double x,
+@@ -170,67 +171,17 @@ wlmaker_tile_drag_t *wlmaker_tile_drag_start(
+         tile_drag_ptr->key_grab = true;
+     }
+ 
+-    // Where it was: Its slot in the column. A new launcher has none.
+-    wlmaker_dock_column_t column;
+-    size_t grid_launchers = 0;
+-    const wlmaker_clip_grid_t *grid_ptr = wlmaker_clip_grid(
+-        server_ptr, &grid_launchers);
+-    size_t icon = _wlmaker_tile_drag_grid_icon(source_ptr, grid_launchers);
+-    if (WLMAKER_COLUMN_CLIP == source_ptr->column && NULL != grid_ptr &&
+-        icon < grid_ptr->n &&
+-        wlmaker_clip_column_id(server_ptr, source_ptr->column, &column)) {
+-        // From the Clip: Its cell on the grid.
+-        tile_drag_ptr->origin = (wlmaker_tile_drag_target_t){
+-            .column = source_ptr->column,
+-            .index = source_ptr->index,
+-            .grid = true,
+-            .cell = grid_ptr->cells_ptr[icon] };
+-        wlmaker_clip_cell_position(
+-            column.place, column.x, column.y, column.pitch,
+-            &tile_drag_ptr->origin.cell,
+-            &tile_drag_ptr->origin.x, &tile_drag_ptr->origin.y);
+-        tile_drag_ptr->has_origin = true;
+-        tile_drag_ptr->target = tile_drag_ptr->origin;
+-        tile_drag_ptr->has_target = true;
+-        if (WLMAKER_TILE_DRAG_LAUNCHER == source_ptr->kind) {
+-            struct wlr_buffer *empty_ptr = wlmaker_dock_tile_buffer(
+-                &server_ptr->style_ptr->tile, NULL, NULL);
+-            wlmaker_dock_fx_cover_show(
+-                server_ptr->dock_fx_ptr, empty_ptr,
+-                tile_drag_ptr->origin.x, tile_drag_ptr->origin.y);
+-            if (NULL != empty_ptr) wlr_buffer_drop(empty_ptr);
+-        }
+-    } else if (WLMAKER_COLUMN_NONE != source_ptr->column &&
+-        wlmaker_clip_column_id(server_ptr, source_ptr->column, &column)) {
+-        size_t position = (WLMAKER_TILE_DRAG_DOCKAPP == source_ptr->kind) ?
+-            wlmaker_dock_column_dockapp_position(&column, source_ptr->index) :
+-            wlmaker_dock_column_launcher_position(&column, source_ptr->index);
+-        size_t slot = 1 + position;
+-        tile_drag_ptr->origin = (wlmaker_tile_drag_target_t){
+-            .column = source_ptr->column,
+-            .index = source_ptr->index,
+-            .slot = slot,
+-            .position = position };
+-        _wlmaker_tile_drag_count_before(
+-            &column, position, position,
+-            &tile_drag_ptr->origin.launchers_before,
+-            &tile_drag_ptr->origin.dockapps_before);
+-        tile_drag_ptr->origin.x = _wlmaker_tile_drag_slot_position(
+-            &column, slot, &tile_drag_ptr->origin.y);
+-        tile_drag_ptr->has_origin = true;
+-        tile_drag_ptr->target = tile_drag_ptr->origin;
+-        tile_drag_ptr->has_target = true;
+-
+-        // A launcher is drawn by `wlmdock` (or the drawer): Cover it with an
+-        // empty tile.
+-        if (WLMAKER_TILE_DRAG_LAUNCHER == source_ptr->kind) {
+-            struct wlr_buffer *empty_ptr = wlmaker_dock_tile_buffer(
+-                &server_ptr->style_ptr->tile, NULL, NULL);
+-            wlmaker_dock_fx_cover_show(
+-                server_ptr->dock_fx_ptr, empty_ptr,
+-                tile_drag_ptr->origin.x, tile_drag_ptr->origin.y);
+-            if (NULL != empty_ptr) wlr_buffer_drop(empty_ptr);
+-        }
++    _wlmaker_tile_drag_set_origin(tile_drag_ptr);
++    // A launcher is drawn by `wlmdock` (or the drawer): Cover it with an
++    // empty tile.
++    if (tile_drag_ptr->has_origin &&
++        WLMAKER_TILE_DRAG_LAUNCHER == source_ptr->kind) {
++        struct wlr_buffer *empty_ptr = wlmaker_dock_tile_buffer(
++            &server_ptr->style_ptr->tile, NULL, NULL);
++        wlmaker_dock_fx_cover_show(
++            server_ptr->dock_fx_ptr, empty_ptr,
++            tile_drag_ptr->origin.x, tile_drag_ptr->origin.y);
++        if (NULL != empty_ptr) wlr_buffer_drop(empty_ptr);
+     }
+     if (NULL != source_ptr->lift) {
+         source_ptr->lift(source_ptr->lift_ud_ptr, true);
+@@ -336,6 +287,56 @@ void wlmaker_tile_drag_cancel(wlmaker_tile_drag_t *tile_drag_ptr)
+     _wlmaker_tile_drag_destroy(tile_drag_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++bool wlmaker_tile_drag_put(
++    wlmaker_server_t *server_ptr,
++    wlmtk_tile_t *tile_ptr,
++    int id,
++    const wlmaker_clip_cell_t *cell_ptr)
++{
++    wlmaker_dockapps_t *dockapps_ptr = wlmaker_clip_dockapps_of(
++        server_ptr, tile_ptr);
++    wlmaker_dock_column_t column;
++    if (NULL == dockapps_ptr ||
++        !wlmaker_clip_column_id(server_ptr, id, &column)) return false;
++    wlmaker_tile_drag_t tile_drag = {
++        .server_ptr = server_ptr,
++        .source = {
++            .kind = WLMAKER_TILE_DRAG_DOCKAPP,
++            .column = wlmaker_clip_dockapps_column_of(server_ptr, tile_ptr),
++            // Not into a drawer that is at that slot.
++            .drawer = true,
++            .index = wlmaker_dockapps_index(dockapps_ptr, tile_ptr),
++            .tile_ptr = tile_ptr,
++            .name_ptr = wlmaker_dockapps_name(dockapps_ptr, tile_ptr) },
++        .full_column = -1 };
++    _wlmaker_tile_drag_set_origin(&tile_drag);
++    int x, y;
++    wlmaker_clip_cell_position(column.place, column.x, column.y,
++                               column.pitch, cell_ptr, &x, &y);
++    wlmaker_tile_drag_target_t target = {};
++    if (!_wlmaker_tile_drag_try_column(
++            &tile_drag, id, id == tile_drag.source.column, x, y,
++            &target)) return false;
++    tile_drag.target = target;
++    _wlmaker_tile_drag_apply(&tile_drag);
++    return true;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_tile_drag_take_off(
++    wlmaker_server_t *server_ptr,
++    const wlmaker_tile_drag_source_t *source_ptr)
++{
++    wlmaker_tile_drag_t tile_drag = {
++        .server_ptr = server_ptr, .source = *source_ptr, .full_column = -1 };
++    _wlmaker_tile_drag_set_origin(&tile_drag);
++    _wlmaker_tile_drag_remove(
++        &tile_drag,
++        tile_drag.origin.x + source_ptr->grab_x,
++        tile_drag.origin.y + source_ptr->grab_y);
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmaker_tile_drag_forget_tile(
+     wlmaker_server_t *server_ptr,
+@@ -456,6 +457,57 @@ bool wlmaker_tile_drag_snap(
+ 
+ /* == Local (static) methods =============================================== */
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * Sets where the tile is, from its source: Its cell on the Clip's grid, or
++ * its slot in the column. A new launcher has none.
++ */
++void _wlmaker_tile_drag_set_origin(wlmaker_tile_drag_t *tile_drag_ptr)
++{
++    wlmaker_server_t *server_ptr = tile_drag_ptr->server_ptr;
++    const wlmaker_tile_drag_source_t *source_ptr = &tile_drag_ptr->source;
++    wlmaker_dock_column_t column;
++    if (WLMAKER_COLUMN_NONE == source_ptr->column ||
++        !wlmaker_clip_column_id(server_ptr, source_ptr->column, &column)) {
++        return;
++    }
++    size_t grid_launchers = 0;
++    const wlmaker_clip_grid_t *grid_ptr = wlmaker_clip_grid(
++        server_ptr, &grid_launchers);
++    size_t icon = _wlmaker_tile_drag_grid_icon(source_ptr, grid_launchers);
++    if (WLMAKER_COLUMN_CLIP == source_ptr->column && NULL != grid_ptr &&
++        icon < grid_ptr->n) {
++        tile_drag_ptr->origin = (wlmaker_tile_drag_target_t){
++            .column = source_ptr->column,
++            .index = source_ptr->index,
++            .grid = true,
++            .cell = grid_ptr->cells_ptr[icon] };
++        wlmaker_clip_cell_position(
++            column.place, column.x, column.y, column.pitch,
++            &tile_drag_ptr->origin.cell,
++            &tile_drag_ptr->origin.x, &tile_drag_ptr->origin.y);
++    } else {
++        size_t position = (WLMAKER_TILE_DRAG_DOCKAPP == source_ptr->kind) ?
++            wlmaker_dock_column_dockapp_position(&column, source_ptr->index) :
++            wlmaker_dock_column_launcher_position(&column, source_ptr->index);
++        size_t slot = 1 + position;
++        tile_drag_ptr->origin = (wlmaker_tile_drag_target_t){
++            .column = source_ptr->column,
++            .index = source_ptr->index,
++            .slot = slot,
++            .position = position };
++        _wlmaker_tile_drag_count_before(
++            &column, position, position,
++            &tile_drag_ptr->origin.launchers_before,
++            &tile_drag_ptr->origin.dockapps_before);
++        tile_drag_ptr->origin.x = _wlmaker_tile_drag_slot_position(
++            &column, slot, &tile_drag_ptr->origin.y);
++    }
++    tile_drag_ptr->has_origin = true;
++    tile_drag_ptr->target = tile_drag_ptr->origin;
++    tile_drag_ptr->has_target = true;
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** @return The x position of `slot`, and its y position in `y_ptr`. */
+ int _wlmaker_tile_drag_slot_position(
+diff --git a/src/tile_drag.h b/src/tile_drag.h
+index 139da1de..7f46de03 100644
+--- a/src/tile_drag.h
++++ b/src/tile_drag.h
+@@ -187,6 +187,23 @@ void wlmaker_tile_drag_drop(
+  */
+ void wlmaker_tile_drag_cancel(wlmaker_tile_drag_t *tile_drag_ptr);
+ 
++/**
++ * Moves the dock-app of `tile_ptr` to `cell_ptr` of column `column`, as
++ * dropping it there: The icons there make room. The Dock has lane 0 only.
++ *
++ * @return false if it does not attach there: No room, or away from the icons.
++ */
++bool wlmaker_tile_drag_put(
++    wlmaker_server_t *server_ptr,
++    wlmtk_tile_t *tile_ptr,
++    int column,
++    const wlmaker_clip_cell_t *cell_ptr);
++
++/** Removes what `source_ptr` describes, as dropping it off the docks. */
++void wlmaker_tile_drag_take_off(
++    wlmaker_server_t *server_ptr,
++    const wlmaker_tile_drag_source_t *source_ptr);
++
+ /** The dock-app's tile is going away: Forgets it, if dragged. */
+ void wlmaker_tile_drag_forget_tile(
+     wlmaker_server_t *server_ptr,

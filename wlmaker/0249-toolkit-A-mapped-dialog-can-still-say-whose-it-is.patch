@@ -1,0 +1,125 @@
+From b7722c6d63aab3bc54c287802b5a86d821e2f95e Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Sun, 27 Dec 2026 20:38:04 -0300
+Subject: [PATCH 249/250] toolkit: A mapped dialog can still say whose it is
+
+One that only later named its window or became modal stayed below it, and
+the window kept the activation.
+---
+ src/toolkit/window.c    | 23 +++++++++++++++++++++++
+ src/toolkit/workspace.c | 36 ++++++++++++++++++++++++++++++++++++
+ 2 files changed, 59 insertions(+)
+
+diff --git a/src/toolkit/window.c b/src/toolkit/window.c
+index 06341cea..7b6d0806 100644
+--- a/src/toolkit/window.c
++++ b/src/toolkit/window.c
+@@ -788,6 +788,26 @@ bool wlmtk_window_is_dialog(wlmtk_window_t *window_ptr)
+     return window_ptr->dialog;
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * If the window belongs to the activated one: Puts it above, and hands over the
++ * activation to the dialog that blocks that one.
++ */
++static void _wlmtk_window_settle_transient(wlmtk_window_t *window_ptr)
++{
++    wlmtk_workspace_t *workspace_ptr = window_ptr->workspace_ptr;
++    if (NULL == workspace_ptr) return;
++    wlmtk_window_t *activated_ptr = wlmtk_workspace_get_activated_window(
++        workspace_ptr);
++    if (NULL == activated_ptr || activated_ptr == window_ptr ||
++        !wlmtk_window_belongs_to(window_ptr, activated_ptr)) return;
++
++    if (!wlmtk_window_is_minimized(window_ptr)) {
++        wlmtk_workspace_raise_window(workspace_ptr, window_ptr);
++    }
++    wlmtk_workspace_activate_window(workspace_ptr, activated_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmtk_window_set_parent(
+     wlmtk_window_t *window_ptr,
+@@ -806,6 +826,7 @@ void wlmtk_window_set_parent(
+         bs_dllist_push_back(&parent_ptr->transients,
+                             &window_ptr->transient_dlnode);
+     }
++    _wlmtk_window_settle_transient(window_ptr);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -828,7 +849,9 @@ bool wlmtk_window_belongs_to(
+ /* ------------------------------------------------------------------------- */
+ void wlmtk_window_set_modal(wlmtk_window_t *window_ptr, bool modal)
+ {
++    if (window_ptr->modal == modal) return;
+     window_ptr->modal = modal;
++    _wlmtk_window_settle_transient(window_ptr);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+diff --git a/src/toolkit/workspace.c b/src/toolkit/workspace.c
+index a04c20bb..6c7a93bf 100644
+--- a/src/toolkit/workspace.c
++++ b/src/toolkit/workspace.c
+@@ -2112,6 +2112,7 @@ static void test_send(bs_test_t *test_ptr);
+ static void test_window_position(bs_test_t *test_ptr);
+ static void test_raise_lower(bs_test_t *test_ptr);
+ static void test_modal(bs_test_t *test_ptr);
++static void test_modal_after_map(bs_test_t *test_ptr);
+ static void test_modal_elsewhere(bs_test_t *test_ptr);
+ static void test_modal_fullscreen(bs_test_t *test_ptr);
+ static void test_reposition(bs_test_t *test_ptr);
+@@ -2149,6 +2150,7 @@ static const bs_test_case_t _wlmtk_workspace_test_cases[] = {
+     { 1, "window_position", test_window_position },
+     { 1, "raise_lower", test_raise_lower },
+     { 1, "modal", test_modal },
++    { 1, "modal_after_map", test_modal_after_map },
+     { 1, "modal_elsewhere", test_modal_elsewhere },
+     { 1, "modal_fullscreen", test_modal_fullscreen },
+     { 1, "reposition", test_reposition },
+@@ -3476,6 +3478,40 @@ void test_modal(bs_test_t *test_ptr)
+     wlr_output_layout_remove(c_ptr->wlr_output_layout_ptr, &o1);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** The dialog tells whose it is, and that it is modal, once it is mapped. */
++void test_modal_after_map(bs_test_t *test_ptr)
++{
++    struct _wlmtk_workspace_test_context *c_ptr = bs_test_context(test_ptr);
++    wlmtk_workspace_t *ws_ptr = c_ptr->workspace_ptr;
++    wlmtk_workspace_enable(ws_ptr, true);
++
++    wlmtk_fake_element_t *fe[2];
++    for (int i = 0; i < 2; ++i) {
++        fe[i] = wlmtk_fake_element_create();
++        BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, fe[i]);
++    }
++    wlmtk_window_t *dialog = _wlmtk_workspace_test_map_at(ws_ptr, fe[1], 0);
++    wlmtk_window_t *app = _wlmtk_workspace_test_map_at(ws_ptr, fe[0], 0);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, wlmtk_dlnode_from_window(app), ws_ptr->windows.head_ptr);
++
++    wlmtk_window_set_parent(dialog, app);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, wlmtk_dlnode_from_window(dialog), ws_ptr->windows.head_ptr);
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_window_is_activated(app));
++
++    wlmtk_window_set_modal(dialog, true);
++    BS_TEST_VERIFY_FALSE(test_ptr, wlmtk_window_is_activated(app));
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_window_is_activated(dialog));
++
++    wlmtk_workspace_unmap_window(ws_ptr, dialog);
++    wlmtk_window_destroy(dialog);
++    wlmtk_workspace_unmap_window(ws_ptr, app);
++    wlmtk_window_destroy(app);
++    for (int i = 0; i < 2; ++i) wlmtk_element_destroy(&fe[i]->element);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** The dialog is fetched from a workspace that is not shown. */
+ void test_modal_elsewhere(bs_test_t *test_ptr)
+-- 
+2.56.1
+

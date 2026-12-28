@@ -1,0 +1,100 @@
+cnslock: waits for the keyboard's lights to change
+
+It asked the X server for the lights every 20 ms, about 150 wakeups per
+second in an idle desktop. The XKB extension says when one changes, so
+nothing runs until then. At start, Scroll Lock was drawn as on whenever
+Caps Lock or Num Lock was.
+
+--- a/cnslock/cnslock.c
++++ b/cnslock/cnslock.c
+@@ -24,8 +24,10 @@
+  */
+ 
+ /* general includes */
++#include <X11/XKBlib.h>
+ #include <X11/Xlib.h>
+ #include <libdockapp/dockapp.h>
++#include <stdio.h>
+ 
+ #include "include/kleds.h"
+ #include "graphics/caps_num_scroll.xpm"
+@@ -35,32 +37,42 @@
+ void cnslock_update(void);
+ 
+ /* globals */
++static int status;
+ Pixmap led_pix;
+ Pixmap win_pix;
+ 
+ /* the main routine */
+ int main(int argc, char **argv)
+ {
+-	DACallbacks eventCallbacks = {NULL, NULL, NULL, NULL, NULL, NULL,
+-				      cnslock_update};
++	int xkb_event;
++	XEvent event;
+ 
+ 	DAParseArguments(argc, argv, NULL, 0,
+ 			 "This is an applet that displays the various states of"
+ 			 "the CAPS, NUM and SCROLL\nLOCK keys.",
+ 			 "cnslock applet v" VERSION);
+ 	DAInitialize(NULL, "cnslock", 56, 56, argc, argv);
+-	DASetCallbacks(&eventCallbacks);
+-	DASetTimeout(20);
++	if (!XkbQueryExtension(DADisplay, NULL, &xkb_event, NULL, NULL, NULL)) {
++		fprintf(stderr, "cnslock: the X server has no XKB extension\n");
++		return 1;
++	}
++	XkbSelectEvents(DADisplay, XkbUseCoreKbd, XkbIndicatorStateNotifyMask,
++			XkbIndicatorStateNotifyMask);
+ 	cnslock_init();
+ 	DAShow();
+-	DAEventLoop();
+ 
+-	return 0;
++	/* The server tells when a light changes: nothing runs until then. */
++	while (1) {
++		XNextEvent(DADisplay, &event);
++		if (event.type == xkb_event)
++			cnslock_update();
++		else
++			DAProcessEvent(&event);
++	}
+ }
+ 
+ void cnslock_init(void)
+ {
+-	int status;
+ 	short unsigned int w, h;
+ 
+ 	win_pix = DAMakePixmap();
+@@ -75,7 +87,7 @@
+ 	if (status & 2)
+ 		XCopyArea(DADisplay, led_pix, win_pix, DAGC,
+ 			  32, 13, 15, 20, 32, 13);
+-	if (status & 3)
++	if (status & 4)
+ 		XCopyArea(DADisplay, led_pix, win_pix, DAGC,
+ 			  8, 38, 40, 10, 8, 38);
+ 	DASetPixmap(win_pix);
+@@ -84,7 +96,6 @@
+ /* update caps, num, scroll lock */
+ void cnslock_update(void)
+ {
+-	static int status;
+ 	int new_status;
+ 	int new_pix = 0;
+ 
+--- a/cnslock/kleds.c
++++ b/cnslock/kleds.c
+@@ -23,8 +23,8 @@
+ 
+     if (XkbGetIndicatorState(DADisplay, XkbUseCoreKbd, &states) != Success)
+ 	{
+-		perror("Error while reading Indicator status\n");
+-		return -1;
++		fprintf(stderr, "cnslock: cannot read the keyboard's lights\n");
++		return 0;
+     }
+     return (states & 0x7);
+ }

@@ -1,0 +1,138 @@
+wmwork: waits for a click and never loses the work log
+
+It ran 20 times per second even while stopped; it now waits for the user
+and, with the clock running, for the colons to blink. The log was
+emptied before being written, so a full disk or a crash lost the hours
+of every project: a new file takes its place once it is complete. A lock
+left behind by a crash is also recognized when its process number now
+belongs to another user. The variable "display" is defined once, for GCC 10
+and newer.
+
+--- a/wmwork/src/wmgeneral.c
++++ b/wmwork/src/wmgeneral.c
+@@ -83,6 +83,7 @@
+ Pixel		back_pix, fore_pix;
+ Window		iconwin, win;
+ GC			NormalGC;
++Display		*display;
+ XpmIcon		wmgen;
+ Pixmap		pixmask;
+ 
+--- a/wmwork/src/wmgeneral.h
++++ b/wmwork/src/wmgeneral.h
+@@ -36,7 +36,7 @@
+  /* Global variable */
+ /*******************/
+ 
+-Display		*display;
++extern Display	*display;
+ 
+   /***********************/
+  /* Function Prototypes */
+--- a/wmwork/src/wmwork.c
++++ b/wmwork/src/wmwork.c
+@@ -1,3 +1,4 @@
++#define _GNU_SOURCE
+ /* $Id: wmwork.c,v 1.67 2005/12/02 07:36:59 godisch Exp $
+  * vim: set noet ts=4:
+  *
+@@ -9,6 +10,7 @@
+ #include <dirent.h>
+ #include <errno.h>
+ #include <fcntl.h>
++#include <poll.h>
+ #include <signal.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -80,6 +82,19 @@
+ 	}
+ }
+ 
++/* Until the user does something or, with the clock running, the colons blink.
++ * The signals are blocked except in here, so that none is missed. */
++static void wait_for_event(int running, const sigset_t *unblocked)
++{
++	struct pollfd fds = {ConnectionNumber(display), POLLIN, 0};
++	struct timeval tv;
++	struct timespec left = {0, 0};
++
++	gettimeofday(&tv, NULL);
++	left.tv_nsec = (500000 - tv.tv_usec % 500000) * 1000L;
++	ppoll(&fds, 1, running ? &left : NULL, unblocked);
++}
++
+ int main(int argc, char *argv[])
+ {
+ 	int n,
+@@ -96,6 +111,7 @@
+ 	static int signals[] =
+ 		{SIGALRM, SIGHUP, SIGINT, SIGPIPE, SIGTERM, SIGUSR1, SIGUSR2, 0};
+ 	XEvent Event;
++	sigset_t blocked, unblocked;
+ 
+ 	assert(sizeof(char) == 1);
+ 
+@@ -132,6 +148,8 @@
+ 			fprintf(stderr, "%s: %s\n", PACKAGE_NAME, strerror(errno));
+ 		}
+ 	}
++	sigfillset(&blocked);
++	sigprocmask(SIG_BLOCK, &blocked, &unblocked);
+ 
+ 	make_lock(force);
+ 	atexit(at_exit);
+@@ -224,9 +242,9 @@
+ 				break;
+ 			}
+ 		}
+-		usleep(50000L);
+ 		if (do_exit)
+ 			exit(0);
++		wait_for_event(running, &unblocked);
+ 	}
+ }
+ 
+@@ -578,8 +596,14 @@
+ 		*p = NULL;
+ 	FILE
+ 		*F = NULL;
++	char
++		newname[path_len + sizeof(".new")];
++	int
++		failed;
+ 
+-	if ((F = fopen(logname, "w")) == NULL) {
++	/* A full disk or a crash leaves the previous log in place */
++	snprintf(newname, sizeof(newname), "%s.new", logname);
++	if ((F = fopen(newname, "w")) == NULL) {
+ 		fprintf(stderr, "%s: cannot open '%s' for writing\n", PACKAGE_NAME, logname);
+ 		fprintf(stderr, "%s: %s\n", PACKAGE_NAME, strerror(errno));
+ 		F = stderr;
+@@ -598,7 +622,13 @@
+ 
+ 	if (F == stderr)
+ 		return 0;
+-	fclose(F);
++	failed = ferror(F);
++	if (fclose(F) || failed || rename(newname, logname) < 0) {
++		fprintf(stderr, "%s: cannot write '%s'\n", PACKAGE_NAME, logname);
++		fprintf(stderr, "%s: %s\n", PACKAGE_NAME, strerror(errno));
++		unlink(newname);
++		return 0;
++	}
+ 	return 1;
+ }
+ 
+@@ -656,8 +686,10 @@
+ 				i = fscanf(F, PID_T, &pid);
+ 				fclose(F);
+ 				snprintf(proc, sizeof(proc), "/proc/"PID_T"/exe", pid);
+-				if (i == 1 && ((i = readlink(proc, buffer, sizeof(buffer)-1)) >= 0 || errno == ENOENT)) {
+-					buffer[i] = 0;
++				/* EACCES: the pid is of another user's process now */
++				if (i == 1 && ((i = readlink(proc, buffer, sizeof(buffer)-1)) >= 0 || errno == ENOENT || errno == EACCES)) {
++					if (i >= 0)
++						buffer[i] = 0;
+ 					if (i < 0 || ((c = rindex(buffer, '/')) != NULL && strcmp(c+1, "wmwork") != 0)) {
+ 						fprintf(stderr, "%s: found stale lock file (pid "PID_T")\n", PACKAGE_NAME, pid);
+ 						return make_lock(1);

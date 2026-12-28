@@ -1,0 +1,414 @@
+From d503c8eb7a1806712c8b596745aa53564b9580fe Mon Sep 17 00:00:00 2001
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Sun, 27 Dec 2026 19:55:13 -0300
+Subject: [PATCH] window: Modal dialogs block the window they belong to
+
+A window waiting for a modal dialog took the focus and swallowed every
+click, and nothing told where the dialog was. The dialog now takes the
+focus in its place, a click on the blocked window raises it, and Alt+Tab
+lists the dialog only.
+
+Transients open centered on their owner, on its workspace when modal,
+even if the toolkit filled in a position.
+---
+ src/actions.c     |  39 +++++++++++++++++-
+ src/actions.h     |   1 +
+ src/client.c      |   6 +++
+ src/cycling.c     |   4 ++
+ src/event.c       |  13 ++++++
+ src/switchpanel.c |   7 ++++
+ src/window.c      | 101 +++++++++++++++++++++++++++++++---------------
+ src/window.h      |   3 ++
+ src/wmspec.c      |  11 ++++-
+ 9 files changed, 150 insertions(+), 35 deletions(-)
+
+diff --git a/src/actions.c b/src/actions.c
+index e62abee4..86f7b9eb 100644
+--- a/src/actions.c
++++ b/src/actions.c
+@@ -112,7 +112,8 @@ static inline void shade_animate(WWindow *wwin, Bool what)
+  *	Changes the window focus to the one passed as argument.
+  * If the window to focus is not already focused, it will be brought
+  * to the head of the list of windows. Previously focused window is
+- * unfocused.
++ * unfocused. A window blocked by a modal dialog gives the focus to
++ * the dialog.
+  *
+  * Side effects:
+  *	Window list may be reordered and the window focus is changed.
+@@ -137,6 +138,21 @@ void wSetFocusTo(WScreen *scr, WWindow *wwin)
+ 
+ 	old_focused = old_scr->focused_window;
+ 
++	if (wwin) {
++		WWindow *blocker = wWindowGetBlocker(wwin);
++		WWindow *owner = wwin->flags.modal ? wWindowFor(wwin->transient_for) : NULL;
++
++		if (blocker && blocker->flags.mapped) {
++			owner = wwin;
++			wwin = blocker;
++		}
++
++		/* let the dialog of a fullscreen window float on top of it */
++		if (owner && owner->flags.fullscreen
++		    && owner->frame->core->stacking->window_level > wwin->frame->core->stacking->window_level)
++			ChangeStackingLevel(owner->frame->core, wwin->frame->core->stacking->window_level);
++	}
++
+ 	w_global.timestamp.focus_change = timestamp;
+ 
+ 	if (old_focused)
+@@ -281,6 +297,8 @@ void wSetFocusToDirection(WScreen *scr, int direction)
+ 			continue;
+ 		if (!candidate->frame || candidate->frame->workspace != scr->current_workspace)
+ 			continue;
++		if (wWindowGetBlocker(candidate))
++			continue;
+ 
+ 		/* ignore fully covered windows if cannot raised them */
+ 		if (!wPreferences.circ_raise && wWindowIsFullyCovered(candidate))
+@@ -2365,6 +2383,8 @@ void wSelectWindow(WWindow *wwin, Bool flag)
+ 
+ void wMakeWindowVisible(WWindow *wwin)
+ {
++	Window client_win = wwin->client_win;
++
+ 	if (wwin->frame->workspace != wwin->screen_ptr->current_workspace)
+ 		wWorkspaceChange(wwin->screen_ptr, wwin->frame->workspace);
+ 
+@@ -2388,6 +2408,23 @@ void wMakeWindowVisible(WWindow *wwin)
+ 			wSetFocusTo(wwin->screen_ptr, wwin);
+ 		wRaiseFrame(wwin->frame->core);
+ 	}
++
++	/* the window can disappear during the animation that restores it */
++	wwin = wWindowFor(client_win);
++	if (wwin)
++		wShowBlocker(wwin);
++}
++
++/* Bring up the modal dialog the window waits for, if it is not on the screen */
++Bool wShowBlocker(WWindow *wwin)
++{
++	WWindow *blocker = wWindowGetBlocker(wwin);
++
++	if (!blocker || blocker->flags.mapped)
++		return False;
++
++	wMakeWindowVisible(blocker);
++	return True;
+ }
+ 
+ void movePointerToWindowCenter(WWindow *wwin)
+diff --git a/src/actions.h b/src/actions.h
+index 8a69cac8..188eeb26 100644
+--- a/src/actions.h
++++ b/src/actions.h
+@@ -75,6 +75,7 @@ void wRefreshDesktop(WScreen *scr);
+ void wArrangeIcons(WScreen *scr, Bool arrangeAll);
+ 
+ void wMakeWindowVisible(WWindow *wwin);
++Bool wShowBlocker(WWindow *wwin);
+ 
+ void wFullscreenMonitorsWindow(WWindow *wwin, unsigned long top, unsigned long bottom,
+ 					unsigned long left, unsigned long right);
+diff --git a/src/client.c b/src/client.c
+index 1233e5b1..dd28f805 100644
+--- a/src/client.c
++++ b/src/client.c
+@@ -579,6 +579,12 @@ void wClientCheckProperty(WWindow * wwin, XPropertyEvent * event)
+ 					}
+ 				}
+ 				wwin->transient_for = new_owner;
++				if (wwin->frame) {
++					/* raising follows child_of recursively: no cycles */
++					if (owner && wWindowBelongsTo(owner, wwin))
++						owner = NULL;
++					wwin->frame->core->stacking->child_of = owner ? owner->frame->core : NULL;
++				}
+ 				if (new_owner == None) {
+ 					if (WFLAGP(wwin, no_miniaturizable)) {
+ 						wwin->client_flags.no_miniaturizable = 0;
+diff --git a/src/cycling.c b/src/cycling.c
+index 956d562e..828f1f64 100644
+--- a/src/cycling.c
++++ b/src/cycling.c
+@@ -246,6 +246,10 @@ void StartWindozeCycle(WWindow *wwin, XEvent *event, Bool next, Bool class_only)
+ 		wSwitchPanelDestroy(swpanel);
+ 
+ 	if (newFocused && !esc_cancel) {
++		WWindow *owner = newFocused->flags.modal ? wWindowFor(newFocused->transient_for) : NULL;
++
++		if (owner)
++			wRaiseFrame(owner->frame->core);
+ 		wRaiseFrame(newFocused->frame->core);
+ 		CommitStacking(scr);
+ 		if (!newFocused->flags.mapped)
+diff --git a/src/event.c b/src/event.c
+index 70253186..6c089631 100644
+--- a/src/event.c
++++ b/src/event.c
+@@ -900,8 +900,21 @@ static void handleButtonPress(XEvent * event)
+ 	}
+ 
+ 	if (desc->parent_type == WCLASS_WINDOW) {
++		WWindow *wwin = desc->parent;
++
+ 		XSync(dpy, 0);
+ 
++		/* a blocked window would ignore the click: it calls the dialog instead */
++		if (event->xbutton.window == wwin->client_win && !(event->xbutton.state & MOD_MASK)
++		    && (event->xbutton.button < Button4 || event->xbutton.button > Button7)
++		    && wWindowGetBlocker(wwin)) {
++			XAllowEvents(dpy, AsyncPointer, CurrentTime);
++			XSync(dpy, 0);
++			CloseWindowMenu(scr);
++			wMakeWindowVisible(wwin);
++			return;
++		}
++
+ 		if (event->xbutton.state & ( MOD_MASK | ControlMask )) {
+ 			XAllowEvents(dpy, AsyncPointer, CurrentTime);
+ 		} else {
+diff --git a/src/switchpanel.c b/src/switchpanel.c
+index 223d38c2..64b9724b 100644
+--- a/src/switchpanel.c
++++ b/src/switchpanel.c
+@@ -378,6 +378,13 @@ static WMArray *makeWindowListArray(WScreen *scr, int include_unmapped, Bool cla
+ 	WWindow *wwin = scr->focused_window;
+ 
+ 	while (wwin) {
++		WWindow *blocker = wWindowGetBlocker(wwin);
++
++		/* the dialog stands for the window it blocks */
++		if (blocker && canReceiveFocus(blocker) > 0 && !WFLAGP(blocker, skip_switchpanel)) {
++			wwin = wwin->prev;
++			continue;
++		}
+ 		if ((canReceiveFocus(wwin) != 0) &&
+ 		    (wwin->flags.mapped || wwin->flags.shaded || include_unmapped)) {
+ 			if (class_only)
+diff --git a/src/window.c b/src/window.c
+index bea2f02c..4458dc7d 100644
+--- a/src/window.c
++++ b/src/window.c
+@@ -679,6 +679,30 @@ static int matchIdentifier(const void *item, const void *cdata)
+ 	return (strcmp(((WFakeGroupLeader *) item)->identifier, (char *)cdata) == 0);
+ }
+ 
++/* Center a transient on its owner, inside the area of the head that is free */
++static void placeTransient(WWindow *owner, int *x, int *y, int width, int height)
++{
++	WScreen *scr = owner->screen_ptr;
++	WMRect rect;
++	WArea area;
++
++	*x = owner->frame_x + (owner->client.width - width) / 2;
++	*y = owner->frame_y + (owner->client.height - height) / 2;
++
++	rect.pos.x = owner->frame_x;
++	rect.pos.y = owner->frame_y;
++	rect.size.width = owner->frame->core->width;
++	rect.size.height = owner->frame->core->height;
++	area = wGetUsableAreaForHead(scr, wGetHeadForRect(scr, rect), NULL, True);
++
++	/* the frame of the transient does not exist yet: the owner's has the same decoration */
++	width += owner->frame->core->width - owner->client.width;
++	height += owner->frame->core->height - owner->client.height;
++
++	*x = WMAX(area.x1, WMIN(*x, area.x2 - width));
++	*y = WMAX(area.y1, WMIN(*y, area.y2 - height));
++}
++
+ /*
+  *----------------------------------------------------------------
+  * wManageWindow--
+@@ -1084,7 +1108,7 @@ WWindow *wManageWindow(WScreen *scr, Window window)
+ 		if (w >= 0 && w < scr->workspace_count && !(IS_OMNIPRESENT(wwin))) {
+ 			workspace = w;
+ 		} else {
+-			if (wPreferences.open_transients_with_parent && transientOwner)
++			if (transientOwner && (wPreferences.open_transients_with_parent || wwin->flags.modal))
+ 				workspace = transientOwner->frame->workspace;
+ 			else
+ 				workspace = scr->current_workspace;
+@@ -1104,6 +1128,8 @@ WWindow *wManageWindow(WScreen *scr, Window window)
+ 	 * to start iconic.  If geometry was saved, restore it. */
+ 	{
+ 		Bool dontBring = False;
++		/* The toolkits fill in PPosition with a position nobody asked for */
++		long given_position = USPosition | (transientOwner && wwin->flags.modal ? 0 : PPosition);
+ 
+ 		if (win_state && win_state->state->w > 0) {
+ 			WMRect rect;
+@@ -1128,40 +1154,14 @@ WWindow *wManageWindow(WScreen *scr, Window window)
+ 
+ 				wScreenBringInside(scr, &x, &y, width, height);
+ 			}
+-		} else if ((wwin->transient_for == None || wPreferences.window_placement != WPM_MANUAL)
++		} else if ((wwin->transient_for == None || transientOwner
++			    || wPreferences.window_placement != WPM_MANUAL)
+ 			   && !scr->flags.startup
+ 			   && !wwin->flags.miniaturized
+-			   && !wwin->flags.maximized && !(wwin->normal_hints->flags & (USPosition | PPosition))) {
+-
+-			if (transientOwner && transientOwner->flags.mapped) {
+-				int offs = WMAX(20, 2 * transientOwner->frame->top_width);
+-				WMRect rect;
+-				int head;
+-
+-				x = transientOwner->frame_x +
+-					abs(((int)transientOwner->frame->core->width - (int)width) / 2) + offs;
+-				y = transientOwner->frame_y +
+-					abs(((int)transientOwner->frame->core->height - (int)height) / 3) + offs;
+-
+-				/* limit transient windows to be inside their parent's head */
+-				rect.pos.x = transientOwner->frame_x;
+-				rect.pos.y = transientOwner->frame_y;
+-				rect.size.width = transientOwner->frame->core->width;
+-				rect.size.height = transientOwner->frame->core->height;
+-
+-				head = wGetHeadForRect(scr, rect);
+-				rect = wGetRectForHead(scr, head);
+-
+-				if (x < rect.pos.x)
+-					x = rect.pos.x;
+-				else if (x + width > rect.pos.x + rect.size.width)
+-					x = rect.pos.x + rect.size.width - width;
+-
+-				if (y < rect.pos.y)
+-					y = rect.pos.y;
+-				else if (y + height > rect.pos.y + rect.size.height)
+-					y = rect.pos.y + rect.size.height - height;
++			   && !wwin->flags.maximized && !(wwin->normal_hints->flags & given_position)) {
+ 
++			if (transientOwner && !transientOwner->flags.miniaturized) {
++				placeTransient(transientOwner, &x, &y, width, height);
+ 			} else {
+ 				PlaceWindow(wwin, &x, &y, width, height);
+ 			}
+@@ -1830,6 +1830,37 @@ void wWindowUnmap(WWindow *wwin)
+ 	XUnmapWindow(dpy, wwin->frame->core->window);
+ }
+ 
++/* Whether the window is a transient of the owner, or of one of its transients */
++Bool wWindowBelongsTo(WWindow *wwin, WWindow *owner)
++{
++	int remaining = owner->screen_ptr->window_count;	/* WM_TRANSIENT_FOR can form a cycle */
++
++	while (wwin && wwin->transient_for != owner->client_win && remaining-- > 0)
++		wwin = wWindowFor(wwin->transient_for);
++
++	return wwin && wwin->transient_for == owner->client_win;
++}
++
++/* The modal dialog that has to be answered before the window can be used, or NULL */
++WWindow *wWindowGetBlocker(WWindow *wwin)
++{
++	WWindow *blocker = NULL;
++	WWindow *tmp = wwin->screen_ptr->focused_window;
++
++	while (tmp) {
++		/* windows that belong to each other do not block one another */
++		if (tmp->flags.modal && !WFLAGP(tmp, no_focusable)
++		    && wWindowBelongsTo(tmp, wwin) && !wWindowBelongsTo(wwin, tmp)) {
++			blocker = wwin = tmp;
++			tmp = wwin->screen_ptr->focused_window;
++		} else {
++			tmp = tmp->prev;
++		}
++	}
++
++	return blocker;
++}
++
+ void wWindowSingleFocus(WWindow *wwin)
+ {
+ 	WScreen *scr;
+@@ -3154,6 +3185,9 @@ static void resizebarMouseDown(WCoreWindow *sender, void *data, XEvent *event)
+ 	if (event->xbutton.button == Button1)
+ 		wRaiseFrame(wwin->frame->core);
+ 
++	if (wShowBlocker(wwin))
++		return;
++
+ 	if (event->xbutton.window != wwin->frame->resizebar->window) {
+ 		if (XGrabPointer(dpy, wwin->frame->resizebar->window, True,
+ 				 ButtonMotionMask | ButtonReleaseMask | ButtonPressMask,
+@@ -3337,6 +3371,9 @@ static void titlebarMouseDown(WCoreWindow *sender, void *data, XEvent *event)
+ 			wSelectWindow(wwin, !wwin->flags.selected);
+ 			return;
+ 		}
++		if (wShowBlocker(wwin))
++			return;
++
+ 		if (event->xbutton.window != wwin->frame->titlebar->window
+ 		    && XGrabPointer(dpy, wwin->frame->titlebar->window, False,
+ 				    ButtonMotionMask | ButtonReleaseMask | ButtonPressMask,
+diff --git a/src/window.h b/src/window.h
+index cf0294b9..31bb971d 100644
+--- a/src/window.h
++++ b/src/window.h
+@@ -290,6 +290,7 @@ typedef struct WWindow {
+ 		unsigned int menu_open_for_me:1;/* window commands menu */
+ 		unsigned int obscured:1;	/* window is obscured */
+ 
++		unsigned int modal:1;		/* blocks the window it is transient for */
+ 		unsigned int net_skip_pager:1;
+ 		unsigned int net_handle_icon:1;
+ 		unsigned int net_show_desktop:1;
+@@ -354,6 +355,8 @@ WWindow *wManageWindow(WScreen *scr, Window window);
+ 
+ void wUnmanageWindow(WWindow *wwin, Bool restore, Bool destroyed);
+ 
++WWindow *wWindowGetBlocker(WWindow *wwin);
++Bool wWindowBelongsTo(WWindow *wwin, WWindow *owner);
+ void wWindowSingleFocus(WWindow *wwin);
+ void wWindowFocusPrev(WWindow *wwin, Bool inSameWorkspace);
+ void wWindowFocusNext(WWindow *wwin, Bool inSameWorkspace);
+diff --git a/src/wmspec.c b/src/wmspec.c
+index da6353ef..fbbe0646 100644
+--- a/src/wmspec.c
++++ b/src/wmspec.c
+@@ -97,7 +97,7 @@ static Atom net_wm_window_type_combo;
+ static Atom net_wm_window_type_dnd;
+ static Atom net_wm_window_type_normal;
+ static Atom net_wm_state;
+-static Atom net_wm_state_modal;	/* XXX: what is this?!? */
++static Atom net_wm_state_modal;
+ static Atom net_wm_state_sticky;
+ static Atom net_wm_state_maximized_vert;
+ static Atom net_wm_state_maximized_horz;
+@@ -286,7 +286,7 @@ static void setSupportedHints(WScreen *scr)
+ 	atom[i++] = net_wm_window_type_normal;
+ 
+ 	atom[i++] = net_wm_state;
+-	/*    atom[i++] = net_wm_state_modal; *//* XXX: not sure where/when to use it. */
++	atom[i++] = net_wm_state_modal;
+ 	atom[i++] = net_wm_state_sticky;
+ 	atom[i++] = net_wm_state_shaded;
+ 	atom[i++] = net_wm_state_maximized_horz;
+@@ -1063,6 +1063,8 @@ static void updateStateHint(WWindow *wwin, Bool changedWorkspace, Bool del)
+ 		if (changedWorkspace || (wPreferences.sticky_icons && !IS_OMNIPRESENT(wwin)))
+ 			updateWorkspaceHint(wwin, False, False);
+ 
++		if (wwin->flags.modal)
++			state[i++] = net_wm_state_modal;
+ 		if (IS_OMNIPRESENT(wwin))
+ 			state[i++] = net_wm_state_sticky;
+ 		if (wwin->flags.shaded)
+@@ -1244,6 +1246,11 @@ static void doStateAtom(WWindow *wwin, Atom state, int set, Bool init)
+ 			else
+ 				wUnshadeWindow(wwin);
+ 		}
++	} else if (state == net_wm_state_modal) {
++		if (set == _NET_WM_STATE_TOGGLE)
++			set = !wwin->flags.modal;
++
++		wwin->flags.modal = set;
+ 	} else if (state == net_wm_state_skip_taskbar) {
+ 		if (set == _NET_WM_STATE_TOGGLE)
+ 			set = !wwin->client_flags.skip_window_list;
+-- 
+2.56.1
+

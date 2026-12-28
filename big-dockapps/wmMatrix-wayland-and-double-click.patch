@@ -1,0 +1,62 @@
+wmMatrix: draw on Wayland, and run only the command that was asked for
+
+It draws only in the icon window, which Window Maker maps and wlmaker does
+not: the tile stayed black. And without -c and -cr a double click ran
+xscreensaver-demo and xscreensaver-command, which Big WindowMaker does not
+have.
+
+--- a/wmMatrix/wmMatrix.1
++++ b/wmMatrix/wmMatrix.1
+@@ -32,7 +32,7 @@
+ Use large characters for the display.
+ 
+ .PP
+-Double clicking on the wmMatrix window will run xscreensaver if it's installed.
++Double clicking on the wmMatrix window runs the command given with -c.
+ 
+ .SH BUGS
+ Who knows? (Let me know if you find any).
+--- a/wmMatrix/wmMatrix.c
++++ b/wmMatrix/wmMatrix.c
+@@ -91,10 +91,6 @@
+ 	 *  Parse any command line arguments.
+ 	 */
+ 	ParseCMDLine(argc, argv);
+-	if (DoubleClickCmd == NULL)
+-		DoubleClickCmd = strdup("xscreensaver-demo");
+-	if (RDoubleClickCmd == NULL)
+-		RDoubleClickCmd = strdup("xscreensaver-command -activate");
+ 	initXwindow(argc, argv);
+ 	openXwindow(argc, argv, wmMatrix_master, wmMatrix_mask_bits, wmMatrix_mask_width, wmMatrix_mask_height);
+ 	state = init_matrix(display, iconwin);
+@@ -238,7 +234,8 @@
+ 	if (GotDoubleClick1) {
+ 		GotFirstClick1 = 0;
+ 		GotDoubleClick1 = 0;
+-		system(DoubleClickCmd);
++		if (DoubleClickCmd != NULL)
++			system(DoubleClickCmd);
+ 	}
+ 
+ 	/*
+@@ -255,7 +252,8 @@
+ 	if (GotDoubleClick3) {
+ 		GotFirstClick3 = 0;
+ 		GotDoubleClick3 = 0;
+-		system(RDoubleClickCmd);
++		if (RDoubleClickCmd != NULL)
++			system(RDoubleClickCmd);
+ 	}
+ 	return;
+ }
+--- a/wmMatrix/xutils.c
++++ b/wmMatrix/xutils.c
+@@ -272,6 +272,8 @@
+ 	XSetWMHints(display, win, &mywmhints);
+ 
+ 	XSetCommand(display, win, argv, argc);
++	/* wlmaker shows the main window: the drawing is in this child of it. */
++	XMapWindow(display, iconwin);
+ 	XMapWindow(display, win);
+ 
+ }
