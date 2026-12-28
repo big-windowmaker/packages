@@ -19,7 +19,7 @@ pkgname=windowmaker
 epoch=1
 _commit=558e67f30331eb03955d7bf3bf4a55c8520c64b6
 pkgver=0.96.0.r130.g558e67f
-pkgrel=34
+pkgrel=35
 pkgdesc='X11 window manager with a NeXTSTEP look and feel (upstream master snapshot)'
 arch=(x86_64)
 url='https://www.windowmaker.org/'
@@ -106,6 +106,7 @@ source=(
   0041-window-stay-clear-of-the-panels-that-reserve-room.patch
   0042-dock-let-a-program-dock-move-and-undock-dockapps.patch
   0043-window-Modal-dialogs-block-the-window-they-belong-to.patch
+  0044-screen-NoWindowOverDock-reserves-the-Dock-and-the-Cl.patch
 )
 sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             '08c066aabb93d30db14e8cb3a27e8e858393a67e6e8c7e9318b810251e3bd337'
@@ -150,7 +151,8 @@ sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             '4dc49c54e6144fc70189e17b7d1aad82fa8411b7f8469d5f047ac0e8e465eb92'
             '92d5505f875d464882e551efd700c8c8082346cd4d92b463cdb7abd5801a27cc'
             '3cc5c24c7c5afccf03d785bd00a0a36ca9d7cff6bb2eb038708aeb953cc642a4'
-            'e46097c51a0cac74d2453ab11bb9cb59d81c21dac52ce364cf758103661becf7')
+            'e46097c51a0cac74d2453ab11bb9cb59d81c21dac52ce364cf758103661becf7'
+            '66385924734f24cf65d39243218c9fdc3eba393b328323f411d6415a3347db56')
 
 prepare() {
   cd wmaker
@@ -378,6 +380,12 @@ prepare() {
   # só por ele. Antes o clique caía numa janela que não respondia. Enviar ao
   # upstream.
   patch -Np1 -i "${srcdir}/0043-window-Modal-dialogs-block-the-window-they-belong-to.patch"
+
+  # 0044: NoWindowOverDock reserva a coluna do Dock e a do Clip encostado na
+  # lateral em toda área útil, também na _NET_WORKAREA. Antes só valia para
+  # maximizar e posicionar, e numa tela pequena o programa calculava a largura
+  # inteira e punha botões embaixo do Dock. Enviar ao upstream.
+  patch -Np1 -i "${srcdir}/0044-screen-NoWindowOverDock-reserves-the-Dock-and-the-Cl.patch"
 
   # O master não define mais X-GDM-SessionRegisters no wmaker.desktop, então o
   # sed que o Arch faz na 0.96.0 não é necessário aqui.
