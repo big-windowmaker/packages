@@ -307,13 +307,13 @@ index bea2f02c..4458dc7d 100644
 +{
 +	WWindow *blocker = NULL;
 +	WWindow *tmp = wwin->screen_ptr->focused_window;
-+	int remaining = wwin->screen_ptr->window_count;	/* as in wWindowBelongsTo() */
 +
-+	while (tmp && remaining > 0) {
-+		if (tmp != wwin && tmp->flags.modal && !WFLAGP(tmp, no_focusable) && wWindowBelongsTo(tmp, wwin)) {
++	while (tmp) {
++		/* windows that belong to each other do not block one another */
++		if (tmp->flags.modal && !WFLAGP(tmp, no_focusable)
++		    && wWindowBelongsTo(tmp, wwin) && !wWindowBelongsTo(wwin, tmp)) {
 +			blocker = wwin = tmp;
 +			tmp = wwin->screen_ptr->focused_window;
-+			remaining--;
 +		} else {
 +			tmp = tmp->prev;
 +		}

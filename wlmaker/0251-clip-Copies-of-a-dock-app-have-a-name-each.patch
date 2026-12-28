@@ -1,4 +1,4 @@
-From 47484cd8b8070f949aed09f82dea399f34a1c7d6 Mon Sep 17 00:00:00 2001
+From b0b8d8dddc9e4a4b5b96138ebd1c919627d7d1ff Mon Sep 17 00:00:00 2001
 From: Rafael Ruscher <rruscher@gmail.com>
 Date: Sun, 27 Dec 2026 23:16:07 -0300
 Subject: [PATCH] clip: Copies of a dock-app have a name each
@@ -9,11 +9,11 @@ apart, and at the next login both were put in the same place.
 The second is "name:2", the third "name:3" and so on. One that starts takes
 the name a program asked a slot for, or else one that was there before.
 ---
- .../wlmaker-dock-control-unstable-v1.xml      |  6 +-
- src/clip.c                                    | 98 ++++++++++++++++++-
- src/dock_control.c                            | 11 ++-
- src/dock_control.h                            | 13 +++
- 4 files changed, 123 insertions(+), 5 deletions(-)
+ .../wlmaker-dock-control-unstable-v1.xml      |   6 +-
+ src/clip.c                                    | 100 +++++++++++++++++-
+ src/dock_control.c                            |  11 +-
+ src/dock_control.h                            |  13 +++
+ 4 files changed, 125 insertions(+), 5 deletions(-)
 
 diff --git a/protocols/wlmaker-dock-control-unstable-v1.xml b/protocols/wlmaker-dock-control-unstable-v1.xml
 index bbe40bb0..115ccc27 100644
@@ -40,20 +40,20 @@ index bbe40bb0..115ccc27 100644
  
      <enum name="place">
 diff --git a/src/clip.c b/src/clip.c
-index 8b997ef4..6d795da5 100644
+index 8b997ef4..743ccd3a 100644
 --- a/src/clip.c
 +++ b/src/clip.c
 @@ -62,6 +62,9 @@
  
  /* == Declarations ========================================================= */
  
-+/** Most copies of a dock-app told apart by name: More than a Dock holds. */
++/** Copies of a dock-app looked for by name: More than a Dock holds. */
 +#define _WLMAKER_CLIP_MAX_COPIES 32
 +
  /**
   * A lane of the Clip's grid beyond its column: A dock along the edge, at a
   * distance from it, holding the dock-apps of that lane and empty tiles
-@@ -1010,14 +1013,88 @@ static bool _wlmaker_clip_name_after(
+@@ -1010,14 +1013,90 @@ static bool _wlmaker_clip_name_after(
  }
  
  /* ------------------------------------------------------------------------- */
@@ -104,7 +104,9 @@ index 8b997ef4..6d795da5 100644
 +    wlmaker_server_t *server_ptr, const char *name_ptr)
 +{
 +    char *free_ptr = NULL, *kept_ptr = NULL;
-+    for (int i = 1; i <= _WLMAKER_CLIP_MAX_COPIES; ++i) {
++    for (int i = 1;
++         i <= _WLMAKER_CLIP_MAX_COPIES || (NULL == free_ptr && NULL == kept_ptr);
++         ++i) {
 +        char *n_ptr = 1 == i ? logged_strdup(name_ptr) :
 +            bs_strdupf("%s:%d", name_ptr, i);
 +        if (NULL == n_ptr) break;
@@ -145,7 +147,7 @@ index 8b997ef4..6d795da5 100644
      // Started (again) by the user: No longer removed.
      if (NULL != name_ptr &&
          wlmaker_dockapps_is_removed(clip_ptr->dockapps_fname_ptr, name_ptr)) {
-@@ -1070,6 +1147,21 @@ bool wlmaker_clip_add_dockapp(
+@@ -1070,6 +1149,21 @@ bool wlmaker_clip_add_dockapp(
      return wlmaker_dockapps_add(clip_ptr->dockapps_ptr, tile_ptr, name_ptr);
  }
  
@@ -227,3 +229,6 @@ index 11cd1bfc..e9290d5a 100644
  #ifdef __cplusplus
  }  // extern "C"
  #endif  // __cplusplus
+-- 
+2.56.1
+

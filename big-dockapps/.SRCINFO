@@ -1,7 +1,7 @@
 pkgbase = big-dockapps
 	pkgdesc = Curated Window Maker dockapps for Big WindowMaker
 	pkgver = 20260412
-	pkgrel = 18
+	pkgrel = 19
 	url = https://www.dockapps.net/
 	arch = x86_64
 	license = GPL-2.0-or-later
@@ -110,7 +110,7 @@ pkgbase = big-dockapps
 	sha256sums = 1f66d3cbd0c6b6675deb57492d04935ccb6318652f0d2c570116d3b12dec5bdc
 	sha256sums = 246e44457c9f3f27575a2e67155fa6e737bd0ae6618f13c550c873f71eb5915e
 	sha256sums = d0928b994117bb3d949053fc86c0b807d459460ca2c3054f0b7f33fbe8e21596
-	sha256sums = 9b63c4c9e8f69ac3ac926a59593724546493b8f7b41f597461ea4de8cbe598e5
+	sha256sums = 609a507f1ba94e6d5cd8f252f796c77d09734d22a7d7dbff51c3a88b62e0a1a7
 	sha256sums = b5adc645e9066efb16c35c7618c78f9889b1e0c6354354784675c0d5ced19ed5
 	sha256sums = 81e7ce39d9cdab4732c48974c42712bfdb731ba019b76c8a9eb37560d3ba12c5
 	sha256sums = f737903ffb1b09beaca013902ea9858dbdd8aa2971d44c09e788a487768d24fb

@@ -19,7 +19,7 @@ pkgname=windowmaker
 epoch=1
 _commit=558e67f30331eb03955d7bf3bf4a55c8520c64b6
 pkgver=0.96.0.r130.g558e67f
-pkgrel=33
+pkgrel=34
 pkgdesc='X11 window manager with a NeXTSTEP look and feel (upstream master snapshot)'
 arch=(x86_64)
 url='https://www.windowmaker.org/'
@@ -150,7 +150,7 @@ sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             '4dc49c54e6144fc70189e17b7d1aad82fa8411b7f8469d5f047ac0e8e465eb92'
             '92d5505f875d464882e551efd700c8c8082346cd4d92b463cdb7abd5801a27cc'
             '3cc5c24c7c5afccf03d785bd00a0a36ca9d7cff6bb2eb038708aeb953cc642a4'
-            'c0a7600a583fefabdf9b4b158eab855dac2a2d661521bbe38a18e062d6332e6b')
+            'e46097c51a0cac74d2453ab11bb9cb59d81c21dac52ce364cf758103661becf7')
 
 prepare() {
   cd wmaker

@@ -34,11 +34,11 @@ not the last one found.
 +{
 +	FILE *f = fopen("/proc/net/route", "r");
 +	char buf[256], name[16];
-+	unsigned int dest;
++	unsigned int dest, mask;
 +
 +	if(f == NULL) return;
 +	while(fgets(buf, sizeof(buf), f)) {
-+		if(sscanf(buf, "%15s %x", name, &dest) == 2 && dest == 0) {
++		if(sscanf(buf, "%15s %x %*x %*x %*d %*d %*d %x", name, &dest, &mask) == 3 && dest == 0 && mask == 0) {
 +			strcpy(startif, name);
 +			break;
 +		}
