@@ -584,6 +584,9 @@
 #         também vai para cima da janela dele e a bloqueia
 #   0250  Um jogo sem borda que já abre do tamanho da tela não encolhe para
 #         dar lugar ao Dock
+#   0251  Cada cópia de um dockapp tem um nome ("wmcube:2"): a Central de
+#         DockApps põe o mesmo mais de uma vez, e no login cada uma volta ao
+#         seu lugar (zwlmaker_dock_control_v1 versão 2)
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
@@ -593,7 +596,7 @@
 #         wlmaker
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=36
+pkgrel=37
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -873,6 +876,7 @@ _patches=(
   0248-xwl_surface-Give-managed-transients-a-window-of-thei.patch
   0249-toolkit-A-mapped-dialog-can-still-say-whose-it-is.patch
   0250-toolkit-A-game-that-opens-at-the-size-of-the-output-.patch
+  0251-clip-Copies-of-a-dock-app-have-a-name-each.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -1127,6 +1131,7 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             '79109ca97dca91d04eeeb1bfaf301c6e49dbf2786d352ed49371799082f9b91b'
             '51dcb0d1dae54cb0f5a683e677558001960f1c2a00e9e665d79c2c38df1ea071'
             '0f2e7b444c44c02afdaddd984a5e7289e135238064d67bb1e09092e0d6e99365'
+            '799275c97724b24836ff296e67850b9a41d01c39d6d7e0fae4a91d66728cb357'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5'
