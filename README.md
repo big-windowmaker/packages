@@ -457,7 +457,9 @@ Com `.ci-localdeps`, compile e instale antes o pacote listado. Para o
   o 0038, do papel de parede no primeiro login, o 0039, das teclas que
   executam comandos, o 0040, dos avisos do compilador, o 0041, das
   janelas atrás dos painéis, o 0042, da Central de DockApps, o 0043, dos
-  diálogos modais, e o 0044, da coluna do Dock e do Clip na área útil)
+  diálogos modais, o 0044, da coluna do Dock e do Clip na área útil, o 0045,
+  dos atalhos no menu raiz, o 0046, da lupa no Wayland, e o 0047, dos avisos
+  no seletor de cores)
   vão do `setstyle` que mantém os caminhos absolutos das texturas (0001) ao
   Dock por monitor, aos dockapps acoplados, ao `IgnoreDecorationChanges`
   (0020-0021), aos catálogos de todos os domínios em pt_BR (0024-0027) e ao
