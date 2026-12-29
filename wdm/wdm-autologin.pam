@@ -1,0 +1,16 @@
+#%PAM-1.0
+# wdm-autologin: login automático do sistema instalado (wdmAutoLoginFile no
+# wdm-config). Não pede senha: o wdm só usa este serviço para a conta que o
+# root gravou em /etc/wdm/autologin, uma vez por boot, na tela local. As
+# regras de conta e de sessão são as do login com senha.
+auth        requisite   pam_faillock.so preauth
+auth        required    pam_shells.so
+auth        requisite   pam_nologin.so
+auth        requisite   pam_succeed_if.so uid >= 1000 quiet_success
+auth        required    pam_permit.so
+account     include     system-local-login
+password    include     system-local-login
+session     include     system-local-login
+# Sem a senha, o chaveiro sobe bloqueado e pede a senha dele no primeiro uso.
+-session    optional    pam_gnome_keyring.so auto_start
+-session    optional    pam_kwallet5.so auto_start

@@ -1,7 +1,8 @@
 /*
  * Testes da libwdm do wdm (lista de sessões de src/libwdm/sessions.c,
  * estado do pam_faillock de src/libwdm/faillock.c, lista de usuários de
- * src/libwdm/users.c e WDMUnsetEnv), rodados no check() do PKGBUILD:
+ * src/libwdm/users.c, arquivo do login automático e WDMUnsetEnv), rodados no
+ * check() do PKGBUILD:
  *   cc -Iinclude $(pkg-config --cflags WINGs) test-sessions.c bin/libwdm.a \
  *      $(pkg-config --libs WINGs) -o test-sessions
  *   ./test-sessions <diretório temporário vazio>
@@ -18,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static int failures;
 
@@ -298,6 +300,7 @@ int main(int argc, char **argv)
 		    "maria:x:1000:1000:Maria da Silva,Sala 1,,:/home/maria:/bin/bash\n"
 		    "joao:x:1001:1001::/home/joao:/usr/bin/zsh\n"
 		    "travado:x:1002:1002:Travado:/home/t:/bin/bash\n"
+		    "semsenha:x:1011:1011:Sem senha:/home/ss:/bin/bash\n"
 		    "expirado:x:1003:1003:Expirado:/home/e:/bin/bash\n"
 		    "peixe:x:1004:1004:Fish:/home/p:/usr/bin/fish\n"
 		    "semlogin:x:1005:1005:Sem login:/home/s:/sbin/nologin\n"
@@ -311,6 +314,7 @@ int main(int argc, char **argv)
 		    "maria:$6$abc:19000:0:99999:7:::\n"
 		    "joao:$6$abc:19000:0:99999:7:::\n"
 		    "travado:!$6$abc:19000:0:99999:7:::\n"
+		    "semsenha:*:19000:0:99999:7:::\n"
 		    "expirado:$6$abc:19000:0:99999:7::1:\n"
 		    "ana:$6$abc:19000:0:99999:7:::\n"
 		    "mesmo:$6$abc:19000:0:99999:7:::\n");
@@ -340,6 +344,7 @@ int main(int argc, char **argv)
 		}
 		CHECK(WDMFindUser(ul, "maria") == 2);
 		CHECK(WDMFindUser(ul, "travado") == -1);
+		CHECK(WDMFindUser(ul, "semsenha") == -1);
 		CHECK(WDMFindUser(ul, NULL) == -1);
 		WDMFreeUsers(ul);
 		ul = WDMReadUsers(&src, 4);	/* mais contas que o limite */
@@ -357,6 +362,52 @@ int main(int argc, char **argv)
 		free(last);
 		CHECK(!WDMSaveLastUser(state, "../root"));
 		CHECK(WDMLoadUserSession(state, ".last-user") == NULL);	/* não é usuário */
+	}
+
+	/* arquivo do login automático: um nome, num arquivo só do dono */
+	{
+		static const struct { const char *text; const char *user; } rows[] = {
+			{ "maria\n", "maria" },
+			{ "maria", "maria" },
+			{ "", NULL },
+			{ "\n", NULL },
+			{ "maria\nroot\n", NULL },
+			{ "maria joao\n", NULL },
+			{ "../root\n", NULL },
+			{ "-maria\n", NULL },
+		};
+		char path[1024], link[1024], big[300];
+		char *user;
+		size_t r;
+
+		snprintf(path, sizeof(path), "%s/autologin", argv[1]);
+		snprintf(link, sizeof(link), "%s/autologin-link", argv[1]);
+		for (r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+			put(argv[1], "autologin", rows[r].text);
+			chmod(path, 0644);
+			user = WDMReadAutoLoginUser(path, getuid());
+			CHECK(rows[r].user ? user && strcmp(user, rows[r].user) == 0 : !user);
+			free(user);
+		}
+		memset(big, 'a', sizeof(big) - 1);
+		big[sizeof(big) - 1] = '\0';
+		put(argv[1], "autologin", big);
+		CHECK(WDMReadAutoLoginUser(path, getuid()) == NULL);
+
+		put(argv[1], "autologin", "maria\n");
+		CHECK(WDMReadAutoLoginUser(path, getuid() + 1) == NULL);
+		chmod(path, 0664);
+		CHECK(WDMReadAutoLoginUser(path, getuid()) == NULL);
+		chmod(path, 0646);
+		CHECK(WDMReadAutoLoginUser(path, getuid()) == NULL);
+		chmod(path, 0644);
+		CHECK(symlink(path, link) == 0);
+		CHECK(WDMReadAutoLoginUser(link, getuid()) == NULL);
+		CHECK(WDMReadAutoLoginUser(argv[1], getuid()) == NULL);
+		unlink(path);
+		CHECK(WDMReadAutoLoginUser(path, getuid()) == NULL);
+		CHECK(mkfifo(path, 0644) == 0);
+		CHECK(WDMReadAutoLoginUser(path, getuid()) == NULL);
 	}
 
 	/* WDMUnsetEnv: variável ausente não pode apagar o ambiente */
