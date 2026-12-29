@@ -1,6 +1,6 @@
 # Patches do wlmaker e o upstream
 
-O pacote `wlmaker` aplica 246 patches (242 do wlmaker e 4 do `libbase`) sobre o
+O pacote `wlmaker` aplica 251 patches (247 do wlmaker e 4 do `libbase`) sobre o
 commit `5576886` do [phkaeser/wlmaker](https://github.com/phkaeser/wlmaker).
 Cada rebase custa uma rodada inteira, e uma mudança grande no upstream pode
 nos prender a uma versão velha. A meta do

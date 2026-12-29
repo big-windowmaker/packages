@@ -1,0 +1,66 @@
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Tue, 29 Dec 2026 02:35:00 -0300
+Subject: [PATCH] clip: A copy of a dock-app goes back to its cell
+
+A copy left where it was put is stored in Cells, not in the order. With
+the second copy removed, the third one took the free name on the next
+login, and the end of the Clip instead of its cell.
+---
+diff --git a/src/clip.c b/src/clip.c
+--- a/src/clip.c
++++ b/src/clip.c
+@@ -1042,7 +1042,7 @@
+ {
+     for (int id = 0; id < wlmaker_clip_columns(server_ptr); ++id) {
+         wlmaker_dockapps_t *d_ptr = wlmaker_clip_dockapps_id(server_ptr, id);
+-        if (NULL != d_ptr && wlmaker_dockapps_has_name(d_ptr, name_ptr)) {
++        if (NULL != d_ptr && wlmaker_dockapps_has_place(d_ptr, name_ptr)) {
+             return !wlmaker_dockapps_is_removed(
+                 server_ptr->clip_ptr->dockapps_fname_ptr, name_ptr);
+         }
+diff --git a/src/dockapps.c b/src/dockapps.c
+--- a/src/dockapps.c
++++ b/src/dockapps.c
+@@ -420,6 +420,17 @@
+ }
+ 
+ /* ------------------------------------------------------------------------- */
++bool wlmaker_dockapps_has_place(
++    wlmaker_dockapps_t *dockapps_ptr,
++    const char *name_ptr)
++{
++    return wlmaker_dockapps_has_name(dockapps_ptr, name_ptr) ||
++        (NULL != name_ptr && NULL != dockapps_ptr->cells_dict_ptr &&
++         NULL != bspl_dict_get_string_value(
++             dockapps_ptr->cells_dict_ptr, name_ptr));
++}
++
++/* ------------------------------------------------------------------------- */
+ size_t wlmaker_dockapps_size(wlmaker_dockapps_t *dockapps_ptr)
+ {
+     return bs_dllist_size(&dockapps_ptr->placed);
+@@ -1606,6 +1617,9 @@
+         dock_ptr, NULL, fname_ptr);
+     BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, d2);
+     wlmaker_dockapps_set_host(d2, &host);
++    BS_TEST_VERIFY_FALSE(test_ptr, wlmaker_dockapps_has_name(d2, "gone"));
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmaker_dockapps_has_place(d2, "gone"));
++    BS_TEST_VERIFY_FALSE(test_ptr, wlmaker_dockapps_has_place(d2, "other"));
+     BS_TEST_VERIFY_TRUE(test_ptr, wlmaker_dockapps_add(d2, &t[2], "gone"));
+     BS_TEST_VERIFY_TRUE(test_ptr, wlmaker_dockapps_cell(d2, &t[2], &c));
+     BS_TEST_VERIFY_EQ(test_ptr, 4, c.slot);
+diff --git a/src/dockapps.h b/src/dockapps.h
+--- a/src/dockapps.h
++++ b/src/dockapps.h
+@@ -168,6 +168,11 @@
+     wlmaker_dockapps_t *dockapps_ptr,
+     const char *name_ptr);
+ 
++/** @return Whether `name_ptr` is in the order, or has a cell stored. */
++bool wlmaker_dockapps_has_place(
++    wlmaker_dockapps_t *dockapps_ptr,
++    const char *name_ptr);
++
+ /** @return Number of placed dock-apps. */
+ size_t wlmaker_dockapps_size(wlmaker_dockapps_t *dockapps_ptr);
+ 
