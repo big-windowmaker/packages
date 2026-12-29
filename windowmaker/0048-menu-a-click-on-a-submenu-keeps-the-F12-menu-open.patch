@@ -1,0 +1,101 @@
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Tue, 29 Dec 2026 07:10:00 -0300
+Subject: [PATCH] menu: a click on a submenu keeps the F12 menu open
+
+A menu opened from the keyboard closed at the first mouse click. On an
+entry with a submenu nothing opened: the whole menu went away. It now
+stays, with the submenu open or folded by the click, as the same menu
+does when opened by the right button.
+---
+--- a/src/menu.c
++++ b/src/menu.c
+@@ -75,6 +75,8 @@
+ static int saveMenuRecurs(WMPropList * menus, WScreen * scr, WMenu * menu);
+ static int restoreMenuRecurs(WScreen *scr, WMPropList *menus, WMenu *menu, const char *path);
+ static void selectEntry(WMenu * menu, int entry_no);
++static WMenu *parentMenu(WMenu * menu);
++static Bool pointerOnSubmenuEntry(WMenu *root);
+ static void closeCascade(WMenu * menu);
+ 
+ /****** Notification Observers ******/
+@@ -921,12 +923,17 @@
+ 	return -1;
+ }
+ 
++/* What keyboardMenu() returns when a click took the menu over */
++#define MENU_LEFT_TO_POINTER 2
++
+ static int keyboardMenu(WMenu * menu)
+ {
+ 	XEvent event;
+ 	KeySym ksym = NoSymbol;
+ 	int done = 0;
+ 	int index;
++	int result;
++	WMenu *root;
+ 	WMenuEntry *entry;
+ 	int old_pos_x = menu->frame_x;
+ 	int old_pos_y = menu->frame_y;
+@@ -1034,7 +1041,10 @@
+ 						XUngrabKeyboard(dpy, CurrentTime);
+ 
+ 						selectEntry(menu->cascades[entry->cascade], 0);
+-						if (!keyboardMenu(menu->cascades[entry->cascade]))
++						result = keyboardMenu(menu->cascades[entry->cascade]);
++						if (result == MENU_LEFT_TO_POINTER)
++							done = 3;
++						else if (!result)
+ 							done = 1;
+ 
+ 						XGrabKeyboard(dpy, menu->frame->core->window, True,
+@@ -1070,15 +1080,20 @@
+ 			break;
+ 
+ 		default:
+-			if (event.type == ButtonPress)
+-				done = 1;
+-
++			/* the click may close this menu and open another one */
++			root = parentMenu(menu);
+ 			WMHandleEvent(&event);
++
++			if (event.type == ButtonPress)
++				done = pointerOnSubmenuEntry(root) ? 3 : 1;
+ 		}
+ 	}
+ 
+ 	XUngrabKeyboard(dpy, CurrentTime);
+ 
++	if (done == 3)
++		return MENU_LEFT_TO_POINTER;
++
+ 	if (done == 2 && menu->selected_entry >= 0) {
+ 		entry = menu->entries[menu->selected_entry];
+ 	} else {
+@@ -1426,6 +1441,26 @@
+ 	return menu;
+ }
+ 
++/* Whether the pointer is on an entry that opens a submenu, in the root menu or
++ * in one opened from it. */
++static Bool pointerOnSubmenuEntry(WMenu *root)
++{
++	WMenu *under;
++	WMenuEntry *entry;
++	int x, y, entry_no;
++
++	under = findMenu(root->frame->screen_ptr, &x, &y);
++	if (under == NULL || parentMenu(under) != root)
++		return False;
++
++	entry_no = getEntryAt(under, x, y);
++	if (entry_no < 0 || entry_no >= under->entry_no)
++		return False;
++
++	entry = under->entries[entry_no];
++	return entry->flags.enabled && entry->cascade >= 0;
++}
++
+ /*
+  * Will raise the passed menu, if submenu = 0
+  * If submenu > 0 will also raise all mapped submenus

@@ -19,7 +19,7 @@ pkgname=windowmaker
 epoch=1
 _commit=558e67f30331eb03955d7bf3bf4a55c8520c64b6
 pkgver=0.96.0.r130.g558e67f
-pkgrel=36
+pkgrel=37
 pkgdesc='X11 window manager with a NeXTSTEP look and feel (upstream master snapshot)'
 arch=(x86_64)
 url='https://www.windowmaker.org/'
@@ -111,6 +111,7 @@ source=(
   0045-rootmenu-write-the-shortcuts-as-on-the-keyboard-and-.patch
   0046-wmagnify-the-whole-screen-of-a-Wayland-session.patch
   0047-WINGs-The-numbers-of-the-color-panel-have-room-for-a.patch
+  0048-menu-a-click-on-a-submenu-keeps-the-F12-menu-open.patch
 )
 sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             '08c066aabb93d30db14e8cb3a27e8e858393a67e6e8c7e9318b810251e3bd337'
@@ -159,7 +160,8 @@ sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             'b43097c029fdaf6e6ee9509907ceacdd9241b394e85d456a8c2c221f4699c42c'
             '3e6ae6477e3b800071f8bb7dce015b483cf371bf1f4d21d2d578d40f7b447c17'
             '6c4c5c0c508f2f264a5a4b07328354b6c455d7d6ee95543c0226f938221ebc1c'
-            '16ad18b1ae9a73bec82d7925c27df7a7c6180b93f2f2c83c1f807bb385ba2eb6')
+            '16ad18b1ae9a73bec82d7925c27df7a7c6180b93f2f2c83c1f807bb385ba2eb6'
+            '49df886f752afadb3eb0d641243cda7dec30ba66c6aeb83c943536217c68ad76')
 
 prepare() {
   cd wmaker
@@ -407,6 +409,10 @@ prepare() {
   # 0047: os avisos do compilador no seletor de cores: os números cabem em
   # três dígitos, mas ele não tem como saber. Enviar ao upstream.
   patch -Np1 -i "${srcdir}/0047-WINGs-The-numbers-of-the-color-panel-have-room-for-a.patch"
+
+  # 0048: no menu aberto pelo F12, o clique num item com submenu fechava tudo em
+  # vez de abrir o submenu. Enviar ao upstream.
+  patch -Np1 -i "${srcdir}/0048-menu-a-click-on-a-submenu-keeps-the-F12-menu-open.patch"
 
   # O master não define mais X-GDM-SessionRegisters no wmaker.desktop, então o
   # sed que o Arch faz na 0.96.0 não é necessário aqui.
