@@ -22,7 +22,7 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 | 0025, 0026, 0034 | `wlclient`: ordem dos timers, espera pelo próximo timer, saída limpa no SIGTERM |
 | 0033, 0045 | `dock`: sai quando o compositor some; não esgota os buffers de saída |
 | 0037, 0158 | `toolkit`: foco do ponteiro só de uma posição conhecida; um clique mantém o ponteiro até soltar todos os botões |
-| 0044, 0073, 0129 | `layer`: área útil recalculada; painéis de borda inteira primeiro; zonas exclusivas de todos os painéis |
+| 0044, 0073, 0129, 0254 | `layer`: área útil recalculada; painéis de borda inteira primeiro; zonas exclusivas de todos os painéis; o teclado virtual acoplado cobre os docks |
 | 0060 | `desktop`: destruir a última área de trabalho também quando ela é a atual |
 | 0076 | `corner`: cantos inferiores trocados |
 | 0085, 0147, 0253 | `popups`: dispensar popups com grab; menus do XWayland e `xdg_popup` no lugar certo; o menu de uma janela não passa por baixo do Dock |
