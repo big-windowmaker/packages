@@ -16,7 +16,7 @@ The dialogs of a panel, which are at its level, are kept in the area too.
 diff --git a/WPrefs.app/WindowHandling.c b/WPrefs.app/WindowHandling.c
 --- a/WPrefs.app/WindowHandling.c
 +++ b/WPrefs.app/WindowHandling.c
-@@ -498,7 +498,7 @@
+@@ -498,7 +498,7 @@ static void createPanel(Panel * p)
  	panel->mdockB = WMCreateSwitchButton(panel->maxiF);
  	WMResizeWidget(panel->mdockB, 120, 25);
  	WMMoveWidget(panel->mdockB, 10, 61);
@@ -25,10 +25,38 @@ diff --git a/WPrefs.app/WindowHandling.c b/WPrefs.app/WindowHandling.c
  
  	WMMapSubwidgets(panel->maxiF);
  
+diff --git a/WPrefs.app/po/fy.po b/WPrefs.app/po/fy.po
+--- a/WPrefs.app/po/fy.po
++++ b/WPrefs.app/po/fy.po
+@@ -2462,8 +2462,8 @@ msgid "Icons"
+ msgstr "ikoanen"
+ 
+ #: ../../WPrefs.app/WindowHandling.c:502
+-msgid "The dock"
+-msgstr "'t Dok"
++msgid "Dock and Clip"
++msgstr "'t Dok en de Klip"
+ 
+ #: ../../WPrefs.app/WindowHandling.c:510
+ msgid "Mod+Wheel"
+diff --git a/WPrefs.app/po/nl.po b/WPrefs.app/po/nl.po
+--- a/WPrefs.app/po/nl.po
++++ b/WPrefs.app/po/nl.po
+@@ -2464,8 +2464,8 @@ msgid "Icons"
+ msgstr "iconen"
+ 
+ #: ../../WPrefs.app/WindowHandling.c:502
+-msgid "The dock"
+-msgstr "'t Dok"
++msgid "Dock and Clip"
++msgstr "'t Dok en de Clip"
+ 
+ #: ../../WPrefs.app/WindowHandling.c:510
+ msgid "Mod+Wheel"
 diff --git a/WPrefs.app/po/pt_BR.po b/WPrefs.app/po/pt_BR.po
 --- a/WPrefs.app/po/pt_BR.po
 +++ b/WPrefs.app/po/pt_BR.po
-@@ -2619,8 +2619,8 @@
+@@ -2619,8 +2619,8 @@ msgid "Icons"
  msgstr "Ícones"
  
  #: ../../WPrefs.app/WindowHandling.c:501
@@ -39,10 +67,52 @@ diff --git a/WPrefs.app/po/pt_BR.po b/WPrefs.app/po/pt_BR.po
  
  #: ../../WPrefs.app/WindowHandling.c:509
  msgid "Mod+Wheel"
+diff --git a/WPrefs.app/po/ru.po b/WPrefs.app/po/ru.po
+--- a/WPrefs.app/po/ru.po
++++ b/WPrefs.app/po/ru.po
+@@ -1972,8 +1972,8 @@ msgid "Icons"
+ msgstr "Иконок"
+ 
+ #: ../../WPrefs.app/WindowHandling.c:502
+-msgid "The dock"
+-msgstr "Дока"
++msgid "Dock and Clip"
++msgstr "Дока и Скрепки"
+ 
+ #: ../../WPrefs.app/Workspace.c:176
+ msgid "Workspace Navigation"
+diff --git a/WPrefs.app/po/sr.po b/WPrefs.app/po/sr.po
+--- a/WPrefs.app/po/sr.po
++++ b/WPrefs.app/po/sr.po
+@@ -2472,8 +2472,8 @@ msgid "Icons"
+ msgstr "Иконе"
+ 
+ #: ../../WPrefs.app/WindowHandling.c:502
+-msgid "The dock"
+-msgstr "Док"
++msgid "Dock and Clip"
++msgstr "Док и спајалица"
+ 
+ #: ../../WPrefs.app/WindowHandling.c:510
+ msgid "Mod+Wheel"
+diff --git a/WPrefs.app/po/tr.po b/WPrefs.app/po/tr.po
+--- a/WPrefs.app/po/tr.po
++++ b/WPrefs.app/po/tr.po
+@@ -2450,8 +2450,8 @@ msgid "Icons"
+ msgstr "Simgeler"
+ 
+ #: ../../WPrefs.app/WindowHandling.c:502
+-msgid "The dock"
+-msgstr "Rıhtım"
++msgid "Dock and Clip"
++msgstr "Rıhtım ve Klip"
+ 
+ #: ../../WPrefs.app/WindowHandling.c:510
+ msgid "Mod+Wheel"
 diff --git a/src/dock.c b/src/dock.c
 --- a/src/dock.c
 +++ b/src/dock.c
-@@ -4466,6 +4466,8 @@
+@@ -4466,6 +4466,8 @@ static void handleDockMove(WDock *dock, WAppIcon *aicon, XEvent *event)
  				wScreenUpdateUsableArea(scr);
  				wArrangeIcons(scr, True);
  				wScreenSaveState(scr);
@@ -54,7 +124,7 @@ diff --git a/src/dock.c b/src/dock.c
 diff --git a/src/randr.c b/src/randr.c
 --- a/src/randr.c
 +++ b/src/randr.c
-@@ -177,8 +177,10 @@
+@@ -177,8 +177,10 @@ static void wRandR_ApplyToXinerama(WScreen *scr, WRandRState *state)
  
      /* Reallocate per-head usable area arrays if the head count changed */
      if (old_count != count) {
@@ -65,7 +135,7 @@ diff --git a/src/randr.c b/src/randr.c
          scr->usableArea = wmalloc(sizeof(WArea) * count);
          scr->totalUsableArea = wmalloc(sizeof(WArea) * count);
      }
-@@ -191,6 +193,7 @@
+@@ -191,6 +193,7 @@ static void wRandR_ApplyToXinerama(WScreen *scr, WRandRState *state)
          scr->usableArea[i].y1 = scr->totalUsableArea[i].y1 = r->pos.y;
          scr->usableArea[i].x2 = scr->totalUsableArea[i].x2 = r->pos.x + r->size.width;
          scr->usableArea[i].y2 = scr->totalUsableArea[i].y2 = r->pos.y + r->size.height;
@@ -76,7 +146,7 @@ diff --git a/src/randr.c b/src/randr.c
 diff --git a/src/screen.c b/src/screen.c
 --- a/src/screen.c
 +++ b/src/screen.c
-@@ -634,6 +634,7 @@
+@@ -634,6 +634,7 @@ WScreen *wScreenInit(int screen_number)
  
  	wInitXinerama(scr);
  
@@ -84,7 +154,7 @@ diff --git a/src/screen.c b/src/screen.c
  	scr->usableArea = (WArea *) wmalloc(sizeof(WArea) * wXineramaHeads(scr));
  	scr->totalUsableArea = (WArea *) wmalloc(sizeof(WArea) * wXineramaHeads(scr));
  
-@@ -643,6 +644,7 @@
+@@ -643,6 +644,7 @@ WScreen *wScreenInit(int screen_number)
  		scr->usableArea[i].y1 = scr->totalUsableArea[i].y1 = rect.pos.y;
  		scr->usableArea[i].x2 = scr->totalUsableArea[i].x2 = rect.pos.x + rect.size.width;
  		scr->usableArea[i].y2 = scr->totalUsableArea[i].y2 = rect.pos.y + rect.size.height;
@@ -92,7 +162,7 @@ diff --git a/src/screen.c b/src/screen.c
  	}
  
  #ifdef USE_RANDR
-@@ -744,6 +746,7 @@
+@@ -744,6 +746,7 @@ WScreen *wScreenInit(int screen_number)
  	abort_no_context:
  		WMFreeArray(scr->fakeGroupLeaders);
  		wfree(scr->totalUsableArea);
@@ -100,7 +170,7 @@ diff --git a/src/screen.c b/src/screen.c
  		wfree(scr->usableArea);
  		WMFreeBag(scr->stacking_list);
  		wfree(scr);
-@@ -886,12 +889,40 @@
+@@ -886,12 +889,40 @@ static void dropAbsurdReservations(WArea *area, WMRect rect)
  	}
  }
  
@@ -143,7 +213,7 @@ diff --git a/src/screen.c b/src/screen.c
  	 */
  
  	WArea area;
-@@ -915,7 +946,10 @@
+@@ -915,7 +946,10 @@ void wScreenUpdateUsableArea(WScreen *scr)
  		}
  
  		dropAbsurdReservations(&scr->totalUsableArea[i], rect);
@@ -154,7 +224,7 @@ diff --git a/src/screen.c b/src/screen.c
  
  		if (wPreferences.no_window_over_icons) {
  			if (wPreferences.icon_yard & IY_VERT) {
-@@ -930,6 +964,7 @@
+@@ -930,6 +964,7 @@ void wScreenUpdateUsableArea(WScreen *scr)
  					scr->totalUsableArea[i].y2 -= wPreferences.icon_size;
  			}
  		}
@@ -165,7 +235,7 @@ diff --git a/src/screen.c b/src/screen.c
 diff --git a/src/screen.h b/src/screen.h
 --- a/src/screen.h
 +++ b/src/screen.h
-@@ -141,11 +141,13 @@
+@@ -141,11 +141,13 @@ typedef struct _WScreen {
      WMHandlerID *fit_timer;	       /* waits for the struts after a change
  					* of the monitors */
  
@@ -187,7 +257,7 @@ diff --git a/src/screen.h b/src/screen.h
 diff --git a/src/window.c b/src/window.c
 --- a/src/window.c
 +++ b/src/window.c
-@@ -2287,9 +2287,10 @@
+@@ -2287,9 +2287,10 @@ void wWindowFitUsableArea(WWindow *wwin, const WArea *from, int *x, int *y, int
  	Bool fit_x = True, fit_y = True;
  	unsigned int new_width, new_height;
  
@@ -203,7 +273,7 @@ diff --git a/src/window.c b/src/window.c
 diff --git a/src/xinerama.c b/src/xinerama.c
 --- a/src/xinerama.c
 +++ b/src/xinerama.c
-@@ -369,21 +369,11 @@
+@@ -369,21 +369,11 @@ WArea wGetUsableAreaForHead(WScreen * scr, int head, WArea * totalAreaPtr, Bool
  		*totalAreaPtr = totalArea;
  
  	if (head < wXineramaHeads(scr)) {
@@ -226,4 +296,3 @@ diff --git a/src/xinerama.c b/src/xinerama.c
  		/* check if icons are on the same side as dock, and adjust if not done already */
  		if (scr->dock && wPreferences.no_window_over_icons && !wPreferences.no_window_over_dock && (wPreferences.icon_yard & IY_VERT)) {
  			int offset = wPreferences.icon_size + DOCK_EXTRA_SPACE;
--- 

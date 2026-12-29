@@ -22,7 +22,7 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 | 0025, 0026, 0034 | `wlclient`: ordem dos timers, espera pelo próximo timer, saída limpa no SIGTERM |
 | 0033, 0045 | `dock`: sai quando o compositor some; não esgota os buffers de saída |
 | 0037, 0158 | `toolkit`: foco do ponteiro só de uma posição conhecida; um clique mantém o ponteiro até soltar todos os botões |
-| 0044, 0073, 0129, 0254 | `layer`: área útil recalculada; painéis de borda inteira primeiro; zonas exclusivas de todos os painéis; o teclado virtual acoplado cobre os docks |
+| 0044, 0073, 0129 | `layer`: área útil recalculada; painéis de borda inteira primeiro; zonas exclusivas de todos os painéis |
 | 0060 | `desktop`: destruir a última área de trabalho também quando ela é a atual |
 | 0076 | `corner`: cantos inferiores trocados |
 | 0085, 0147, 0253 | `popups`: dispensar popups com grab; menus do XWayland e `xdg_popup` no lugar certo; o menu de uma janela não passa por baixo do Dock |
@@ -59,7 +59,7 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 ## 3. Específicos do Big WindowMaker: ficam aqui
 
 - **Zonas e mosaico (wmake-zones):** 0104, 0106, 0107, 0109, 0113, 0117–0121, 0146, 0170, 0183; a faixa contínua, as áreas dinâmicas e a visão geral, 0191–0196 e 0198–0203, 0206–0208, 0210, 0214–0217, 0219–0223 (as partes do toolkit, 0191, 0192, 0193, 0195, 0200, 0209, 0214, 0219 e 0220, podem ir ao upstream com elas; a de 0214 que não ativa a área com a sessão bloqueada também vale sozinha).
-- **Integração com a sessão do big-wm:** 0099, 0105, 0115, 0116, 0184 (`share/`), 0123, 0124, 0130, 0131, 0148 (dockapps do X11 pelo XWayland), 0132, 0212, 0218 (borda e forma dos dockapps), 0244 (o processo de um dockapp que não o informa), 0236, 0237 (dockapp já desenhado ou já mapeado quando é adotado; a leitura do tamanho em `surface.c` pode ir ao upstream sozinha), 0133 (Spectacle), 0145, 0173 (wlmdock), 0243 (a Central de DockApps acopla, move e retira dockapps), 0245 (os lugares guardados sem ordem).
+- **Integração com a sessão do big-wm:** 0099, 0105, 0115, 0116, 0184 (`share/`), 0123, 0124, 0130, 0131, 0148 (dockapps do X11 pelo XWayland), 0132, 0212, 0218 (borda e forma dos dockapps), 0244 (o processo de um dockapp que não o informa), 0236, 0237 (dockapp já desenhado ou já mapeado quando é adotado; a leitura do tamanho em `surface.c` pode ir ao upstream sozinha), 0133 (Spectacle), 0145, 0173 (wlmdock), 0243 (a Central de DockApps acopla, move e retira dockapps), 0245 (os lugares guardados sem ordem), 0254 (o teclado virtual acoplado, reconhecido pelo nome `big-keyboard`, cobre os docks).
 - **Tradução:** 0047, 0114, 0127.
 
 Os demais (Dock, Clip, configuração, estado) dependem de patches dos grupos 2

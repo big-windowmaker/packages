@@ -12,7 +12,7 @@ in the property _WMAKER_COMMAND_KEYS of the root window. The menu follows
 the property the next time it opens.
 ---
 diff --git a/NEWS b/NEWS
-index bcaab42..24c27eb 100644
+index bcaab425..24c27eb5 100644
 --- a/NEWS
 +++ b/NEWS
 @@ -29,6 +29,17 @@ is written.
@@ -34,10 +34,10 @@ index bcaab42..24c27eb 100644
  ------------------------
  
 diff --git a/po/es.po b/po/es.po
-index 4e2a498..b91941c 100644
+index 4e2a498b..32bbb7b7 100644
 --- a/po/es.po
 +++ b/po/es.po
-@@ -1832,3 +1832,39 @@ msgstr "Nuevo"
+@@ -1832,3 +1832,35 @@ msgstr "Nuevo"
  #: ../src/workspace.c:714
  msgid "Destroy Last"
  msgstr "Destruir el último"
@@ -73,19 +73,14 @@ index 4e2a498..b91941c 100644
 +#: ../src/misc.c
 +msgid "Mute"
 +msgstr "Silencio"
-+
-+#: ../src/misc.c
-+msgid "Wheel ↓"
-+msgstr "Rueda ↓"
 diff --git a/po/pt_BR.po b/po/pt_BR.po
-index 9d87c4e..3268da3 100644
+index 9d87c4e4..7b6529c8 100644
 --- a/po/pt_BR.po
 +++ b/po/pt_BR.po
-@@ -2226,6 +2226,39 @@ msgstr ""
+@@ -2225,6 +2225,38 @@ msgid "Can't convert keymask 0x%04X to a shortcut label"
+ msgstr ""
  "Não foi possível converter a máscara de teclas 0x%04X num rótulo de atalho"
  
- #, c-format
-+
 +#: ../src/misc.c
 +msgid "Left"
 +msgstr "Esquerda"
@@ -118,11 +113,11 @@ index 9d87c4e..3268da3 100644
 +msgid "Mute"
 +msgstr "Mudo"
 +
+ #, c-format
  #~ msgid "could not load domain %s from global defaults database (%s)"
  #~ msgstr ""
- #~ "não foi possível carregar domínio %s do banco de dados padrão global (%s)"
 diff --git a/src/commandkeys.c b/src/commandkeys.c
-index d86d3d0..df6ac07 100644
+index d86d3d00..df6ac073 100644
 --- a/src/commandkeys.c
 +++ b/src/commandkeys.c
 @@ -31,6 +31,7 @@
@@ -211,7 +206,7 @@ index d86d3d0..df6ac07 100644
 +	return NULL;
 +}
 diff --git a/src/commandkeys.h b/src/commandkeys.h
-index a963e95..a7672cc 100644
+index a963e95e..a7672cc3 100644
 --- a/src/commandkeys.h
 +++ b/src/commandkeys.h
 @@ -55,4 +55,15 @@ void wCommandKeysGrab(Window window);
@@ -231,7 +226,7 @@ index a963e95..a7672cc 100644
 +
  #endif
 diff --git a/src/defaults.c b/src/defaults.c
-index 654463d..6faf3ee 100644
+index 654463d8..6faf3ee3 100644
 --- a/src/defaults.c
 +++ b/src/defaults.c
 @@ -637,7 +637,7 @@ WDefaultEntry optionList[] = {
@@ -244,7 +239,7 @@ index 654463d..6faf3ee 100644
  	{"FrameBorderWidth", "1", NULL,
  	    NULL, getInt, setFrameBorderWidth, NULL, NULL},
 diff --git a/src/misc.c b/src/misc.c
-index 6396ff0..223c59b 100644
+index 6396ff0d..223c59b9 100644
 --- a/src/misc.c
 +++ b/src/misc.c
 @@ -877,33 +877,83 @@ Bool GetCanonicalShortcutLabel(unsigned int modifiers, KeySym ksym, char *buf, s
@@ -340,7 +335,7 @@ index 6396ff0..223c59b 100644
  
  	return buffer;
 diff --git a/src/rootmenu.c b/src/rootmenu.c
-index 12e8c67..e1cef37 100644
+index 12e8c679..e1cef370 100644
 --- a/src/rootmenu.c
 +++ b/src/rootmenu.c
 @@ -46,6 +46,7 @@
