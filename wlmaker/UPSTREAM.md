@@ -25,7 +25,7 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 | 0044, 0073, 0129 | `layer`: área útil recalculada; painéis de borda inteira primeiro; zonas exclusivas de todos os painéis |
 | 0060 | `desktop`: destruir a última área de trabalho também quando ela é a atual |
 | 0076 | `corner`: cantos inferiores trocados |
-| 0085, 0147 | `popups`: dispensar popups com grab; menus do XWayland e `xdg_popup` no lugar certo |
+| 0085, 0147, 0253 | `popups`: dispensar popups com grab; menus do XWayland e `xdg_popup` no lugar certo; o menu de uma janela não passa por baixo do Dock |
 | 0100, 0101, 0102 | renderização por pixman quando o GLES seria software; buffers dos menus |
 | 0103 | `keyboard`: atalhos também pela tecla sem modificador de nível |
 | 0150, 0151, 0154, 0155, 0156, 0166, 0238 | XWayland: diálogos do Steam, janela desenhada antes de ser associada (0238 vai junto com a 0150), saída primária, tela cheia pedida antes de mapear, surface destruída, ponteiro preso ao clique, restaurar |
