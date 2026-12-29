@@ -1,0 +1,1882 @@
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Tue, 29 Dec 2026 01:55:00 -0300
+Subject: [PATCH] menu: An item shows the keys of its action
+
+The menus did not tell which keys do the same as an item. Each item now has
+them at its right, as "Ctrl+Alt+T", for the action with the same argument
+in KeyBindings or for a wheel binding.
+
+The text comes from the bindings in force: it follows them when they are
+read again, and when another program binds keys. The menu is as wide as
+its widest item.
+---
+diff --git a/include/toolkit/menu.h b/include/toolkit/menu.h
+index 3c4ab44..e5bc86e 100644
+--- a/include/toolkit/menu.h
++++ b/include/toolkit/menu.h
+@@ -206,6 +206,15 @@ void wlmtk_menu_add_item(wlmtk_menu_t *menu_ptr,
+ void wlmtk_menu_remove_item(wlmtk_menu_t *menu_ptr,
+                             wlmtk_menu_item_t *menu_item_ptr);
+ 
++/**
++ * Gives all items the width of the widest.
++ *
++ * Private: Should only be called by the menu and by its items.
++ *
++ * @param menu_ptr
++ */
++void wlmtk_menu_update_width(wlmtk_menu_t *menu_ptr);
++
+ /**
+  * Registers `menu_item_ptr` as this submenu's parent item.
+  *
+diff --git a/include/toolkit/menu_item.h b/include/toolkit/menu_item.h
+index 03d2a98..d1733fc 100644
+--- a/include/toolkit/menu_item.h
++++ b/include/toolkit/menu_item.h
+@@ -203,6 +203,40 @@ bool wlmtk_menu_item_set_text(
+     wlmtk_menu_item_t *menu_item_ptr,
+     const char *text_ptr);
+ 
++/**
++ * Sets the keys that do the same as the item, shown at its right end.
++ *
++ * @param menu_item_ptr
++ * @param shortcut_ptr        Eg. "Ctrl+Alt+T", or NULL for none.
++ *
++ * @return true on success.
++ */
++bool wlmtk_menu_item_set_shortcut(
++    wlmtk_menu_item_t *menu_item_ptr,
++    const char *shortcut_ptr);
++
++/** @return The keys shown for the item, or NULL if it has none. */
++const char *wlmtk_menu_item_get_shortcut(
++    const wlmtk_menu_item_t *menu_item_ptr);
++
++/**
++ * Returns the width that shows the item in full: Its text, and the shortcut,
++ * submenu hint or indicator beside it. At least the width of the style.
++ *
++ * @param menu_item_ptr
++ */
++int wlmtk_menu_item_natural_width(const wlmtk_menu_item_t *menu_item_ptr);
++
++/**
++ * Sets the width the item is drawn with.
++ *
++ * Private: Should only be called by the menu, the same for all its items.
++ *
++ * @param menu_item_ptr
++ * @param width
++ */
++void wlmtk_menu_item_set_width(wlmtk_menu_item_t *menu_item_ptr, int width);
++
+ /** @return The text of the menu item, or NULL if it has none. */
+ const char *wlmtk_menu_item_get_text(const wlmtk_menu_item_t *menu_item_ptr);
+ 
+diff --git a/include/toolkit/primitives.h b/include/toolkit/primitives.h
+index 49c3be6..bc280cd 100644
+--- a/include/toolkit/primitives.h
++++ b/include/toolkit/primitives.h
+@@ -187,6 +187,18 @@ void wlmaker_primitives_draw_text(
+     uint32_t color,
+     const char *text_ptr);
+ 
++/**
++ * Returns the width @ref wlmaker_primitives_draw_text needs for the text.
++ *
++ * @param font_style_ptr
++ * @param text_ptr
++ *
++ * @return Width, in pixels.
++ */
++int wlmaker_primitives_text_width(
++    const wlmtk_style_font_t *font_style_ptr,
++    const char *text_ptr);
++
+ /** Unit tests. */
+ extern const bs_test_set_t wlmaker_primitives_test_set;
+ 
+diff --git a/po/pt_BR.po b/po/pt_BR.po
+index bfe3c58..2cfd600 100644
+--- a/po/pt_BR.po
++++ b/po/pt_BR.po
+@@ -569,24 +569,72 @@ msgstr "Cores originais"
+ 
+ #. TRANSLATORS: Name of a new workspace, with its number. As
+ #. Window Maker's "Workspace %i".
+-#: src/action.c:328
++#: src/action.c:407
+ #, c-format
+ msgid "Workspace %zu"
+ msgstr "Área de trabalho %zu"
+ 
+-#: src/appicons.c:190 src/dock_menu.c:339
++#: src/action.c:896
++msgid "Wheel up"
++msgstr "Roda acima"
++
++#: src/action.c:897
++msgid "Wheel down"
++msgstr "Roda abaixo"
++
++#: src/action.c:898
++msgid "Wheel left"
++msgstr "Roda esquerda"
++
++#: src/action.c:899
++msgid "Wheel right"
++msgstr "Roda direita"
++
++#: src/action.c:903
++msgid "Space"
++msgstr "Espaço"
++
++#: src/action.c:908
++msgid "Left"
++msgstr "Esquerda"
++
++#: src/action.c:909
++msgid "Up"
++msgstr "Acima"
++
++#: src/action.c:910
++msgid "Right"
++msgstr "Direita"
++
++#: src/action.c:911
++msgid "Down"
++msgstr "Abaixo"
++
++#: src/action.c:915
++msgid "Mute"
++msgstr "Mudo"
++
++#: src/action.c:916
++msgid "Volume +"
++msgstr "Volume +"
++
++#: src/action.c:917
++msgid "Volume -"
++msgstr "Volume -"
++
++#: src/appicons.c:190 src/dock_menu.c:333
+ msgid "Unhide Here"
+ msgstr "Mostrar aqui"
+ 
+-#: src/appicons.c:194 src/dock_menu.c:347
++#: src/appicons.c:194 src/dock_menu.c:341
+ msgid "Hide"
+ msgstr "Ocultar"
+ 
+-#: src/appicons.c:194 src/dock_menu.c:347
++#: src/appicons.c:194 src/dock_menu.c:341
+ msgid "Unhide"
+ msgstr "Mostrar"
+ 
+-#: src/appicons.c:199 src/dock_menu.c:333 src/wlmdock.c:1286
++#: src/appicons.c:199 src/dock_menu.c:327 src/wlmdock.c:1305
+ msgid "Launch"
+ msgstr "Executar"
+ 
+@@ -594,12 +642,12 @@ msgstr "Executar"
+ msgid "Set Icon..."
+ msgstr "Definir ícone..."
+ 
+-#: src/appicons.c:208 src/dock_menu.c:373 src/wlmdock.c:1289
++#: src/appicons.c:208 src/dock_menu.c:367 src/wlmdock.c:1308
+ msgid "Kill"
+ msgstr "Terminar"
+ 
+ #. TRANSLATORS: %s is the name of the application.
+-#: src/appicons.c:554 src/dock_menu.c:610
++#: src/appicons.c:554 src/dock_menu.c:604
+ #, c-format
+ msgid ""
+ "%s will be forcibly closed.\n"
+@@ -610,123 +658,123 @@ msgstr ""
+ "Qualquer mudança não salva será perdida.\n"
+ "Confirme, por favor."
+ 
+-#: src/appicons.c:567 src/dock_menu.c:620
++#: src/appicons.c:567 src/dock_menu.c:614
+ msgid "Kill Application"
+ msgstr "Terminar aplicação"
+ 
+-#: src/appicons.c:569 src/dock_menu.c:622
++#: src/appicons.c:569 src/dock_menu.c:616
+ msgid "No"
+ msgstr "Não"
+ 
+-#: src/appicons.c:569 src/dock_menu.c:622
++#: src/appicons.c:569 src/dock_menu.c:616
+ msgid "Yes"
+ msgstr "Sim"
+ 
+-#: src/clip.c:2007 src/dock_menu.c:175 src/wlmdock.c:1340
++#: src/clip.c:2230 src/dock_menu.c:169 src/wlmdock.c:1359
+ msgid "Move to Left Side"
+ msgstr "Mover para o lado esquerdo"
+ 
+-#: src/clip.c:2007 src/dock_menu.c:175 src/wlmdock.c:1339
++#: src/clip.c:2230 src/dock_menu.c:169 src/wlmdock.c:1358
+ msgid "Move to Right Side"
+ msgstr "Mover para o lado direito"
+ 
+-#: src/clip.c:2012 src/dock_menu.c:178 src/wlmdock.c:1348
++#: src/clip.c:2235 src/dock_menu.c:172 src/wlmdock.c:1367
+ msgid "Move to Bottom"
+ msgstr "Mover para a base"
+ 
+-#: src/clip.c:2012 src/dock_menu.c:178 src/wlmdock.c:1348
++#: src/clip.c:2235 src/dock_menu.c:172 src/wlmdock.c:1367
+ msgid "Move to Top"
+ msgstr "Mover para o topo"
+ 
+-#: src/clip.c:2041
++#: src/clip.c:2264
+ msgid "Next Workspace"
+ msgstr "Próxima área de trabalho"
+ 
+-#: src/clip.c:2044
++#: src/clip.c:2267
+ msgid "Previous Workspace"
+ msgstr "Área de trabalho anterior"
+ 
+-#: src/clip.c:2048
++#: src/clip.c:2271
+ msgid "New Workspace"
+ msgstr "Nova área de trabalho"
+ 
+-#: src/clip.c:2051
++#: src/clip.c:2274
+ msgid "Destroy Last Workspace"
+ msgstr "Remover a última área de trabalho"
+ 
+-#: src/clip.c:2059 src/dock_menu.c:193 src/wlmdock.c:1354
++#: src/clip.c:2281 src/dock_menu.c:187 src/wlmdock.c:1373
+ msgid "Restore Default Launchers"
+ msgstr "Restaurar lançadores padrão"
+ 
+-#: src/dock_menu.c:135 src/dock_menu.c:830
++#: src/dock_menu.c:135 src/dock_menu.c:818
+ msgid "Drawer"
+ msgstr "Gaveta"
+ 
+-#: src/dock_menu.c:149 src/dock_menu.c:291
++#: src/dock_menu.c:149 src/dock_menu.c:285
+ msgid "Remove Icon"
+ msgstr "Remover ícone"
+ 
+-#: src/dock_menu.c:226
++#: src/dock_menu.c:220
+ msgid "Dock position"
+ msgstr "Posição do Dock"
+ 
+-#: src/dock_menu.c:232
++#: src/dock_menu.c:226
+ msgid "Normal"
+ msgstr "Normal"
+ 
+-#: src/dock_menu.c:233
++#: src/dock_menu.c:227
+ msgid "Auto raise & lower"
+ msgstr "Trazer à frente ao apontar"
+ 
+-#: src/dock_menu.c:234 src/dock_menu.c:268 src/dock_menu.c:303
++#: src/dock_menu.c:228 src/dock_menu.c:262 src/dock_menu.c:297
+ msgid "Keep on Top"
+ msgstr "Manter sobre outros"
+ 
+-#: src/dock_menu.c:251
++#: src/dock_menu.c:245
+ msgid "Add a drawer"
+ msgstr "Adicionar uma gaveta"
+ 
+-#: src/dock_menu.c:263
++#: src/dock_menu.c:257
+ msgid "Drawer options"
+ msgstr "Opções da gaveta"
+ 
+-#: src/dock_menu.c:272
++#: src/dock_menu.c:266
+ msgid "Collapsed"
+ msgstr "Recolhido"
+ 
+-#: src/dock_menu.c:278
++#: src/dock_menu.c:272
+ msgid "Autocollapse"
+ msgstr "Recolher automaticamente"
+ 
+-#: src/dock_menu.c:284 src/dock_menu.c:309
++#: src/dock_menu.c:278 src/dock_menu.c:303
+ msgid "Autoraise"
+ msgstr "Trazer à frente ao apontar"
+ 
+-#: src/dock_menu.c:300
++#: src/dock_menu.c:294
+ msgid "Clip Options"
+ msgstr "Opções do Clip"
+ 
+-#: src/dock_menu.c:340
++#: src/dock_menu.c:334
+ msgid "Bring Here"
+ msgstr "Trazer aqui"
+ 
+-#: src/dock_menu.c:357 src/dock_menu.c:359
++#: src/dock_menu.c:351 src/dock_menu.c:353
+ msgid "Settings..."
+ msgstr "Configurações..."
+ 
+-#: src/dock_menu.c:367
++#: src/dock_menu.c:361
+ msgid "Remove drawer"
+ msgstr "Remover a gaveta"
+ 
+-#: src/dock_menu.c:831
++#: src/dock_menu.c:819
+ msgid "All icons in this drawer will be detached!"
+ msgstr "Todos os ícones desta gaveta serão desacoplados!"
+ 
+-#: src/dock_menu.c:832
++#: src/dock_menu.c:820
+ msgid "Cancel"
+ msgstr "Cancelar"
+ 
+-#: src/dock_menu.c:832 src/force_close.c:583
++#: src/dock_menu.c:820 src/force_close.c:608
+ msgid "OK"
+ msgstr "OK"
+ 
+@@ -762,114 +810,114 @@ msgstr ""
+ "Esta janela é um componente da sessão\n"
+ "e não é fechada à força."
+ 
+-#: src/force_close.c:582
++#: src/force_close.c:607
+ msgid "Force Close"
+ msgstr "Forçar encerramento"
+ 
+-#: src/icon_manager.c:989
++#: src/icon_manager.c:953
+ msgid "Move Up"
+ msgstr "Mover para cima"
+ 
+-#: src/icon_manager.c:990
++#: src/icon_manager.c:954
+ msgid "Move Down"
+ msgstr "Mover para baixo"
+ 
+-#: src/icon_manager.c:991
++#: src/icon_manager.c:955
+ msgid "Move Left"
+ msgstr "Mover para a esquerda"
+ 
+-#: src/icon_manager.c:992
++#: src/icon_manager.c:956
+ msgid "Move Right"
+ msgstr "Mover para a direita"
+ 
+-#: src/icon_manager.c:1002
++#: src/icon_manager.c:966
+ msgid "Dock-app"
+ msgstr "Dockapp"
+ 
+-#: src/root_menu.c:1296
++#: src/root_menu.c:1385
+ #, c-format
+ msgid "Failed, exit code %d"
+ msgstr "Falha: código de saída %d"
+ 
+-#: src/root_menu.c:1302
++#: src/root_menu.c:1391
+ #, c-format
+ msgid "Failed, signal %d"
+ msgstr "Falha: sinal %d"
+ 
+-#: src/root_menu.c:1316
++#: src/root_menu.c:1405
+ #, c-format
+ msgid "Failed to parse Plist ARRAY from \"%.*s\""
+ msgstr "Não foi possível ler um ARRAY Plist de \"%.*s\""
+ 
+-#: src/root_menu.c:1333
++#: src/root_menu.c:1422
+ #, c-format
+ msgid "Failed to populate menu from Plist ARRAY \"%.*s\""
+ msgstr "Não foi possível montar o menu a partir do ARRAY Plist \"%.*s\""
+ 
+-#: src/tile_drag.c:770
++#: src/tile_drag.c:834
+ msgid "The drawer is full"
+ msgstr "A gaveta está cheia"
+ 
+-#: src/tile_drag.c:772
++#: src/tile_drag.c:836
+ msgid "The Dock is full"
+ msgstr "O Dock está cheio"
+ 
+-#: src/tile_drag.c:774
++#: src/tile_drag.c:838
+ msgid "The Clip is full"
+ msgstr "O Clip está cheio"
+ 
+-#: src/tl_menu.c:120
++#: src/tl_menu.c:132
+ msgid "Maximize"
+ msgstr "Maximizar"
+ 
+-#: src/tl_menu.c:126
++#: src/tl_menu.c:138
+ msgid "Unmaximize"
+ msgstr "Desmaximizar"
+ 
+-#: src/tl_menu.c:132
++#: src/tl_menu.c:144
+ msgid "Fullscreen"
+ msgstr "Tela cheia"
+ 
+-#: src/tl_menu.c:138
++#: src/tl_menu.c:150
+ msgid "Miniaturize"
+ msgstr "Minimizar"
+ 
+-#: src/tl_menu.c:144
++#: src/tl_menu.c:156
+ msgid "Shade"
+ msgstr "Sombrear"
+ 
+-#: src/tl_menu.c:151
++#: src/tl_menu.c:163
+ msgid "Unshade"
+ msgstr "Tirar sombra"
+ 
+-#: src/tl_menu.c:158
++#: src/tl_menu.c:170
+ msgid "Move to workspace ..."
+ msgstr "Mover para a área de trabalho ..."
+ 
+-#: src/tl_menu.c:164
++#: src/tl_menu.c:176
+ msgid "Close"
+ msgstr "Fechar"
+ 
+-#: src/toolkit/primitives.c:282 src/toolkit/primitives.c:294
++#: src/toolkit/primitives.c:283 src/toolkit/primitives.c:295
+ msgid "Unnamed"
+ msgstr "Sem nome"
+ 
+-#: src/toolkit/window.c:562
++#: src/toolkit/window.c:725
+ #, c-format
+ msgid "Unnamed window %p"
+ msgstr "Janela sem nome %p"
+ 
+-#: src/wlmdock.c:1292
++#: src/wlmdock.c:1311
+ msgid "Remove"
+ msgstr "Remover"
+ 
+-#: src/zones.c:999
++#: src/zones.c:1030
+ msgid ""
+ "1-9 or arrows to choose · Enter snaps · Tab changes the layout · Esc cancels"
+ msgstr ""
+ "1–9 ou setas para escolher · Enter encaixa · Tab troca o layout · Esc cancela"
+ 
+-#: src/zones.c:1044
++#: src/zones.c:1075
+ msgid "Window layout: choose a layout, then a zone"
+ msgstr "Organização de janelas: escolha o layout, depois a zona"
+ 
+diff --git a/po/wlmaker.pot b/po/wlmaker.pot
+index e0841a0..c51ea9f 100644
+--- a/po/wlmaker.pot
++++ b/po/wlmaker.pot
+@@ -569,24 +569,72 @@ msgstr ""
+ 
+ #. TRANSLATORS: Name of a new workspace, with its number. As
+ #. Window Maker's "Workspace %i".
+-#: src/action.c:328
++#: src/action.c:407
+ #, c-format
+ msgid "Workspace %zu"
+ msgstr ""
+ 
+-#: src/appicons.c:190 src/dock_menu.c:339
++#: src/action.c:896
++msgid "Wheel up"
++msgstr ""
++
++#: src/action.c:897
++msgid "Wheel down"
++msgstr ""
++
++#: src/action.c:898
++msgid "Wheel left"
++msgstr ""
++
++#: src/action.c:899
++msgid "Wheel right"
++msgstr ""
++
++#: src/action.c:903
++msgid "Space"
++msgstr ""
++
++#: src/action.c:908
++msgid "Left"
++msgstr ""
++
++#: src/action.c:909
++msgid "Up"
++msgstr ""
++
++#: src/action.c:910
++msgid "Right"
++msgstr ""
++
++#: src/action.c:911
++msgid "Down"
++msgstr ""
++
++#: src/action.c:915
++msgid "Mute"
++msgstr ""
++
++#: src/action.c:916
++msgid "Volume +"
++msgstr ""
++
++#: src/action.c:917
++msgid "Volume -"
++msgstr ""
++
++#: src/appicons.c:190 src/dock_menu.c:333
+ msgid "Unhide Here"
+ msgstr ""
+ 
+-#: src/appicons.c:194 src/dock_menu.c:347
++#: src/appicons.c:194 src/dock_menu.c:341
+ msgid "Hide"
+ msgstr ""
+ 
+-#: src/appicons.c:194 src/dock_menu.c:347
++#: src/appicons.c:194 src/dock_menu.c:341
+ msgid "Unhide"
+ msgstr ""
+ 
+-#: src/appicons.c:199 src/dock_menu.c:333 src/wlmdock.c:1286
++#: src/appicons.c:199 src/dock_menu.c:327 src/wlmdock.c:1305
+ msgid "Launch"
+ msgstr ""
+ 
+@@ -594,12 +642,12 @@ msgstr ""
+ msgid "Set Icon..."
+ msgstr ""
+ 
+-#: src/appicons.c:208 src/dock_menu.c:373 src/wlmdock.c:1289
++#: src/appicons.c:208 src/dock_menu.c:367 src/wlmdock.c:1308
+ msgid "Kill"
+ msgstr ""
+ 
+ #. TRANSLATORS: %s is the name of the application.
+-#: src/appicons.c:554 src/dock_menu.c:610
++#: src/appicons.c:554 src/dock_menu.c:604
+ #, c-format
+ msgid ""
+ "%s will be forcibly closed.\n"
+@@ -607,123 +655,123 @@ msgid ""
+ "Please confirm."
+ msgstr ""
+ 
+-#: src/appicons.c:567 src/dock_menu.c:620
++#: src/appicons.c:567 src/dock_menu.c:614
+ msgid "Kill Application"
+ msgstr ""
+ 
+-#: src/appicons.c:569 src/dock_menu.c:622
++#: src/appicons.c:569 src/dock_menu.c:616
+ msgid "No"
+ msgstr ""
+ 
+-#: src/appicons.c:569 src/dock_menu.c:622
++#: src/appicons.c:569 src/dock_menu.c:616
+ msgid "Yes"
+ msgstr ""
+ 
+-#: src/clip.c:2007 src/dock_menu.c:175 src/wlmdock.c:1340
++#: src/clip.c:2230 src/dock_menu.c:169 src/wlmdock.c:1359
+ msgid "Move to Left Side"
+ msgstr ""
+ 
+-#: src/clip.c:2007 src/dock_menu.c:175 src/wlmdock.c:1339
++#: src/clip.c:2230 src/dock_menu.c:169 src/wlmdock.c:1358
+ msgid "Move to Right Side"
+ msgstr ""
+ 
+-#: src/clip.c:2012 src/dock_menu.c:178 src/wlmdock.c:1348
++#: src/clip.c:2235 src/dock_menu.c:172 src/wlmdock.c:1367
+ msgid "Move to Bottom"
+ msgstr ""
+ 
+-#: src/clip.c:2012 src/dock_menu.c:178 src/wlmdock.c:1348
++#: src/clip.c:2235 src/dock_menu.c:172 src/wlmdock.c:1367
+ msgid "Move to Top"
+ msgstr ""
+ 
+-#: src/clip.c:2041
++#: src/clip.c:2264
+ msgid "Next Workspace"
+ msgstr ""
+ 
+-#: src/clip.c:2044
++#: src/clip.c:2267
+ msgid "Previous Workspace"
+ msgstr ""
+ 
+-#: src/clip.c:2048
++#: src/clip.c:2271
+ msgid "New Workspace"
+ msgstr ""
+ 
+-#: src/clip.c:2051
++#: src/clip.c:2274
+ msgid "Destroy Last Workspace"
+ msgstr ""
+ 
+-#: src/clip.c:2059 src/dock_menu.c:193 src/wlmdock.c:1354
++#: src/clip.c:2281 src/dock_menu.c:187 src/wlmdock.c:1373
+ msgid "Restore Default Launchers"
+ msgstr ""
+ 
+-#: src/dock_menu.c:135 src/dock_menu.c:830
++#: src/dock_menu.c:135 src/dock_menu.c:818
+ msgid "Drawer"
+ msgstr ""
+ 
+-#: src/dock_menu.c:149 src/dock_menu.c:291
++#: src/dock_menu.c:149 src/dock_menu.c:285
+ msgid "Remove Icon"
+ msgstr ""
+ 
+-#: src/dock_menu.c:226
++#: src/dock_menu.c:220
+ msgid "Dock position"
+ msgstr ""
+ 
+-#: src/dock_menu.c:232
++#: src/dock_menu.c:226
+ msgid "Normal"
+ msgstr ""
+ 
+-#: src/dock_menu.c:233
++#: src/dock_menu.c:227
+ msgid "Auto raise & lower"
+ msgstr ""
+ 
+-#: src/dock_menu.c:234 src/dock_menu.c:268 src/dock_menu.c:303
++#: src/dock_menu.c:228 src/dock_menu.c:262 src/dock_menu.c:297
+ msgid "Keep on Top"
+ msgstr ""
+ 
+-#: src/dock_menu.c:251
++#: src/dock_menu.c:245
+ msgid "Add a drawer"
+ msgstr ""
+ 
+-#: src/dock_menu.c:263
++#: src/dock_menu.c:257
+ msgid "Drawer options"
+ msgstr ""
+ 
+-#: src/dock_menu.c:272
++#: src/dock_menu.c:266
+ msgid "Collapsed"
+ msgstr ""
+ 
+-#: src/dock_menu.c:278
++#: src/dock_menu.c:272
+ msgid "Autocollapse"
+ msgstr ""
+ 
+-#: src/dock_menu.c:284 src/dock_menu.c:309
++#: src/dock_menu.c:278 src/dock_menu.c:303
+ msgid "Autoraise"
+ msgstr ""
+ 
+-#: src/dock_menu.c:300
++#: src/dock_menu.c:294
+ msgid "Clip Options"
+ msgstr ""
+ 
+-#: src/dock_menu.c:340
++#: src/dock_menu.c:334
+ msgid "Bring Here"
+ msgstr ""
+ 
+-#: src/dock_menu.c:357 src/dock_menu.c:359
++#: src/dock_menu.c:351 src/dock_menu.c:353
+ msgid "Settings..."
+ msgstr ""
+ 
+-#: src/dock_menu.c:367
++#: src/dock_menu.c:361
+ msgid "Remove drawer"
+ msgstr ""
+ 
+-#: src/dock_menu.c:831
++#: src/dock_menu.c:819
+ msgid "All icons in this drawer will be detached!"
+ msgstr ""
+ 
+-#: src/dock_menu.c:832
++#: src/dock_menu.c:820
+ msgid "Cancel"
+ msgstr ""
+ 
+-#: src/dock_menu.c:832 src/force_close.c:583
++#: src/dock_menu.c:820 src/force_close.c:608
+ msgid "OK"
+ msgstr ""
+ 
+@@ -752,113 +800,113 @@ msgid ""
+ "and is not closed by force."
+ msgstr ""
+ 
+-#: src/force_close.c:582
++#: src/force_close.c:607
+ msgid "Force Close"
+ msgstr ""
+ 
+-#: src/icon_manager.c:989
++#: src/icon_manager.c:953
+ msgid "Move Up"
+ msgstr ""
+ 
+-#: src/icon_manager.c:990
++#: src/icon_manager.c:954
+ msgid "Move Down"
+ msgstr ""
+ 
+-#: src/icon_manager.c:991
++#: src/icon_manager.c:955
+ msgid "Move Left"
+ msgstr ""
+ 
+-#: src/icon_manager.c:992
++#: src/icon_manager.c:956
+ msgid "Move Right"
+ msgstr ""
+ 
+-#: src/icon_manager.c:1002
++#: src/icon_manager.c:966
+ msgid "Dock-app"
+ msgstr ""
+ 
+-#: src/root_menu.c:1296
++#: src/root_menu.c:1385
+ #, c-format
+ msgid "Failed, exit code %d"
+ msgstr ""
+ 
+-#: src/root_menu.c:1302
++#: src/root_menu.c:1391
+ #, c-format
+ msgid "Failed, signal %d"
+ msgstr ""
+ 
+-#: src/root_menu.c:1316
++#: src/root_menu.c:1405
+ #, c-format
+ msgid "Failed to parse Plist ARRAY from \"%.*s\""
+ msgstr ""
+ 
+-#: src/root_menu.c:1333
++#: src/root_menu.c:1422
+ #, c-format
+ msgid "Failed to populate menu from Plist ARRAY \"%.*s\""
+ msgstr ""
+ 
+-#: src/tile_drag.c:770
++#: src/tile_drag.c:834
+ msgid "The drawer is full"
+ msgstr ""
+ 
+-#: src/tile_drag.c:772
++#: src/tile_drag.c:836
+ msgid "The Dock is full"
+ msgstr ""
+ 
+-#: src/tile_drag.c:774
++#: src/tile_drag.c:838
+ msgid "The Clip is full"
+ msgstr ""
+ 
+-#: src/tl_menu.c:120
++#: src/tl_menu.c:132
+ msgid "Maximize"
+ msgstr ""
+ 
+-#: src/tl_menu.c:126
++#: src/tl_menu.c:138
+ msgid "Unmaximize"
+ msgstr ""
+ 
+-#: src/tl_menu.c:132
++#: src/tl_menu.c:144
+ msgid "Fullscreen"
+ msgstr ""
+ 
+-#: src/tl_menu.c:138
++#: src/tl_menu.c:150
+ msgid "Miniaturize"
+ msgstr ""
+ 
+-#: src/tl_menu.c:144
++#: src/tl_menu.c:156
+ msgid "Shade"
+ msgstr ""
+ 
+-#: src/tl_menu.c:151
++#: src/tl_menu.c:163
+ msgid "Unshade"
+ msgstr ""
+ 
+-#: src/tl_menu.c:158
++#: src/tl_menu.c:170
+ msgid "Move to workspace ..."
+ msgstr ""
+ 
+-#: src/tl_menu.c:164
++#: src/tl_menu.c:176
+ msgid "Close"
+ msgstr ""
+ 
+-#: src/toolkit/primitives.c:282 src/toolkit/primitives.c:294
++#: src/toolkit/primitives.c:283 src/toolkit/primitives.c:295
+ msgid "Unnamed"
+ msgstr ""
+ 
+-#: src/toolkit/window.c:562
++#: src/toolkit/window.c:725
+ #, c-format
+ msgid "Unnamed window %p"
+ msgstr ""
+ 
+-#: src/wlmdock.c:1292
++#: src/wlmdock.c:1311
+ msgid "Remove"
+ msgstr ""
+ 
+-#: src/zones.c:999
++#: src/zones.c:1030
+ msgid ""
+ "1-9 or arrows to choose · Enter snaps · Tab changes the layout · Esc cancels"
+ msgstr ""
+ 
+-#: src/zones.c:1044
++#: src/zones.c:1075
+ msgid "Window layout: choose a layout, then a zone"
+ msgstr ""
+ 
+diff --git a/src/action.c b/src/action.c
+index c518479..9e005c5 100644
+--- a/src/action.c
++++ b/src/action.c
+@@ -112,6 +112,10 @@ static bool _wlmaker_keybindings_parse(
+ static double _wlmaker_action_axis_value(
+     const struct wlr_pointer_axis_event *wlr_pointer_axis_event_ptr,
+     _wlmaker_action_axis_t *axis_ptr);
++static char *_wlmaker_action_combo_text(
++    uint32_t modifiers,
++    xkb_keysym_t keysym,
++    _wlmaker_action_axis_t axis);
+ 
+ static bool _wlmaker_keybindings_bind_item(
+     const char *key_ptr,
+@@ -271,6 +275,39 @@ bool wlmaker_action_bind_more_keys(
+         keybindings_dict_ptr, _wlmaker_keybindings_bind_item, handle_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++char *wlmaker_action_shortcut(
++    const wlmaker_action_handle_t *handle_ptr,
++    wlmaker_action_t action,
++    const char *action_arg_ptr)
++{
++    const _wlmaker_action_binding_t *best_ptr = NULL;
++    int best_rank = 0;
++    for (bs_dequeue_node_t *qnode_ptr = handle_ptr->bindings.head_ptr;
++         NULL != qnode_ptr;
++         qnode_ptr = qnode_ptr->next_ptr) {
++        const _wlmaker_action_binding_t *binding_ptr = BS_CONTAINER_OF(
++            qnode_ptr, _wlmaker_action_binding_t, qnode);
++        if (binding_ptr->action != action) continue;
++        if ((NULL == binding_ptr->action_arg_ptr) !=
++            (NULL == action_arg_ptr)) continue;
++        if (NULL != action_arg_ptr &&
++            0 != strcmp(binding_ptr->action_arg_ptr, action_arg_ptr)) continue;
++
++        // Latin-1 keysyms are their characters.
++        int rank = __builtin_popcount(binding_ptr->combo.modifiers);
++        xkb_keysym_t keysym = binding_ptr->combo.keysym;
++        if (XKB_KEY_space > keysym || XKB_KEY_ydiaeresis < keysym) rank += 32;
++        if (NULL == best_ptr || rank < best_rank) {
++            best_ptr = binding_ptr;
++            best_rank = rank;
++        }
++    }
++    if (NULL == best_ptr) return NULL;
++    return _wlmaker_action_combo_text(
++        best_ptr->combo.modifiers, best_ptr->combo.keysym, best_ptr->axis);
++}
++
+ /* ------------------------------------------------------------------------- */
+ void wlmaker_action_unbind_keys(wlmaker_action_handle_t *handle_ptr)
+ {
+@@ -833,6 +870,85 @@ bool _wlmaker_keybindings_parse(
+                   _WLMAKER_ACTION_AXIS_NONE != *axis_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * Writes a combination the way keyboards are labeled, eg. "Ctrl+Alt+T".
++ *
++ * @param modifiers
++ * @param keysym
++ * @param axis                The wheel direction, instead of `keysym`.
++ *
++ * @return The text, to be released with free(), or NULL on error.
++ */
++char *_wlmaker_action_combo_text(
++    uint32_t modifiers,
++    xkb_keysym_t keysym,
++    _wlmaker_action_axis_t axis)
++{
++    static const struct { uint32_t modifier; const char *name_ptr; }
++    modifier_names[] = {
++        { WLR_MODIFIER_LOGO, "Super+" },
++        { WLR_MODIFIER_CTRL, "Ctrl+" },
++        { WLR_MODIFIER_ALT, "Alt+" },
++        { WLR_MODIFIER_SHIFT, "Shift+" },
++    };
++    static const char *wheel_names[] = {
++        [_WLMAKER_ACTION_AXIS_WHEEL_UP] = N_("Wheel up"),
++        [_WLMAKER_ACTION_AXIS_WHEEL_DOWN] = N_("Wheel down"),
++        [_WLMAKER_ACTION_AXIS_WHEEL_LEFT] = N_("Wheel left"),
++        [_WLMAKER_ACTION_AXIS_WHEEL_RIGHT] = N_("Wheel right"),
++    };
++    static const struct { xkb_keysym_t keysym; const char *name_ptr; }
++    key_names[] = {
++        { XKB_KEY_space, N_("Space") },
++        { XKB_KEY_Return, "Enter" },
++        { XKB_KEY_Escape, "Esc" },
++        { XKB_KEY_BackSpace, "Backspace" },
++        { XKB_KEY_Delete, "Del" },
++        { XKB_KEY_Left, N_("Left") },
++        { XKB_KEY_Up, N_("Up") },
++        { XKB_KEY_Right, N_("Right") },
++        { XKB_KEY_Down, N_("Down") },
++        { XKB_KEY_Page_Up, "PgUp" },
++        { XKB_KEY_Page_Down, "PgDn" },
++        { XKB_KEY_ISO_Left_Tab, "Tab" },
++        { XKB_KEY_XF86AudioMute, N_("Mute") },
++        { XKB_KEY_XF86AudioRaiseVolume, N_("Volume +") },
++        { XKB_KEY_XF86AudioLowerVolume, N_("Volume -") },
++    };
++
++    char key[64] = "";
++    const char *key_ptr = key;
++    if (_WLMAKER_ACTION_AXIS_NONE != axis) {
++        key_ptr = wlmaker_i18n(wheel_names[axis]);
++    } else {
++        // Other names are not translated: Print, Home, F12, ScreenSaver.
++        if (XKB_KEY_exclam <= keysym && XKB_KEY_ydiaeresis >= keysym) {
++            xkb_keysym_to_utf8(
++                xkb_keysym_to_upper(keysym), key, sizeof(key));
++        } else {
++            xkb_keysym_get_name(keysym, key, sizeof(key));
++            if (0 == strncmp(key, "XF86", 4)) key_ptr = key + 4;
++        }
++        for (size_t i = 0; i < sizeof(key_names) / sizeof(key_names[0]); ++i) {
++            if (key_names[i].keysym == keysym) {
++                key_ptr = wlmaker_i18n(key_names[i].name_ptr);
++            }
++        }
++    }
++
++    char text[128] = "";
++    size_t len = 0;
++    for (size_t i = 0;
++         i < sizeof(modifier_names) / sizeof(modifier_names[0]); ++i) {
++        if (0 == (modifiers & modifier_names[i].modifier)) continue;
++        len += snprintf(
++            text + len, sizeof(text) - len, "%s", modifier_names[i].name_ptr);
++    }
++    snprintf(text + len, sizeof(text) - len, "%s", key_ptr);
++    return logged_strdup(text);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Computes the scrolled amount of an axis event, in wheel notches.
+@@ -1216,6 +1332,7 @@ static void test_keybindings_formats(bs_test_t *test_ptr);
+ static void test_locked(bs_test_t *test_ptr);
+ static void test_workspace_index(bs_test_t *test_ptr);
+ static void test_wheel_bindings(bs_test_t *test_ptr);
++static void test_shortcut(bs_test_t *test_ptr);
+ 
+ /** Test cases for key bindings. */
+ static const bs_test_case_t   wlmaker_action_test_cases[] = {
+@@ -1225,6 +1342,7 @@ static const bs_test_case_t   wlmaker_action_test_cases[] = {
+     { true, "locked", test_locked },
+     { true, "workspace_index", test_workspace_index },
+     { true, "wheel_bindings", test_wheel_bindings },
++    { true, "shortcut", test_shortcut },
+     BS_TEST_CASE_SENTINEL()
+ };
+ 
+@@ -1529,6 +1647,62 @@ void test_workspace_index(bs_test_t *test_ptr)
+     wlmim_input_manager_destroy(server.input_manager_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Tests the text of the keys bound to an action, and which one is chosen. */
++void test_shortcut(bs_test_t *test_ptr)
++{
++    static const struct {
++        wlmaker_action_t action;
++        const char *arg_ptr;
++        const char *expected_ptr;
++    } cases[] = {
++        { WLMAKER_ACTION_SHELL_EXECUTE, "files", "Super+E" },
++        { WLMAKER_ACTION_SHELL_EXECUTE, "terminal", "Ctrl+Alt+T" },
++        { WLMAKER_ACTION_SHELL_EXECUTE, "sound", "AudioMedia" },
++        { WLMAKER_ACTION_SHELL_EXECUTE, "other", NULL },
++        { WLMAKER_ACTION_SHELL_EXECUTE, NULL, NULL },
++        { WLMAKER_ACTION_LOCK_SCREEN, NULL, "Super+Esc" },
++        { WLMAKER_ACTION_WORKSPACE_TO_NEXT, NULL, "Super+Ctrl+Shift+Right" },
++        { WLMAKER_ACTION_ZOOM_IN, NULL, "Ctrl++" },
++        { WLMAKER_ACTION_QUIT, NULL, NULL },
++    };
++    wlmaker_server_t server = {
++        .input_manager_ptr = wlmim_input_manager_create(
++            NULL, NULL, NULL, NULL, NULL, NULL, NULL)
++    };
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, server.input_manager_ptr);
++    const char *c =
++        "{ \"Logo+E\" = (ShellExecute, files);"
++        " \"Ctrl+Alt+Shift+x\" = (ShellExecute, terminal);"
++        " \"Alt+Ctrl+t\" = (ShellExecute, terminal);"
++        " \"F9\" = (ShellExecute, terminal);"
++        " \"XF86AudioMedia\" = (ShellExecute, sound);"
++        " \"Logo+Escape\" = LockScreen;"
++        " \"Shift+Ctrl+Logo+Right\" = WorkspaceNext;"
++        " \"Ctrl+WheelUp\" = ZoomIn;"
++        " \"Ctrl+plus\" = ZoomIn; }";
++    bspl_object_t *obj_ptr = bspl_create_object_from_plist_data(
++        (const uint8_t*)c, strlen(c));
++    wlmaker_action_handle_t *handle_ptr = wlmaker_action_bind_keys(
++        &server, bspl_dict_from_object(obj_ptr), false);
++    bspl_object_unref(obj_ptr);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, handle_ptr);
++
++    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
++        char *text_ptr = wlmaker_action_shortcut(
++            handle_ptr, cases[i].action, cases[i].arg_ptr);
++        if (NULL == cases[i].expected_ptr) {
++            BS_TEST_VERIFY_EQ(test_ptr, NULL, text_ptr);
++        } else {
++            BS_TEST_VERIFY_STREQ(
++                test_ptr, cases[i].expected_ptr, text_ptr);
++        }
++        free(text_ptr);
++    }
++    wlmaker_action_unbind_keys(handle_ptr);
++    wlmim_input_manager_destroy(server.input_manager_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** Tests wheel bindings: Matching of modifiers, direction and amounts. */
+ void test_wheel_bindings(bs_test_t *test_ptr)
+diff --git a/src/action.h b/src/action.h
+index 94cb865..94c154b 100644
+--- a/src/action.h
++++ b/src/action.h
+@@ -158,6 +158,23 @@ bool wlmaker_action_process_axis(
+     const struct wlr_pointer_axis_event *wlr_pointer_axis_event_ptr,
+     uint32_t modifiers);
+ 
++/**
++ * Returns the keys bound to the action, as text to show, eg. "Super+E".
++ *
++ * Of several, those with a key that prints a character come first (the one of
++ * a letter is found on any keyboard), then those with fewer modifiers.
++ *
++ * @param handle_ptr
++ * @param action
++ * @param action_arg_ptr      The argument bound with the action, or NULL.
++ *
++ * @return The text, to be released with free(), or NULL if none is bound.
++ */
++char *wlmaker_action_shortcut(
++    const wlmaker_action_handle_t *handle_ptr,
++    wlmaker_action_t action,
++    const char *action_arg_ptr);
++
+ /**
+  * Unbinds actions previously bound by @ref wlmaker_action_bind_keys.
+  *
+diff --git a/src/action_item.c b/src/action_item.c
+index 4575476..e051634 100644
+--- a/src/action_item.c
++++ b/src/action_item.c
+@@ -25,8 +25,10 @@
+ #include <stdbool.h>
+ #include <stdint.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <wayland-server-core.h>
+ 
++#include "input/manager.h"
+ #include "root_menu.h"
+ 
+ /* == Declarations ========================================================= */
+@@ -47,8 +49,20 @@ struct _wlmaker_action_item_t {
+     struct wl_listener        triggered_listener;
+     /** Listener for @ref wlmtk_menu_item_events_t::destroy. */
+     struct wl_listener        destroy_listener;
++    /** Node of @ref _wlmaker_action_items. */
++    bs_dllist_node_t          dlnode;
+ };
+ 
++/** All action items of menu items, to update the shortcuts they show. */
++static bs_dllist_t _wlmaker_action_items;
++
++static void _wlmaker_action_item_attach(
++    wlmaker_action_item_t *action_item_ptr);
++static void _wlmaker_action_item_detach(
++    wlmaker_action_item_t *action_item_ptr);
++static void _wlmaker_action_item_update_shortcut(
++    wlmaker_action_item_t *action_item_ptr);
++
+ static void _wlmaker_action_item_destroy(
+     wlmaker_action_item_t *action_item_ptr);
+ 
+@@ -87,14 +101,7 @@ wlmaker_action_item_t *wlmaker_action_item_create(
+         _wlmaker_action_item_destroy(action_item_ptr);
+         return NULL;
+     }
+-    wlmtk_util_connect_listener_signal(
+-        &wlmtk_menu_item_events(action_item_ptr->menu_item_ptr)->triggered,
+-        &action_item_ptr->triggered_listener,
+-        _wlmaker_action_item_handle_triggered);
+-    wlmtk_util_connect_listener_signal(
+-        &wlmtk_menu_item_events(action_item_ptr->menu_item_ptr)->destroy,
+-        &action_item_ptr->destroy_listener,
+-        _wlmaker_action_item_handle_destroy);
++    _wlmaker_action_item_attach(action_item_ptr);
+ 
+     if (!wlmtk_menu_item_set_text(action_item_ptr->menu_item_ptr, text_ptr)) {
+         _wlmaker_action_item_destroy(action_item_ptr);
+@@ -153,27 +160,70 @@ bool wlmaker_menu_item_bind_action(
+     action_item_ptr->server_ptr = server_ptr;
+ 
+     action_item_ptr->menu_item_ptr = BS_ASSERT_NOTNULL(menu_item_ptr);
++    _wlmaker_action_item_attach(action_item_ptr);
++
++    return true;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmaker_action_items_update_shortcuts(void)
++{
++    for (bs_dllist_node_t *dlnode_ptr = _wlmaker_action_items.head_ptr;
++         NULL != dlnode_ptr;
++         dlnode_ptr = dlnode_ptr->next_ptr) {
++        _wlmaker_action_item_update_shortcut(
++            BS_CONTAINER_OF(dlnode_ptr, wlmaker_action_item_t, dlnode));
++    }
++}
++
++/* == Local (static) methods =============================================== */
++
++/* ------------------------------------------------------------------------- */
++/** Follows the menu item, and shows the shortcut with it. */
++void _wlmaker_action_item_attach(wlmaker_action_item_t *action_item_ptr)
++{
+     wlmtk_util_connect_listener_signal(
+-        &wlmtk_menu_item_events(menu_item_ptr)->triggered,
++        &wlmtk_menu_item_events(action_item_ptr->menu_item_ptr)->triggered,
+         &action_item_ptr->triggered_listener,
+         _wlmaker_action_item_handle_triggered);
+     wlmtk_util_connect_listener_signal(
+-        &wlmtk_menu_item_events(menu_item_ptr)->destroy,
++        &wlmtk_menu_item_events(action_item_ptr->menu_item_ptr)->destroy,
+         &action_item_ptr->destroy_listener,
+         _wlmaker_action_item_handle_destroy);
++    bs_dllist_push_back(&_wlmaker_action_items, &action_item_ptr->dlnode);
++    _wlmaker_action_item_update_shortcut(action_item_ptr);
++}
+ 
+-    return true;
++/* ------------------------------------------------------------------------- */
++/** Undoes @ref _wlmaker_action_item_attach. */
++void _wlmaker_action_item_detach(wlmaker_action_item_t *action_item_ptr)
++{
++    bs_dllist_remove(&_wlmaker_action_items, &action_item_ptr->dlnode);
++    wlmtk_util_disconnect_listener(&action_item_ptr->destroy_listener);
++    wlmtk_util_disconnect_listener(&action_item_ptr->triggered_listener);
+ }
+ 
+-/* == Local (static) methods =============================================== */
++/* ------------------------------------------------------------------------- */
++/** Shows the keys bound to the item's action, or none before keys are bound. */
++void _wlmaker_action_item_update_shortcut(
++    wlmaker_action_item_t *action_item_ptr)
++{
++    if (NULL == action_item_ptr->server_ptr ||
++        NULL == action_item_ptr->server_ptr->action_handle_ptr) return;
++    char *shortcut_ptr = wlmaker_action_shortcut(
++        action_item_ptr->server_ptr->action_handle_ptr,
++        action_item_ptr->action,
++        action_item_ptr->action_arg_ptr);
++    wlmtk_menu_item_set_shortcut(action_item_ptr->menu_item_ptr, shortcut_ptr);
++    free(shortcut_ptr);
++}
+ 
+ /* ------------------------------------------------------------------------- */
+ /** dtor for @ref wlmaker_action_item_t. */
+ void _wlmaker_action_item_destroy(wlmaker_action_item_t *action_item_ptr)
+ {
+     if (NULL != action_item_ptr->menu_item_ptr) {
+-        wlmtk_util_disconnect_listener(&action_item_ptr->destroy_listener);
+-        wlmtk_util_disconnect_listener(&action_item_ptr->triggered_listener);
++        _wlmaker_action_item_detach(action_item_ptr);
+ 
+         wlmtk_menu_item_destroy(action_item_ptr->menu_item_ptr);
+         action_item_ptr->menu_item_ptr = NULL;
+@@ -218,8 +268,7 @@ void _wlmaker_action_item_handle_destroy(
+         listener_ptr, wlmaker_action_item_t, destroy_listener);
+ 
+     // Clear the reference to the menu item. It is already being destroyed.
+-    wlmtk_util_disconnect_listener(&action_item_ptr->destroy_listener);
+-    wlmtk_util_disconnect_listener(&action_item_ptr->triggered_listener);
++    _wlmaker_action_item_detach(action_item_ptr);
+     action_item_ptr->menu_item_ptr = NULL;
+     _wlmaker_action_item_destroy(action_item_ptr);
+ }
+@@ -229,12 +278,14 @@ void _wlmaker_action_item_handle_destroy(
+ static void _wlmaker_action_item_test_create(bs_test_t *test_ptr);
+ static void _wlmaker_action_item_test_menu_dtor(bs_test_t *test_ptr);
+ static void _wlmaker_action_item_test_bind(bs_test_t *test_ptr);
++static void _wlmaker_action_item_test_shortcut(bs_test_t *test_ptr);
+ 
+ /** Test cases for action items. */
+ static const bs_test_case_t   wlmaker_action_item_test_cases[] = {
+     { true, "create", _wlmaker_action_item_test_create },
+     { true, "menu_dtor", _wlmaker_action_item_test_menu_dtor },
+     { true, "bind", _wlmaker_action_item_test_bind },
++    { true, "shortcut", _wlmaker_action_item_test_shortcut },
+     BS_TEST_CASE_SENTINEL()
+ };
+ 
+@@ -311,4 +362,63 @@ void _wlmaker_action_item_test_bind(bs_test_t *test_ptr)
+     wlmtk_menu_style_ref_release(wlmtk_menu_style_to_ref(s));
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Binds `keys_ptr` as the server's keys, in place of the former ones. */
++static void _test_bind_keys(wlmaker_server_t *server_ptr, const char *keys_ptr)
++{
++    bspl_object_t *obj_ptr = bspl_create_object_from_plist_data(
++        (const uint8_t*)keys_ptr, strlen(keys_ptr));
++    wlmaker_action_handle_t *handle_ptr = wlmaker_action_bind_keys(
++        server_ptr, bspl_dict_from_object(obj_ptr), false);
++    bspl_object_unref(obj_ptr);
++    if (NULL != server_ptr->action_handle_ptr) {
++        wlmaker_action_unbind_keys(server_ptr->action_handle_ptr);
++    }
++    server_ptr->action_handle_ptr = handle_ptr;
++}
++
++/** Tests that items show the keys, and follow a change of the bindings. */
++void _wlmaker_action_item_test_shortcut(bs_test_t *test_ptr)
++{
++    struct wlmtk_menu_style *s = wlmtk_menu_style_create();
++    *s = _wlmaker_action_item_menu_style;
++    wlmaker_server_t server = {
++        .input_manager_ptr = wlmim_input_manager_create(
++            NULL, NULL, NULL, NULL, NULL, NULL, NULL)
++    };
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, server.input_manager_ptr);
++
++    // The root menu is created before the keys are bound.
++    wlmaker_action_item_t *ai_ptr = wlmaker_action_item_create(
++        "text", wlmtk_menu_style_to_ref(s),
++        WLMAKER_ACTION_LOCK_SCREEN, NULL, &server);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, ai_ptr);
++    wlmtk_menu_item_t *item_ptr = wlmaker_action_item_menu_item(ai_ptr);
++    BS_TEST_VERIFY_EQ(test_ptr, NULL, wlmtk_menu_item_get_shortcut(item_ptr));
++
++    _test_bind_keys(&server, "{ \"Logo+L\" = LockScreen; }");
++    wlmaker_action_items_update_shortcuts();
++    BS_TEST_VERIFY_STREQ(
++        test_ptr, "Super+L", wlmtk_menu_item_get_shortcut(item_ptr));
++
++    // A menu opened later shows them right away.
++    wlmtk_menu_item_t *later_item_ptr = wlmtk_menu_item_create(
++        wlmtk_menu_style_to_ref(s));
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, later_item_ptr);
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmaker_menu_item_bind_action(
++        later_item_ptr, WLMAKER_ACTION_LOCK_SCREEN, NULL, &server));
++    BS_TEST_VERIFY_STREQ(
++        test_ptr, "Super+L", wlmtk_menu_item_get_shortcut(later_item_ptr));
++    wlmtk_menu_item_destroy(later_item_ptr);
++
++    _test_bind_keys(&server, "{ \"Ctrl+q\" = Quit; }");
++    wlmaker_action_items_update_shortcuts();
++    BS_TEST_VERIFY_EQ(test_ptr, NULL, wlmtk_menu_item_get_shortcut(item_ptr));
++
++    wlmaker_action_unbind_keys(server.action_handle_ptr);
++    wlmim_input_manager_destroy(server.input_manager_ptr);
++    _wlmaker_action_item_destroy(ai_ptr);
++    wlmtk_menu_style_ref_release(wlmtk_menu_style_to_ref(s));
++}
++
+ /* == End of action_item.c ================================================= */
+diff --git a/src/action_item.h b/src/action_item.h
+index 7dde426..f4cc538 100644
+--- a/src/action_item.h
++++ b/src/action_item.h
+@@ -108,6 +108,12 @@ bool wlmaker_menu_item_bind_action(
+ /** Unit test set. */
+ extern const bs_test_set_t   wlmaker_action_item_test_set;
+ 
++/**
++ * Shows with each item the keys now bound to its action. To be called when
++ * the bindings of @ref wlmaker_server_t::action_handle_ptr changed.
++ */
++void wlmaker_action_items_update_shortcuts(void);
++
+ #ifdef __cplusplus
+ }  // extern "C"
+ #endif  // __cplusplus
+diff --git a/src/server.c b/src/server.c
+index 1277b7e..f005a5c 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -49,6 +49,7 @@
+ #undef WLR_USE_UNSTABLE
+ 
+ #include "action.h"
++#include "action_item.h"
+ #include "default_configuration.h"
+ #include "gtk_shell.h"
+ #include "input/manager.h"
+@@ -605,6 +606,7 @@ bool wlmaker_server_bind_keys(
+         wlmaker_action_unbind_keys(server_ptr->action_handle_ptr);
+     }
+     server_ptr->action_handle_ptr = handle_ptr;
++    wlmaker_action_items_update_shortcuts();
+     return true;
+ }
+ 
+diff --git a/src/toolkit/menu.c b/src/toolkit/menu.c
+index dd212f8..b161b80 100644
+--- a/src/toolkit/menu.c
++++ b/src/toolkit/menu.c
+@@ -350,6 +350,7 @@ void wlmtk_menu_add_item(wlmtk_menu_t *menu_ptr,
+         wlmtk_menu_item_element(menu_item_ptr));
+     wlmtk_menu_item_set_mode(menu_item_ptr, menu_ptr->mode);
+     wlmtk_menu_item_set_parent_menu(menu_item_ptr, menu_ptr);
++    wlmtk_menu_update_width(menu_ptr);
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -366,6 +367,25 @@ void wlmtk_menu_remove_item(wlmtk_menu_t *menu_ptr,
+     bs_dllist_remove(
+         &menu_ptr->items,
+         wlmtk_dlnode_from_menu_item(menu_item_ptr));
++    wlmtk_menu_update_width(menu_ptr);
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmtk_menu_update_width(wlmtk_menu_t *menu_ptr)
++{
++    int width = 0;
++    for (bs_dllist_node_t *dlnode_ptr = menu_ptr->items.head_ptr;
++         NULL != dlnode_ptr;
++         dlnode_ptr = dlnode_ptr->next_ptr) {
++        width = BS_MAX(width, wlmtk_menu_item_natural_width(
++                           wlmtk_menu_item_from_dlnode(dlnode_ptr)));
++    }
++    for (bs_dllist_node_t *dlnode_ptr = menu_ptr->items.head_ptr;
++         NULL != dlnode_ptr;
++         dlnode_ptr = dlnode_ptr->next_ptr) {
++        wlmtk_menu_item_set_width(
++            wlmtk_menu_item_from_dlnode(dlnode_ptr), width);
++    }
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+diff --git a/src/toolkit/menu_item.c b/src/toolkit/menu_item.c
+index 7aa02b1..eecaf01 100644
+--- a/src/toolkit/menu_item.c
++++ b/src/toolkit/menu_item.c
+@@ -28,6 +28,7 @@
+ #include <linux/input-event-codes.h>
+ #include <math.h>
+ #include <stdlib.h>
++#include <string.h>
+ 
+ #include "base.h"
+ #include "buffer.h"
+@@ -68,6 +69,12 @@ struct _wlmtk_menu_item_t {
+ 
+     /** Text to be shown for the menu item. */
+     char                      *text_ptr;
++    /** Keys that do the same as the item. NULL if none. */
++    char                      *shortcut_ptr;
++    /** Width that shows the item in full. */
++    int                       natural_width;
++    /** Width the item has. */
++    int                       width;
+     /** Mode of the menu (and the item). */
+     enum wlmtk_menu_mode      mode;
+ 
+@@ -97,6 +104,12 @@ struct _wlmtk_menu_item_t {
+     const struct wlmtk_menu_style *style_ptr;
+ };
+ 
++/** Space left and right of the text, in pixels. */
++#define _WLMTK_MENU_ITEM_PADDING 6
++/** Least space between the text and what is at the right of it, in pixels. */
++#define _WLMTK_MENU_ITEM_GAP 18
++
++static void _wlmtk_menu_item_update_width(wlmtk_menu_item_t *menu_item_ptr);
+ static bool _wlmtk_menu_item_redraw(
+     wlmtk_menu_item_t *menu_item_ptr,
+     const struct wlmtk_menu_item_style *style_ptr);
+@@ -117,6 +130,7 @@ static void _wlmtk_menu_item_draw_submenu_hint(
+ static void _wlmtk_menu_item_draw_indicator(
+     cairo_t *cairo_ptr,
+     const struct wlmtk_menu_item_style *style_ptr,
++    int width,
+     wlmtk_menu_item_indicator_t indicator,
+     bool checked,
+     uint32_t color);
+@@ -245,6 +259,7 @@ wlmtk_menu_item_t *wlmtk_menu_item_create(
+ 
+     // TODO(kaeser@gubbe.ch): Should not be required!
+     menu_item_ptr->enabled = true;
++    _wlmtk_menu_item_update_width(menu_item_ptr);
+     _wlmtk_menu_item_set_state(menu_item_ptr, WLMTK_MENU_ITEM_ENABLED);
+     _wlmtk_menu_item_redraw(menu_item_ptr, &menu_item_ptr->style_ptr->item);
+ 
+@@ -279,6 +294,8 @@ void wlmtk_menu_item_destroy(wlmtk_menu_item_t *menu_item_ptr)
+         free(menu_item_ptr->text_ptr);
+         menu_item_ptr->text_ptr = NULL;
+     }
++    free(menu_item_ptr->shortcut_ptr);
++    menu_item_ptr->shortcut_ptr = NULL;
+ 
+     wlr_buffer_drop_nullify(&menu_item_ptr->wlr_buffer_ptr);
+ 
+@@ -305,6 +322,7 @@ bool wlmtk_menu_item_set_style(
+     wlmtk_menu_style_ref_t *old_ref_ptr = menu_item_ptr->style_ref_ptr;
+     menu_item_ptr->style_ref_ptr = style_ref_ptr;
+     menu_item_ptr->style_ptr = wlmtk_menu_style_ref_retain(style_ref_ptr);
++    _wlmtk_menu_item_update_width(menu_item_ptr);
+ 
+     bool rv = true;
+     rv &= _wlmtk_menu_item_redraw(
+@@ -394,6 +412,7 @@ void wlmtk_menu_item_set_submenu(
+         wlmtk_menu_set_mode(menu_item_ptr->submenu_ptr, menu_item_ptr->mode);
+         wlmtk_menu_set_parent_item(submenu_ptr, menu_item_ptr);
+     }
++    _wlmtk_menu_item_update_width(menu_item_ptr);
+ 
+     _wlmtk_menu_item_redraw(menu_item_ptr, &menu_item_ptr->style_ptr->item);
+ }
+@@ -440,6 +459,7 @@ bool wlmtk_menu_item_set_text(
+ 
+     if (NULL != menu_item_ptr->text_ptr) free(menu_item_ptr->text_ptr);
+     menu_item_ptr->text_ptr = new_text_ptr;
++    _wlmtk_menu_item_update_width(menu_item_ptr);
+ 
+     return _wlmtk_menu_item_redraw(
+         menu_item_ptr,
+@@ -452,6 +472,57 @@ const char *wlmtk_menu_item_get_text(const wlmtk_menu_item_t *menu_item_ptr)
+     return menu_item_ptr->text_ptr;
+ }
+ 
++/* ------------------------------------------------------------------------- */
++bool wlmtk_menu_item_set_shortcut(
++    wlmtk_menu_item_t *menu_item_ptr,
++    const char *shortcut_ptr)
++{
++    const char *old_ptr = menu_item_ptr->shortcut_ptr;
++    if (old_ptr == shortcut_ptr) return true;
++    if (NULL != old_ptr && NULL != shortcut_ptr &&
++        0 == strcmp(old_ptr, shortcut_ptr)) return true;
++
++    char *new_shortcut_ptr = NULL;
++    if (NULL != shortcut_ptr) {
++        new_shortcut_ptr = logged_strdup(shortcut_ptr);
++        if (NULL == new_shortcut_ptr) return false;
++    }
++    free(menu_item_ptr->shortcut_ptr);
++    menu_item_ptr->shortcut_ptr = new_shortcut_ptr;
++    _wlmtk_menu_item_update_width(menu_item_ptr);
++
++    return _wlmtk_menu_item_redraw(
++        menu_item_ptr,
++        &menu_item_ptr->style_ptr->item);
++}
++
++/* ------------------------------------------------------------------------- */
++const char *wlmtk_menu_item_get_shortcut(
++    const wlmtk_menu_item_t *menu_item_ptr)
++{
++    return menu_item_ptr->shortcut_ptr;
++}
++
++/* ------------------------------------------------------------------------- */
++int wlmtk_menu_item_natural_width(const wlmtk_menu_item_t *menu_item_ptr)
++{
++    return menu_item_ptr->natural_width;
++}
++
++/* ------------------------------------------------------------------------- */
++void wlmtk_menu_item_set_width(wlmtk_menu_item_t *menu_item_ptr, int width)
++{
++    if (menu_item_ptr->width == width) return;
++    menu_item_ptr->width = width;
++    _wlmtk_menu_item_redraw(menu_item_ptr, &menu_item_ptr->style_ptr->item);
++    wlmtk_element_invalidate_parent_layout(
++        wlmtk_menu_item_element(menu_item_ptr));
++    if (WLMTK_MENU_ITEM_HIGHLIGHTED == menu_item_ptr->state &&
++        NULL != menu_item_ptr->submenu_ptr) {
++        _wlmtk_menu_item_place_submenu(menu_item_ptr);
++    }
++}
++
+ /* ------------------------------------------------------------------------- */
+ bool wlmtk_menu_item_set_indicator(
+     wlmtk_menu_item_t *menu_item_ptr,
+@@ -462,6 +533,7 @@ bool wlmtk_menu_item_set_indicator(
+         menu_item_ptr->checked == checked) return true;
+     menu_item_ptr->indicator = indicator;
+     menu_item_ptr->checked = checked;
++    _wlmtk_menu_item_update_width(menu_item_ptr);
+     return _wlmtk_menu_item_redraw(
+         menu_item_ptr,
+         &menu_item_ptr->style_ptr->item);
+@@ -559,6 +631,35 @@ wlmtk_element_t *wlmtk_menu_item_element(wlmtk_menu_item_t *menu_item_ptr)
+ 
+ /* == Local (static) methods =============================================== */
+ 
++/* ------------------------------------------------------------------------- */
++/** Measures the item, and has the menu adapt. The caller redraws the item. */
++void _wlmtk_menu_item_update_width(wlmtk_menu_item_t *menu_item_ptr)
++{
++    const struct wlmtk_menu_item_style *style_ptr =
++        &menu_item_ptr->style_ptr->item;
++    int width = 2 * _WLMTK_MENU_ITEM_PADDING;
++    if (NULL != menu_item_ptr->text_ptr) {
++        width += wlmaker_primitives_text_width(
++            &style_ptr->font, menu_item_ptr->text_ptr);
++    }
++    if (NULL != menu_item_ptr->submenu_ptr ||
++        WLMTK_MENU_ITEM_INDICATOR_NONE != menu_item_ptr->indicator) {
++        width += (int)style_ptr->height;
++    } else if (NULL != menu_item_ptr->shortcut_ptr) {
++        width += _WLMTK_MENU_ITEM_GAP + wlmaker_primitives_text_width(
++            &style_ptr->font, menu_item_ptr->shortcut_ptr);
++    }
++    // A message (eg. of a generator that failed) is not to fill the screen.
++    menu_item_ptr->natural_width = BS_MAX(
++        (int)style_ptr->width, BS_MIN(width, 2 * (int)style_ptr->width));
++
++    if (NULL != menu_item_ptr->menu_ptr) {
++        wlmtk_menu_update_width(menu_item_ptr->menu_ptr);
++    } else {
++        menu_item_ptr->width = menu_item_ptr->natural_width;
++    }
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Redraws the buffer for the menu item's current state, and shows it. An
+@@ -710,7 +811,7 @@ void _wlmtk_menu_item_element_get_dimensions(
+     }
+     if (NULL != left_ptr) *left_ptr = 0;
+     if (NULL != top_ptr) *top_ptr = 0;
+-    if (NULL != right_ptr) *right_ptr = menu_item_ptr->style_ptr->item.width;
++    if (NULL != right_ptr) *right_ptr = menu_item_ptr->width;
+     if (NULL != bottom_ptr) *bottom_ptr = menu_item_ptr->style_ptr->item.height;
+ }
+ 
+@@ -730,11 +831,11 @@ struct wlr_buffer *_wlmtk_menu_item_create_buffer(
+     const struct wlmtk_menu_item_style *style_ptr)
+ {
+     struct wlr_buffer *wlr_buffer_ptr = bs_gfxbuf_create_wlr_buffer(
+-        style_ptr->width, style_ptr->height);
++        menu_item_ptr->width, style_ptr->height);
+     if (NULL == wlr_buffer_ptr) {
+         bs_log(BS_ERROR,
+-               "Failed bs_gfxbuf_create_wlr_buffer(%"PRIu64",, %"PRIu64")",
+-               style_ptr->width, style_ptr->height);
++               "Failed bs_gfxbuf_create_wlr_buffer(%d, %"PRIu64")",
++               menu_item_ptr->width, style_ptr->height);
+         return NULL;
+     }
+ 
+@@ -766,17 +867,32 @@ struct wlr_buffer *_wlmtk_menu_item_create_buffer(
+         _wlmtk_menu_item_draw_submenu_hint(
+             cairo_ptr,
+             style_ptr,
+-            style_ptr->width - style_ptr->height * 0.6,
++            menu_item_ptr->width - style_ptr->height * 0.6,
+             style_ptr->height * 0.3);
+     } else if (WLMTK_MENU_ITEM_INDICATOR_NONE != menu_item_ptr->indicator) {
+         _wlmtk_menu_item_draw_indicator(
+-            cairo_ptr, style_ptr, menu_item_ptr->indicator,
+-            menu_item_ptr->checked, color);
++            cairo_ptr, style_ptr, menu_item_ptr->width,
++            menu_item_ptr->indicator, menu_item_ptr->checked, color);
++    } else if (NULL != menu_item_ptr->shortcut_ptr) {
++        int shortcut_x = menu_item_ptr->width - _WLMTK_MENU_ITEM_PADDING -
++            wlmaker_primitives_text_width(
++                &style_ptr->font, menu_item_ptr->shortcut_ptr);
++        wlmaker_primitives_draw_text(
++            cairo_ptr,
++            shortcut_x, 2 + style_ptr->font.size,
++            &style_ptr->font,
++            color,
++            menu_item_ptr->shortcut_ptr);
++        // A text wider than the item's limit ends before the shortcut.
++        cairo_rectangle(
++            cairo_ptr, 0, 0,
++            BS_MAX(0, shortcut_x - _WLMTK_MENU_ITEM_GAP), style_ptr->height);
++        cairo_clip(cairo_ptr);
+     }
+ 
+     wlmaker_primitives_draw_text(
+         cairo_ptr,
+-        6, 2 + style_ptr->font.size,
++        _WLMTK_MENU_ITEM_PADDING, 2 + style_ptr->font.size,
+         &style_ptr->font,
+         color,
+         text_ptr);
+@@ -831,6 +947,7 @@ void _wlmtk_menu_item_draw_submenu_hint(
+  *
+  * @param cairo_ptr
+  * @param style_ptr
++ * @param width               Width of the item.
+  * @param indicator
+  * @param checked
+  * @param color               Color of the check mark or the dot: The text's.
+@@ -838,13 +955,14 @@ void _wlmtk_menu_item_draw_submenu_hint(
+ void _wlmtk_menu_item_draw_indicator(
+     cairo_t *cairo_ptr,
+     const struct wlmtk_menu_item_style *style_ptr,
++    int width,
+     wlmtk_menu_item_indicator_t indicator,
+     bool checked,
+     uint32_t color)
+ {
+     double h = style_ptr->height;
+     double size = h * 0.5;
+-    double x = style_ptr->width - h * 0.35 - size;
++    double x = width - h * 0.35 - size;
+     double y = (h - size) / 2.0;
+     double lw = BS_MAX(1.0, (double)style_ptr->bezel_width);
+ 
+@@ -1023,6 +1141,7 @@ static void test_triggered(bs_test_t *test_ptr);
+ static void test_right_click(bs_test_t *test_ptr);
+ static void test_submenu_highlight(bs_test_t *test_ptr);
+ static void test_indicator(bs_test_t *test_ptr);
++static void test_width(bs_test_t *test_ptr);
+ 
+ /** Test cases */
+ static const bs_test_case_t _wlmtk_menu_item_test_cases[] = {
+@@ -1035,6 +1154,7 @@ static const bs_test_case_t _wlmtk_menu_item_test_cases[] = {
+     { 1, "right_click", test_right_click },
+     { 1, "submenu_highlight", test_submenu_highlight },
+     { 1, "indicator", test_indicator },
++    { 1, "width", test_width },
+     BS_TEST_CASE_SENTINEL()
+ };
+ 
+@@ -1167,7 +1287,8 @@ void test_pointer(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_EQ(test_ptr, NULL, item_ptr->wlr_buffer_ptr);
+     BS_TEST_VERIFY_EQ(test_ptr, NULL, item_ptr->super_buffer.wlr_buffer_ptr);
+     struct wlr_box box = wlmtk_element_get_dimensions_box(e);
+-    BS_TEST_VERIFY_EQ(test_ptr, 80, box.width);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, wlmtk_menu_item_natural_width(item_ptr), box.width);
+     BS_TEST_VERIFY_EQ(test_ptr, (int)s->item.height, box.height);
+     wlmtk_menu_set_open(menu_ptr, true);
+     BS_TEST_VERIFY_NEQ(test_ptr, NULL, item_ptr->wlr_buffer_ptr);
+@@ -1457,6 +1578,18 @@ void test_submenu_highlight(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_NEQ(
+         test_ptr, WLMTK_MENU_ITEM_HIGHLIGHTED, wlmtk_menu_item_get_state(s1));
+ 
++    // Then: The menu widens and narrows. The open submenu stays beside it.
++    int x, y;
++    wlmtk_menu_item_set_text(i1, "A title wider than the menu is by default");
++    int width = wlmtk_element_get_dimensions_box(
++        wlmtk_menu_item_element(i2)).width;
++    BS_TEST_VERIFY_TRUE(test_ptr, 200 < width);
++    wlmtk_element_get_position(wlmtk_menu_element(submenu_ptr), &x, &y);
++    BS_TEST_VERIFY_EQ(test_ptr, width, x);
++    wlmtk_menu_item_set_text(i1, "");
++    wlmtk_element_get_position(wlmtk_menu_element(submenu_ptr), &x, &y);
++    BS_TEST_VERIFY_EQ(test_ptr, 200, x);
++
+     // Then: Move pointer into submenu again. Release button. Must trigger.
+     mev = (wlmtk_pointer_motion_event_t){ .x = 209, .y = 36 };
+     BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_element_pointer_motion(me, &mev));
+@@ -1539,4 +1672,78 @@ void test_indicator(bs_test_t *test_ptr)
+     wlmtk_menu_style_ref_release(wlmtk_menu_style_to_ref(s));
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Tests that a menu is as wide as its widest item, with the shortcut. */
++void test_width(bs_test_t *test_ptr)
++{
++    struct wlmtk_menu_style *s = wlmtk_menu_style_create();
++    *s = _test_style;
++    wlmtk_menu_style_ref_t *sr = wlmtk_menu_style_to_ref(s);
++    wlmtk_menu_t *menu_ptr = wlmtk_menu_create(sr);
++    wlmtk_menu_item_t *i1_ptr = wlmtk_menu_item_create(sr);
++    wlmtk_menu_item_t *i2_ptr = wlmtk_menu_item_create(sr);
++    BS_TEST_VERIFY_TRUE_OR_RETURN(test_ptr, menu_ptr && i1_ptr && i2_ptr);
++    wlmtk_menu_add_item(menu_ptr, i1_ptr);
++    wlmtk_menu_add_item(menu_ptr, i2_ptr);
++    wlmtk_element_t *e1_ptr = wlmtk_menu_item_element(i1_ptr);
++    wlmtk_element_t *e2_ptr = wlmtk_menu_item_element(i2_ptr);
++
++    // Short texts: The width of the style.
++    wlmtk_menu_item_set_text(i1_ptr, "Lock");
++    wlmtk_menu_item_set_text(i2_ptr, "Quit");
++    BS_TEST_VERIFY_EQ(
++        test_ptr, 200, wlmtk_element_get_dimensions_box(e1_ptr).width);
++
++    // A shortcut that does not fit widens both, also while shown.
++    wlmtk_menu_set_open(menu_ptr, true);
++    wlmtk_menu_item_set_text(i1_ptr, "A somewhat longer title");
++    wlmtk_menu_item_set_shortcut(i1_ptr, "Super+Ctrl+Shift+L");
++    int width = wlmtk_element_get_dimensions_box(e1_ptr).width;
++    BS_TEST_VERIFY_TRUE(test_ptr, 200 < width && 400 >= width);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, width, wlmtk_element_get_dimensions_box(e2_ptr).width);
++    BS_TEST_VERIFY_EQ(test_ptr, width, i2_ptr->wlr_buffer_ptr->width);
++
++    // Without it, or without the item, the menu narrows again.
++    wlmtk_menu_item_set_shortcut(i1_ptr, NULL);
++    BS_TEST_VERIFY_TRUE(
++        test_ptr, width > wlmtk_element_get_dimensions_box(e2_ptr).width);
++    wlmtk_menu_item_set_shortcut(i1_ptr, "Super+Ctrl+Shift+L");
++    wlmtk_menu_remove_item(menu_ptr, i1_ptr);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, 200, wlmtk_element_get_dimensions_box(e2_ptr).width);
++
++    // No menu grows without limit.
++    char text[200];
++    memset(text, 'W', sizeof(text) - 1);
++    text[sizeof(text) - 1] = '\0';
++    wlmtk_menu_item_set_text(i2_ptr, text);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, 400, wlmtk_element_get_dimensions_box(e2_ptr).width);
++
++    // The shortcut looks the same beside any text that is cut off.
++    wlmtk_menu_item_set_shortcut(i2_ptr, "Super+L");
++    int shortcut_width = _WLMTK_MENU_ITEM_PADDING + _WLMTK_MENU_ITEM_GAP +
++        wlmaker_primitives_text_width(&s->item.font, "Super+L");
++    struct wlr_buffer *first_ptr = wlr_buffer_lock(i2_ptr->wlr_buffer_ptr);
++    memset(text, 'M', sizeof(text) - 1);
++    wlmtk_menu_item_set_text(i2_ptr, text);
++    bs_gfxbuf_t *g1_ptr = bs_gfxbuf_from_wlr_buffer(first_ptr);
++    bs_gfxbuf_t *g2_ptr = bs_gfxbuf_from_wlr_buffer(i2_ptr->wlr_buffer_ptr);
++    BS_TEST_VERIFY_NEQ(test_ptr, first_ptr, i2_ptr->wlr_buffer_ptr);
++    for (unsigned y = 0; y < g1_ptr->height; ++y) {
++        size_t begin = (y + 1) * g1_ptr->pixels_per_line -
++            (g1_ptr->pixels_per_line - g1_ptr->width) - shortcut_width;
++        BS_TEST_VERIFY_EQ(
++            test_ptr, 0,
++            memcmp(g1_ptr->data_ptr + begin, g2_ptr->data_ptr + begin,
++                   shortcut_width * sizeof(uint32_t)));
++    }
++    wlr_buffer_unlock(first_ptr);
++
++    wlmtk_menu_item_destroy(i1_ptr);
++    wlmtk_menu_destroy(menu_ptr);
++    wlmtk_menu_style_ref_release(sr);
++}
++
+ /* == End of menu_item.c =================================================== */
+diff --git a/src/toolkit/primitives.c b/src/toolkit/primitives.c
+index a3994ef..637f578 100644
+--- a/src/toolkit/primitives.c
++++ b/src/toolkit/primitives.c
+@@ -23,6 +23,7 @@
+ 
+ #include <libbase/libbase.h>
+ #include <libintl.h>
++#include <math.h>
+ #include <stddef.h>
+ 
+ /** Space between the title and the ends of the title bar, in pixels. */
+@@ -337,6 +338,27 @@ void wlmaker_primitives_draw_text(
+     cairo_restore(cairo_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++int wlmaker_primitives_text_width(
++    const wlmtk_style_font_t *font_style_ptr,
++    const char *text_ptr)
++{
++    cairo_surface_t *surface_ptr = cairo_image_surface_create(
++        CAIRO_FORMAT_A8, 1, 1);
++    cairo_t *cairo_ptr = cairo_create(surface_ptr);
++    cairo_select_font_face(
++        cairo_ptr,
++        font_style_ptr->face,
++        CAIRO_FONT_SLANT_NORMAL,
++        wlmtk_style_font_weight_cairo_from_wlmtk(font_style_ptr->weight));
++    cairo_set_font_size(cairo_ptr, font_style_ptr->size);
++    cairo_text_extents_t extents;
++    cairo_text_extents(cairo_ptr, text_ptr, &extents);
++    cairo_destroy(cairo_ptr);
++    cairo_surface_destroy(surface_ptr);
++    return (int)ceil(extents.x_advance);
++}
++
+ /* == Local (static) methods =============================================== */
+ 
+ static void test_fill(bs_test_t *test_ptr);
+diff --git a/src/wlmaker.c b/src/wlmaker.c
+index bbf1a03..81d4efb 100644
+--- a/src/wlmaker.c
++++ b/src/wlmaker.c
+@@ -43,6 +43,7 @@
+ 
+ #include "../share/theme.h"  // IWYU pragma: keep
+ #include "action.h"
++#include "action_item.h"
+ #include "backend/backend.h"
+ #include "clip.h"
+ #include "config.h"
+@@ -443,6 +444,7 @@ int main(__UNUSED__ int argc, __UNUSED__ const char **argv)
+         bs_log(BS_ERROR, "Failed to bind keys.");
+         return EXIT_FAILURE;
+     }
++    wlmaker_action_items_update_shortcuts();
+ 
+     // SIGHUP reloads the configuration. The signal is blocked for regular
+     // delivery: Not for launched programs.

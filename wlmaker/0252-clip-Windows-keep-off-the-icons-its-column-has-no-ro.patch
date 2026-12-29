@@ -1,0 +1,154 @@
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Mon, 28 Dec 2026 17:00:00 -0300
+Subject: [PATCH] clip: Windows keep off the icons its column has no room for
+
+On a low screen, or with a panel along the bottom, the icons of the Clip
+that don't fit in its column go to lanes beside it. The lanes reserve no
+room, as Window Maker's icons beside the Clip, so windows opened with
+their left side under icons nobody had put there.
+
+The Clip's dock now reserves the lanes up to the last of these icons. The
+lanes with icons put there by hand still let the windows go below.
+---
+--- a/include/toolkit/dock.h
++++ b/include/toolkit/dock.h
+@@ -60,6 +60,11 @@
+      * Eg. for placing launchers adjacent to the Clip. Optional.
+      */
+     bool                      overlay;
++    /**
++     * Room to keep windows off beyond the dock's own depth, in pixels.
++     * Optional, defaults to 0. Without effect for an overlay.
++     */
++    int                       reserve;
+ } wlmtk_dock_positioning_t;
+ 
+ /** Styling information for the dock. */
+--- a/src/clip.c
++++ b/src/clip.c
+@@ -239,6 +239,11 @@
+     wlmaker_clip_grid_t       grid;
+     /** For each icon of the grid: Whether its cell was not stored. */
+     bool                      *grid_derived_ptr;
++    /**
++     * Highest lane of the icons that are not in a cell stored: The column had
++     * no room for them. Windows keep off the lanes up to there.
++     */
++    int                       overflow_lane;
+     /** Lanes 1 .. of the grid. Lane 0 is the Clip's own dock. */
+     wlmaker_clip_lane_t       *lanes_ptr;
+     /** Number of lanes in @ref wlmaker_clip_t::lanes_ptr. */
+@@ -3038,7 +3043,8 @@
+         .anchor = place_ptr->anchor,
+         .margin = place_ptr->offset + slot * pitch,
+         .edge_offset = place_ptr->inset + lane * pitch,
+-        .overlay = dock || 0 < lane || 0 < place_ptr->inset };
++        .overlay = dock || 0 < lane || 0 < place_ptr->inset,
++        .reserve = dock ? 0 : clip_ptr->overflow_lane * pitch };
+ }
+ 
+ /* ------------------------------------------------------------------------- */
+@@ -3053,7 +3059,8 @@
+         current_ptr->anchor == positioning_ptr->anchor &&
+         current_ptr->margin == positioning_ptr->margin &&
+         current_ptr->edge_offset == positioning_ptr->edge_offset &&
+-        current_ptr->overlay == positioning_ptr->overlay) return;
++        current_ptr->overlay == positioning_ptr->overlay &&
++        current_ptr->reserve == positioning_ptr->reserve) return;
+     if (!wlmtk_dock_set_positioning(dock_ptr, positioning_ptr)) {
+         bs_log(BS_WARNING, "Failed to move dock %p to edge 0x%"PRIx32
+                ", anchor 0x%"PRIx32, dock_ptr, positioning_ptr->edge,
+@@ -3715,15 +3722,19 @@
+     size_t n = nl + nd;
+     wlmaker_clip_cell_t *cells_ptr = NULL;
+     bool *stored_ptr = NULL;
++    bool *moved_ptr = NULL;
+     size_t *order_ptr = NULL;
+     if (0 < n) {
+         cells_ptr = logged_calloc(n, sizeof(wlmaker_clip_cell_t));
+         stored_ptr = logged_calloc(n, sizeof(bool));
++        moved_ptr = logged_calloc(n, sizeof(bool));
+         order_ptr = logged_calloc(n, sizeof(size_t));
+-        if (NULL == cells_ptr || NULL == stored_ptr || NULL == order_ptr) {
++        if (NULL == cells_ptr || NULL == stored_ptr || NULL == moved_ptr ||
++            NULL == order_ptr) {
+             // Keeps the grid as it was.
+             if (NULL != cells_ptr) free(cells_ptr);
+             if (NULL != stored_ptr) free(stored_ptr);
++            if (NULL != moved_ptr) free(moved_ptr);
+             if (NULL != order_ptr) free(order_ptr);
+             return;
+         }
+@@ -3775,8 +3786,16 @@
+         wlmaker_clip_grid_bounds(corner, b.x, b.y, size, pitch,
+                                  &area, &grid.lanes, &grid.slots);
+     }
+-    wlmaker_clip_grid_resolve(&grid, stored_ptr, order_ptr, NULL);
++    wlmaker_clip_grid_resolve(&grid, stored_ptr, order_ptr, moved_ptr);
+     free(order_ptr);
++    clip_ptr->overflow_lane = 0;
++    for (size_t i = 0; i < n; ++i) {
++        if (moved_ptr[i]) {
++            clip_ptr->overflow_lane = BS_MAX(
++                clip_ptr->overflow_lane, cells_ptr[i].lane);
++        }
++    }
++    if (NULL != moved_ptr) free(moved_ptr);
+ 
+     if (NULL != clip_ptr->grid.cells_ptr) free(clip_ptr->grid.cells_ptr);
+     if (NULL != clip_ptr->grid_derived_ptr) free(clip_ptr->grid_derived_ptr);
+--- a/src/toolkit/dock.c
++++ b/src/toolkit/dock.c
+@@ -505,6 +505,9 @@
+     // the layer shell's exclusive zone of -1.
+     if (dock_ptr->dock_positioning.overlay) {
+         panel_positioning_ptr->exclusive_zone = -1;
++    } else {
++        panel_positioning_ptr->exclusive_zone +=
++            dock_ptr->dock_positioning.reserve;
+     }
+     return true;
+ }
+@@ -534,6 +537,7 @@
+ static void test_move_tile(bs_test_t *test_ptr);
+ static void test_set_positioning(bs_test_t *test_ptr);
+ static void test_edge_offset(bs_test_t *test_ptr);
++static void test_reserve(bs_test_t *test_ptr);
+ 
+ /** Test cases */
+ static const bs_test_case_t _wlmtk_dock_test_cases[] = {
+@@ -541,6 +545,7 @@
+     { 1, "move_tile", test_move_tile },
+     { 1, "set_positioning", test_set_positioning },
+     { 1, "edge_offset", test_edge_offset },
++    { 1, "reserve", test_reserve },
+     BS_TEST_CASE_SENTINEL()
+ };
+ 
+@@ -704,4 +709,26 @@
+     wlmtk_dock_destroy(dock_ptr);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Tests the room kept beyond the dock's depth. */
++void test_reserve(bs_test_t *test_ptr)
++{
++    wlmtk_dock_positioning_t pos = {
++        .edge = WLR_EDGE_LEFT, .anchor = WLR_EDGE_TOP };
++    struct wlmtk_dock_style style = {};
++    wlmtk_dock_t *dock_ptr = wlmtk_dock_create(&pos, &style);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, dock_ptr);
++    wlmtk_panel_positioning_t p = {};
++    BS_TEST_VERIFY_TRUE(test_ptr, _wlmtk_dock_positioning(dock_ptr, &p));
++    int zone = p.exclusive_zone;
++    BS_TEST_VERIFY_TRUE(test_ptr, 0 < zone);
++
++    pos.reserve = 65;
++    BS_TEST_VERIFY_TRUE(test_ptr, wlmtk_dock_set_positioning(dock_ptr, &pos));
++    p = (wlmtk_panel_positioning_t){};
++    BS_TEST_VERIFY_TRUE(test_ptr, _wlmtk_dock_positioning(dock_ptr, &p));
++    BS_TEST_VERIFY_EQ(test_ptr, zone + 65, p.exclusive_zone);
++    wlmtk_dock_destroy(dock_ptr);
++}
++
+ /* == End of dock.c ======================================================== */

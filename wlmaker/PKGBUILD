@@ -587,6 +587,19 @@
 #   0251  Cada cópia de um dockapp tem um nome ("wmcube:2"): a Central de
 #         DockApps põe o mesmo mais de uma vez, e no login cada uma volta ao
 #         seu lugar (zwlmaker_dock_control_v1 versão 2)
+#   0252  Quando a coluna do Clip não tem altura para todos os ícones, as
+#         janelas ficam ao lado dos que passaram para outra coluna, e não
+#         embaixo deles; os postos ali à mão seguem sem reservar espaço
+#   0253  O menu de uma janela fica na área livre: junto do Dock, a ponta
+#         dele ficava embaixo, com o texto cortado
+#   0254  O teclado virtual acoplado cobre os docks, como no Window Maker, em
+#         vez de empilhar a altura dele na do Dock com Abas
+#   0255  Cada item de menu mostra à direita as teclas da mesma ação, lidas dos
+#         atalhos em vigor, como no Window Maker
+#   0256  Quem observa o ponteiro sabe onde ele está sem esperar que se mova: a
+#         lupa abria no canto da tela
+#   0257  A cópia de um dockapp volta à célula dela mesmo depois de outra
+#         cópia ser tirada
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
@@ -596,7 +609,7 @@
 #         wlmaker
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=38
+pkgrel=43
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -877,6 +890,12 @@ _patches=(
   0249-toolkit-A-mapped-dialog-can-still-say-whose-it-is.patch
   0250-toolkit-A-game-that-opens-at-the-size-of-the-output-.patch
   0251-clip-Copies-of-a-dock-app-have-a-name-each.patch
+  0252-clip-Windows-keep-off-the-icons-its-column-has-no-ro.patch
+  0253-xdg_popup-A-window-s-menu-stays-beside-the-docks.patch
+  0254-layer-An-on-screen-keyboard-covers-the-docks-at-its.patch
+  0255-menu-An-item-shows-the-keys-of-its-action.patch
+  0256-input_observation-Tells-the-position-of-a-pointer-at.patch
+  0257-clip-A-copy-of-a-dock-app-goes-back-to-its-cell.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -1132,6 +1151,12 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             '51dcb0d1dae54cb0f5a683e677558001960f1c2a00e9e665d79c2c38df1ea071'
             '7dacab9ebed2b90e9fdf3cc90eed44448f751f662c1dfd66435be413bc132666'
             'e0ae3ba708a29ae40ff757f9b8b93b387b5ef7078f14f8f4a3c61a69aa6728b7'
+            '47de3ec61e6a8965a70b66f2292305f71580a3a3582ddfd7469bd20125c2a7a2'
+            'cced9021b301542a97a97976bf4f315d8b9cbd802e7296affbfb9ab0c447742a'
+            '73762af41bba170df655d8cc60ac24b4974ba0983f0dabb8c440611cae19aaab'
+            '905c827f7074d85e24e119e0bf8826b4cf673057b285e80264ad59a5bd5c75e2'
+            '2bfdaf21ba181d14556da83cabbc93556ee4ca6c6eec41eb3accecb1cad93bae'
+            '03edbb9e45023601805466b4ab35cfe4b64f034948d10b230522b343c5740d71'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5'

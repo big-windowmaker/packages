@@ -1,0 +1,391 @@
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Tue, 29 Dec 2026 01:50:00 -0300
+Subject: [PATCH] rootmenu: write the shortcuts as on the keyboard, and all of them
+
+A shortcut was shown as "^M1+t" or "M4+XF86AudioMute". It is now
+"Ctrl+Alt+T", with the modifiers always in the same order and the names
+of the keys translated.
+
+An EXEC entry without a SHORTCUT also tells the key that runs the same
+command: one of CommandKeys, or one that another client grabbed and lists
+in the property _WMAKER_COMMAND_KEYS of the root window. The menu follows
+the property the next time it opens.
+---
+diff --git a/NEWS b/NEWS
+index bcaab425..24c27eb5 100644
+--- a/NEWS
++++ b/NEWS
+@@ -29,6 +29,17 @@ is written.
+ A command key hides a shortcut on the same key, with a warning.
+ 
+ 
++Shortcuts of the root menu
++--------------------------
++
++The root menu writes a shortcut as it is on the keyboard, "Ctrl+Alt+T"
++instead of "^M1+t"; "ModifierKeyShortLabels" still changes the names of the
++modifiers. An EXEC entry without a SHORTCUT also shows the key that runs the
++same command elsewhere: in CommandKeys, or in another program that lists its
++keys in the _WMAKER_COMMAND_KEYS property of the root window, UTF8_STRING,
++one "command<Tab>key" per line, the key as in "Mod4+Shift+z".
++
++
+ Directional window focus
+ ------------------------
+ 
+diff --git a/po/es.po b/po/es.po
+index 4e2a498b..32bbb7b7 100644
+--- a/po/es.po
++++ b/po/es.po
+@@ -1832,3 +1832,35 @@ msgstr "Nuevo"
+ #: ../src/workspace.c:714
+ msgid "Destroy Last"
+ msgstr "Destruir el último"
++
++#: ../src/misc.c
++msgid "Left"
++msgstr "Izquierda"
++
++#: ../src/misc.c
++msgid "Right"
++msgstr "Derecha"
++
++#: ../src/misc.c
++msgid "Up"
++msgstr "Arriba"
++
++#: ../src/misc.c
++msgid "Down"
++msgstr "Abajo"
++
++#: ../src/misc.c
++msgid "Wheel up"
++msgstr "Rueda arriba"
++
++#: ../src/misc.c
++msgid "Wheel down"
++msgstr "Rueda abajo"
++
++#: ../src/misc.c
++msgid "Space"
++msgstr "Espacio"
++
++#: ../src/misc.c
++msgid "Mute"
++msgstr "Silencio"
+diff --git a/po/pt_BR.po b/po/pt_BR.po
+index 9d87c4e4..7b6529c8 100644
+--- a/po/pt_BR.po
++++ b/po/pt_BR.po
+@@ -2225,6 +2225,38 @@ msgid "Can't convert keymask 0x%04X to a shortcut label"
+ msgstr ""
+ "Não foi possível converter a máscara de teclas 0x%04X num rótulo de atalho"
+ 
++#: ../src/misc.c
++msgid "Left"
++msgstr "Esquerda"
++
++#: ../src/misc.c
++msgid "Right"
++msgstr "Direita"
++
++#: ../src/misc.c
++msgid "Up"
++msgstr "Acima"
++
++#: ../src/misc.c
++msgid "Down"
++msgstr "Abaixo"
++
++#: ../src/misc.c
++msgid "Wheel up"
++msgstr "Roda acima"
++
++#: ../src/misc.c
++msgid "Wheel down"
++msgstr "Roda abaixo"
++
++#: ../src/misc.c
++msgid "Space"
++msgstr "Espaço"
++
++#: ../src/misc.c
++msgid "Mute"
++msgstr "Mudo"
++
+ #, c-format
+ #~ msgid "could not load domain %s from global defaults database (%s)"
+ #~ msgstr ""
+diff --git a/src/commandkeys.c b/src/commandkeys.c
+index d86d3d00..df6ac073 100644
+--- a/src/commandkeys.c
++++ b/src/commandkeys.c
+@@ -31,6 +31,7 @@
+ #include "framewin.h"
+ #include "stacking.h"
+ #include "main.h"
++#include "misc.h"
+ #include "keybind.h"
+ #include "startup.h"
+ #include "xmodifier.h"
+@@ -87,6 +88,10 @@ static WMHandlerID keymapTimer = NULL;
+ /* The keys were compared to the shortcuts since they were set */
+ static Bool conflictsChecked = False;
+ 
++/* _WMAKER_COMMAND_KEYS as last read, and whether CommandKeys were set since */
++static char *foreignKeys = NULL;
++static Bool labelsChanged = True;
++
+ static void runCommand(WScreen *scr, const char *command)
+ {
+ 	WWindow *wwin = scr->focused_window;
+@@ -266,6 +271,7 @@ void wCommandKeysSet(WMPropList *dict)
+ 	CommandKey *ptr;
+ 	int i;
+ 
++	labelsChanged = True;
+ 	while (commandKeys) {
+ 		ptr = commandKeys;
+ 		commandKeys = ptr->next;
+@@ -411,3 +417,57 @@ Bool wCommandKeysHandle(WScreen *scr, XKeyEvent *event, unsigned int modifiers)
+ 		runCommand(scr, ptr->command);
+ 	return True;
+ }
++
++Bool wCommandKeyLabelsUpdate(WScreen *scr)
++{
++	Atom property = XInternAtom(dpy, "_WMAKER_COMMAND_KEYS", False);
++	Atom type;
++	int format;
++	unsigned long count, left;
++	unsigned char *data = NULL;
++	Bool changed = labelsChanged;
++
++	if (XGetWindowProperty(dpy, scr->root_win, property, 0, 4096, False,
++			       XInternAtom(dpy, "UTF8_STRING", False), &type, &format,
++			       &count, &left, &data) == Success && data && format != 8) {
++		XFree(data);
++		data = NULL;
++	}
++	if (strcmp(data ? (char *) data : "", foreignKeys ? foreignKeys : "") != 0) {
++		wfree(foreignKeys);
++		foreignKeys = data ? wstrdup((char *) data) : NULL;
++		changed = True;
++	}
++	if (data)
++		XFree(data);
++	labelsChanged = False;
++	return changed;
++}
++
++char *wCommandKeyLabel(const char *command)
++{
++	char buf[MAX_SHORTCUT_LENGTH];
++	size_t length = strlen(command);
++	const char *line;
++	CommandKey *ptr;
++
++	for (ptr = commandKeys; ptr; ptr = ptr->next)
++		if (strcmp(ptr->command, command) == 0
++		    && GetCanonicalShortcutLabel(ptr->modifier, ptr->keysym, buf, sizeof(buf)))
++			return GetShortcutString(buf);
++
++	for (line = foreignKeys; line; line = strchr(line, '\n')) {
++		size_t end;
++
++		if (*line == '\n')
++			line++;
++		end = strcspn(line, "\n");
++		if (end > length + 1 && end - length - 1 < sizeof(buf)
++		    && strncmp(line, command, length) == 0 && line[length] == '\t') {
++			memcpy(buf, line + length + 1, end - length - 1);
++			buf[end - length - 1] = '\0';
++			return GetShortcutString(buf);
++		}
++	}
++	return NULL;
++}
+diff --git a/src/commandkeys.h b/src/commandkeys.h
+index a963e95e..a7672cc3 100644
+--- a/src/commandkeys.h
++++ b/src/commandkeys.h
+@@ -55,4 +55,15 @@ void wCommandKeysGrab(Window window);
+ /* Handle a key press or release; True if it was one of the keys */
+ Bool wCommandKeysHandle(WScreen *scr, XKeyEvent *event, unsigned int modifiers);
+ 
++/*
++ * The keys that run the command, as text to show in a menu, or NULL: those of
++ * CommandKeys, or the ones another client grabbed and tells about in the
++ * property _WMAKER_COMMAND_KEYS (UTF8_STRING) of the root window. It has a line
++ * for each command: the command, a tab and the keys, as "Mod4+Shift+z".
++ */
++char *wCommandKeyLabel(const char *command);
++
++/* Reads that property. True if labels may differ since the last call. */
++Bool wCommandKeyLabelsUpdate(WScreen *scr);
++
+ #endif
+diff --git a/src/defaults.c b/src/defaults.c
+index 654463d8..6faf3ee3 100644
+--- a/src/defaults.c
++++ b/src/defaults.c
+@@ -637,7 +637,7 @@ WDefaultEntry optionList[] = {
+ 	    NULL, getPropList, setSwPOptions, NULL, NULL},
+ 	{"ModifierKeyLabels", "(\"Shift+\", \"Control+\", \"Mod1+\", \"Mod2+\", \"Mod3+\", \"Mod4+\", \"Mod5+\")", &wPreferences,
+ 	    NULL, getPropList, setModifierKeyLabels, NULL, NULL},
+-	{"ModifierKeyShortLabels", "(\"Sh+\", \"^\", \"M1+\", \"M2+\", \"M3+\", \"M4+\", \"M5+\", \"M+\", \"A+\")", &wPreferences,
++	{"ModifierKeyShortLabels", "(\"Shift+\", \"Ctrl+\", \"Alt+\", \"Mod2+\", \"Mod3+\", \"Super+\", \"Mod5+\", \"Meta+\", \"Alt+\")", &wPreferences,
+ 	    NULL, getPropList, setModifierShortKeyLabels, NULL, NULL},
+ 	{"FrameBorderWidth", "1", NULL,
+ 	    NULL, getInt, setFrameBorderWidth, NULL, NULL},
+diff --git a/src/misc.c b/src/misc.c
+index 6396ff0d..223c59b9 100644
+--- a/src/misc.c
++++ b/src/misc.c
+@@ -877,33 +877,83 @@ Bool GetCanonicalShortcutLabel(unsigned int modifiers, KeySym ksym, char *buf, s
+ 	return True;
+ }
+ 
++/* The name of a key (a keysym, or a direction of the wheel) as keyboards are labeled */
++static char *keyLabel(const char *key)
++{
++	static const struct {
++		const char *key;
++		const char *label;
++	} labels[] = {
++		{ "space",          N_("Space")      },
++		{ "Return",         "Enter"          },
++		{ "Escape",         "Esc"            },
++		{ "BackSpace",      "Backspace"      },
++		{ "Delete",         "Del"            },
++		{ "ISO_Left_Tab",   "Tab"            },
++		{ "Left",           N_("Left")       },
++		{ "Up",             N_("Up")         },
++		{ "Right",          N_("Right")      },
++		{ "Down",           N_("Down")       },
++		{ "Prior",          "PgUp"           },
++		{ "Page_Up",        "PgUp"           },
++		{ "Next",           "PgDn"           },
++		{ "Page_Down",      "PgDn"           },
++		{ "equal",          "="              },
++		{ "minus",          "-"              },
++		{ "plus",           "+"              },
++		{ "bracketleft",    "["              },
++		{ "bracketright",   "]"              },
++		{ "XF86AudioMute",  N_("Mute")       },
++		{ "WheelUp",        N_("Wheel up")   },
++		{ "WheelDown",      N_("Wheel down") }
++	};
++	char *label;
++	size_t i;
++
++	for (i = 0; i < wlengthof(labels); i++)
++		if (strcmp(key, labels[i].key) == 0)
++			return wstrdup(_(labels[i].label));
++
++	if (strncmp(key, "XF86", 4) == 0)
++		key += 4;
++	label = wstrdup(key);
++	if (label[0] >= 'a' && label[0] <= 'z' && label[1] == '\0')
++		label[0] -= 'a' - 'A';
++	return label;
++}
++
+ char *GetShortcutString(const char *shortcut)
+ {
++	static const int order[] = {
++		Mod4Mask, ControlMask, Mod1Mask, ShiftMask, Mod2Mask, Mod3Mask, Mod5Mask
++	};
+ 	char *buffer = NULL;
+ 	char *k, *tmp, *text;
++	int modifiers = 0;
++	size_t i;
+ 
+ 	tmp = text = wstrdup(shortcut);
+ 
+-	/* get modifiers */
+ 	while ((k = strchr(text, '+')) != NULL) {
+ 		int mod;
+-		const char *lbl;
+ 
+ 		*k = 0;
+ 		mod = wXModifierFromKey(text);
+ 		if (mod < 0) {
+-			wfree(buffer);
++			wfree(tmp);
+ 			return wstrdup("bug");
+ 		}
+-		lbl = wXModifierToShortcutLabel(mod);
+-		if (lbl)
+-			buffer = wstrappend(buffer, lbl);
+-		else
+-			buffer = wstrappend(buffer, text);
++		modifiers |= mod;
+ 		text = k + 1;
+ 	}
+ 
++	for (i = 0; i < wlengthof(order); i++)
++		if (modifiers & order[i])
++			buffer = wstrappend(buffer, wXModifierToShortcutLabel(order[i]));
++
++	text = keyLabel(text);
+ 	buffer = wstrappend(buffer, text);
++	wfree(text);
+ 	wfree(tmp);
+ 
+ 	return buffer;
+diff --git a/src/rootmenu.c b/src/rootmenu.c
+index 12e8c679..e1cef370 100644
+--- a/src/rootmenu.c
++++ b/src/rootmenu.c
+@@ -46,6 +46,7 @@
+ #include "main.h"
+ #include "dialog.h"
+ #include "keybind.h"
++#include "commandkeys.h"
+ #include "stacking.h"
+ #include "workspace.h"
+ #include "defaults.h"
+@@ -928,6 +929,8 @@ static WMenuEntry *addMenuEntry(WMenu *menu, const char *title, const char *shor
+ 		else {
+ 			entry = wMenuAddCallback(menu, title, execCommand, wstrconcat("exec ", params));
+ 			entry->free_cdata = wfree;
++			if (!shortcut)
++				entry->rtext = wCommandKeyLabel(params);
+ 			shortcutOk = True;
+ 		}
+ 	} else if (strcmp(command, "SHEXEC") == 0) {
+@@ -1639,17 +1642,20 @@ void wRootMenuReparse(WScreen *scr)
+ {
+ 	WMenu *menu = NULL;
+ 	WMPropList *definition;
++	Bool labels_changed;
+ 
+ 	definition = w_global.domain.root_menu->dictionary;
+ 	if (!definition)
+ 		return;
+ 
++	labels_changed = wCommandKeyLabelsUpdate(scr);
++
+ 	scr->flags.root_menu_changed_shortcuts = 0;
+ 	scr->flags.added_workspace_menu = 0;
+ 	scr->flags.added_windows_menu = 0;
+ 
+ 	if (WMIsPLArray(definition)) {
+-		if (!scr->root_menu ||
++		if (!scr->root_menu || labels_changed ||
+ 		    w_global.domain.root_menu->timestamp > scr->root_menu->timestamp) {
+ 			menu = configureMenu(scr, definition);
+ 			if (menu)
+@@ -1722,8 +1728,10 @@ void OpenRootMenu(WScreen * scr, int x, int y, int keyboard)
+ 	   definition = PLGetDomain(domain);
+ 	 */
+ 	if (definition) {
++		Bool labels_changed = wCommandKeyLabelsUpdate(scr);
++
+ 		if (WMIsPLArray(definition)) {
+-			if (!scr->root_menu || w_global.domain.root_menu->timestamp > scr->root_menu->timestamp) {
++			if (!scr->root_menu || labels_changed || w_global.domain.root_menu->timestamp > scr->root_menu->timestamp) {
+ 				menu = configureMenu(scr, definition);
+ 				if (menu)
+ 					menu->timestamp = w_global.domain.root_menu->timestamp;
