@@ -1,0 +1,1443 @@
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Tue, 29 Dec 2026 02:00:00 -0300
+Subject: [PATCH] wmagnify: the whole screen of a Wayland session
+
+Through XWayland only the X programs could be read, and the rest of the
+magnifier was black. The picture now comes from wlr-screencopy, and the
+pointer from ext-input-observation, relative to a transparent pixel in
+the corner of a screen.
+
+The compositor tells when the area changes, so a still screen costs
+nothing. Rotated and scaled screens, and screens that come and go, work.
+Without those protocols it reads the X display as before.
+---
+diff --git a/NEWS b/NEWS
+index 24c27eb..267fa98 100644
+--- a/NEWS
++++ b/NEWS
+@@ -40,6 +40,14 @@ keys in the _WMAKER_COMMAND_KEYS property of the root window, UTF8_STRING,
+ one "command<Tab>key" per line, the key as in "Mod4+Shift+z".
+ 
+ 
++wmagnify in a Wayland session
++-----------------------------
++
++wmagnify magnifies the whole screen of a Wayland session, not only the X
++programs, when the compositor offers wlr-screencopy, wlr-layer-shell and
++ext-input-observation.
++
++
+ Directional window focus
+ ------------------------
+ 
+diff --git a/configure.ac b/configure.ac
+index 2063f6d..5f3073f 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -721,6 +721,32 @@ m4_divert_pop([INIT_PREPARE])dnl
+ WM_CHECK_LIBPANGO
+ 
+ 
++dnl Wayland support
++dnl ===============
++dnl wmagnify shows the whole screen of a Wayland session, not only the X programs
++m4_divert_push([INIT_PREPARE])dnl
++AC_ARG_ENABLE([wayland],
++    [AS_HELP_STRING([--disable-wayland], [disable wmagnify's capture of Wayland screens @<:@default=auto@:>@])],
++    [AS_CASE([$enableval],
++        [yes|no], [],
++        [AC_MSG_ERROR([bad value $enableval for --disable-wayland])] )],
++    [enable_wayland=auto])
++m4_divert_pop([INIT_PREPARE])dnl
++AS_IF([test "x$enable_wayland" != "xno"],
++    [PKG_CHECK_MODULES([WAYLAND], [wayland-client wayland-scanner wayland-protocols wlr-protocols],
++        [enable_wayland=yes
++         AC_DEFINE([USE_WAYLAND], [1], [defined when wmagnify can capture Wayland screens])
++         PKG_CHECK_VAR([WAYLAND_SCANNER], [wayland-scanner], [wayland_scanner])
++         PKG_CHECK_VAR([WAYLAND_PROTOCOLS_DIR], [wayland-protocols], [pkgdatadir])
++         PKG_CHECK_VAR([WLR_PROTOCOLS_DIR], [wlr-protocols], [pkgdatadir])
++         supported_core="$supported_core Wayland"],
++        [AS_IF([test "x$enable_wayland" = "xyes"],
++             [AC_MSG_ERROR([explicit Wayland support requested but not possible -- $WAYLAND_PKG_ERRORS])])
++         enable_wayland=no])])
++AS_IF([test "x$enable_wayland" = "xno"], [unsupported="$unsupported Wayland"])
++AM_CONDITIONAL([USE_WAYLAND], [test "x$enable_wayland" = "xyes"])
++
++
+ dnl ==============================================
+ dnl         Graphic Format Libraries
+ dnl ==============================================
+diff --git a/doc/build/Compilation.texi b/doc/build/Compilation.texi
+index bd4fc66..158914b 100644
+--- a/doc/build/Compilation.texi
++++ b/doc/build/Compilation.texi
+@@ -563,6 +563,12 @@ to a bug that manifests as messed icons and textures.
+ Disables support for @emph{XRes} resource window extension support.
+ Which is used to find the underlying processes (and PIDs) displaying the windows.
+ 
++@item --disable-wayland
++Builds @command{wmagnify} without the capture of @emph{Wayland} screens.
++With it, a compositor that offers the needed protocols shows the whole screen in the magnifier; without
++it, only the X programs appear there.
++It needs @emph{wayland-client}, @emph{wayland-protocols} and @emph{wlr-protocols}.
++
+ @item --disable-shape
+ Disables support for @emph{shaped} windows (for @command{oclock}, @command{xeyes}, etc.).
+ 
+diff --git a/doc/wmagnify.1 b/doc/wmagnify.1
+index 215507f..f2acb2e 100644
+--- a/doc/wmagnify.1
++++ b/doc/wmagnify.1
+@@ -11,6 +11,11 @@ wmagnify \- magnify parts of the screen
+ \fBwmagnify\fR is a tool which allows you to magnify parts of the screen. The
+ main difference from \fBxmag\fR is that the image is refreshed automatically,
+ following the cursor on the screen.
++.PP
++In a Wayland session whose compositor offers the \fBwlr-screencopy\fR,
++\fBwlr-layer-shell\fR and \fBext-input-observation\fR protocols the whole screen
++is magnified, not only the X programs. The \fB\-display\fR and
++\fB\-vdisplay\fR options select an X display instead.
+ 
+ .SH OPTIONS
+ The following command line options are available:
+diff --git a/util/Makefile.am b/util/Makefile.am
+index 73414f8..771c07c 100644
+--- a/util/Makefile.am
++++ b/util/Makefile.am
+@@ -9,7 +9,7 @@ bin_PROGRAMS = wxcopy wxpaste wdwrite wdread getstyle setstyle convertfonts \
+ 
+ bin_SCRIPTS = wmaker.inst wm-oldmenu2new wkdemenu.pl
+ 
+-EXTRA_DIST = wmaker.inst.in bughint wm-oldmenu2new wkdemenu.pl
++EXTRA_DIST = wmaker.inst.in bughint wm-oldmenu2new wkdemenu.pl ext-input-observation-v1.xml
+ 
+ AM_CPPFLAGS = \
+ 	 $(DFLAGS) -I$(top_srcdir)/WINGs -I$(top_builddir)/wrlib \
+@@ -48,7 +48,51 @@ wmagnify_LDADD = \
+ 	$(top_builddir)/WINGs/libWINGs.la \
+ 	$(top_builddir)/WINGs/libWUtil.la \
+ 	$(top_builddir)/wrlib/libwraster.la \
+-	@XLFLAGS@ @XLIBS@ @INTLIBS@ @LIBM@
++	@XLFLAGS@ @XLIBS@ @INTLIBS@ @LIBM@ @WAYLAND_LIBS@
++
++wmagnify_CFLAGS = @WAYLAND_CFLAGS@
++
++wmagnify_SOURCES = wmagnify.c
++
++if USE_WAYLAND
++wmagnify_SOURCES += wmagnify-wayland.c wmagnify-wayland.h
++
++nodist_wmagnify_SOURCES = \
++	ext-input-observation-v1-protocol.c ext-input-observation-v1-client-protocol.h \
++	wlr-layer-shell-unstable-v1-protocol.c wlr-layer-shell-unstable-v1-client-protocol.h \
++	wlr-screencopy-unstable-v1-protocol.c wlr-screencopy-unstable-v1-client-protocol.h \
++	xdg-output-unstable-v1-protocol.c xdg-output-unstable-v1-client-protocol.h \
++	xdg-shell-protocol.c
++
++BUILT_SOURCES = $(nodist_wmagnify_SOURCES)
++endif
++
++ext-input-observation-v1-protocol.c: $(srcdir)/ext-input-observation-v1.xml
++	$(AM_V_GEN)$(WAYLAND_SCANNER) private-code $(srcdir)/ext-input-observation-v1.xml $@
++
++ext-input-observation-v1-client-protocol.h: $(srcdir)/ext-input-observation-v1.xml
++	$(AM_V_GEN)$(WAYLAND_SCANNER) client-header $(srcdir)/ext-input-observation-v1.xml $@
++
++wlr-layer-shell-unstable-v1-protocol.c: $(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml
++	$(AM_V_GEN)$(WAYLAND_SCANNER) private-code $(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml $@
++
++wlr-layer-shell-unstable-v1-client-protocol.h: $(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml
++	$(AM_V_GEN)$(WAYLAND_SCANNER) client-header $(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml $@
++
++wlr-screencopy-unstable-v1-protocol.c: $(WLR_PROTOCOLS_DIR)/unstable/wlr-screencopy-unstable-v1.xml
++	$(AM_V_GEN)$(WAYLAND_SCANNER) private-code $(WLR_PROTOCOLS_DIR)/unstable/wlr-screencopy-unstable-v1.xml $@
++
++wlr-screencopy-unstable-v1-client-protocol.h: $(WLR_PROTOCOLS_DIR)/unstable/wlr-screencopy-unstable-v1.xml
++	$(AM_V_GEN)$(WAYLAND_SCANNER) client-header $(WLR_PROTOCOLS_DIR)/unstable/wlr-screencopy-unstable-v1.xml $@
++
++xdg-output-unstable-v1-protocol.c: $(WAYLAND_PROTOCOLS_DIR)/unstable/xdg-output/xdg-output-unstable-v1.xml
++	$(AM_V_GEN)$(WAYLAND_SCANNER) private-code $(WAYLAND_PROTOCOLS_DIR)/unstable/xdg-output/xdg-output-unstable-v1.xml $@
++
++xdg-output-unstable-v1-client-protocol.h: $(WAYLAND_PROTOCOLS_DIR)/unstable/xdg-output/xdg-output-unstable-v1.xml
++	$(AM_V_GEN)$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS_DIR)/unstable/xdg-output/xdg-output-unstable-v1.xml $@
++
++xdg-shell-protocol.c: $(WAYLAND_PROTOCOLS_DIR)/stable/xdg-shell/xdg-shell.xml
++	$(AM_V_GEN)$(WAYLAND_SCANNER) private-code $(WAYLAND_PROTOCOLS_DIR)/stable/xdg-shell/xdg-shell.xml $@
+ 
+ wmsetbg_LDADD = \
+ 	$(top_builddir)/WINGs/libWINGs.la \
+@@ -81,7 +125,7 @@ wmiv_LDADD = \
+ 
+ wmiv_SOURCES = wmiv.c wmiv.h xdnd.c xdnd.h
+ 
+-CLEANFILES = wmaker.inst
++CLEANFILES = wmaker.inst $(nodist_wmagnify_SOURCES)
+ 
+ wmaker.inst: $(srcdir)/wmaker.inst.in ./Makefile
+ 	$(AM_V_GEN)sed -e "s|#pkgdatadir#|$(pkgdatadir)|" \
+diff --git a/util/ext-input-observation-v1.xml b/util/ext-input-observation-v1.xml
+new file mode 100644
+index 0000000..5f2eae4
+--- /dev/null
++++ b/util/ext-input-observation-v1.xml
+@@ -0,0 +1,89 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="ext_input_observation_v1">
++  <copyright>
++    Copyright 2024 Google LLC
++
++    Permission is hereby granted, free of charge, to any person obtaining a
++    copy of this software and associated documentation files (the "Software"),
++    to deal in the Software without restriction, including without limitation
++    the rights to use, copy, modify, merge, publish, distribute, sublicense,
++    and/or sell copies of the Software, and to permit persons to whom the
++    Software is furnished to do so, subject to the following conditions:
++
++    The above copyright notice and this permission notice (including the next
++    paragraph) shall be included in all copies or substantial portions of the
++    Software.
++
++    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++    DEALINGS IN THE SOFTWARE.
++  </copyright>
++
++  <interface name="ext_input_observation_manager_v1" version="1">
++    <description summary="Creates an Input Observation Manager">
++      This interface permits a privileged clients to register surfaces for
++      observing user input, surface does not have the input device's focus.
++    </description>
++
++    <request name="destroy" type="destructor">
++      <description summary="Destroys the Input Observation Manager">
++        Destroys the Input Observation Manager.
++      </description>
++    </request>
++
++    <request name="create_pointer_observer">
++      <description summary="Creates an observer for the given pointer and surface.">
++        Creates an observation instance for this pointer's position relative to
++        `surface`.
++      </description>
++      <arg name="id" type="new_id" interface="ext_input_position_observer_v1"/>
++      <arg name="pointer" type="object" interface="wl_pointer"/>
++      <arg name="surface" type="object" interface="wl_surface"/>
++    </request>
++  </interface>
++
++  <interface name="ext_input_position_observer_v1" version="1">
++    <description summary="Input Position Observer">
++      Permits observing the position of input devices with respect to the
++      associated surface.
++
++      Status of input devices will be shared only when the surface is
++      mapped. 
++    </description>
++
++    <request name="destroy" type="destructor">
++      <description summary="Destroys the Input Observer.">
++        Destructor.
++      </description>
++    </request>
++
++    <event name="position">
++      <description summary="Reports the input device's position.">
++        Reports the input device's position relative to the surface.
++
++        If the compositor displays the surface more than once, it may
++        share the input device's position relative to each instance of the
++        surface, identified by the `instance` argument. The compositor
++        will issue a call for each displayed instance, and the client
++        may determine whether to act on any or all of the calls.
++
++        The position is reported relative to the surface's edge vectors, and
++        irrespective of whether the surface has input focus or whether the
++        device's position is in- or outside of the surface area.
++
++        The relative positions will be reported as signed 16:16 fixpoint
++        values. Positions within the surface will also be reported, with
++        values in the interval [0, 1) for both relative_x and relative_y.
++      </description>
++      <arg name="surface" type="object" interface="wl_surface"/>
++      <arg name="instance" type="uint"/>
++      <arg name="relative_x" type="int"/>
++      <arg name="relative_y" type="int"/>
++    </event>
++  </interface>
++
++</protocol>
+diff --git a/util/wmagnify-wayland.c b/util/wmagnify-wayland.c
+new file mode 100644
+index 0000000..72d8f42
+--- /dev/null
++++ b/util/wmagnify-wayland.c
+@@ -0,0 +1,690 @@
++/*
++ * The screen of a Wayland session, for wmagnify.
++ */
++#include <config.h>
++
++#include <WINGs/WUtil.h>
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++#include <wayland-client.h>
++
++#include "ext-input-observation-v1-client-protocol.h"
++#include "wlr-layer-shell-unstable-v1-client-protocol.h"
++#include "wlr-screencopy-unstable-v1-client-protocol.h"
++#include "xdg-output-unstable-v1-client-protocol.h"
++#include "wmagnify-wayland.h"
++
++/* An output that is off refuses captures: try again after a while */
++#define RETRY_DELAY 500
++
++typedef struct Output {
++	struct Output *next;
++	uint32_t name;
++	struct wl_output *output;
++	struct zxdg_output_v1 *xdg;
++	int x, y, width, height;	/* in the layout */
++	int transform;
++} Output;
++
++typedef struct {
++	struct wl_buffer *buffer;
++	void *data;
++	size_t size;
++	uint32_t format;
++	int width, height, stride;
++} ShmBuffer;
++
++struct WaylandView {
++	WaylandImageProc *ready;
++	void *data;
++
++	struct zwlr_screencopy_frame_v1 *frame;
++	Bool waiting;		/* for a change of the area, not for a picture */
++	Bool again;		/* asked for another area meanwhile */
++	Bool inverted;
++	WMHandlerID retry;
++	ShmBuffer shm;
++	uint32_t *pixels;
++	size_t pixelsSize;
++
++	int x, y, width, height;	/* the request */
++	int gx, gy, gw, gh;		/* the area in the layout */
++	int transform;
++	int askedX, askedY;		/* what the frame was made for */
++};
++
++static struct wl_display *display;
++static struct wl_compositor *compositor;
++static struct wl_shm *shm;
++static struct wl_seat *seat;
++static struct zxdg_output_manager_v1 *xdgOutputs;
++static struct zwlr_screencopy_manager_v1 *screencopy;
++static struct zwlr_layer_shell_v1 *layerShell;
++static struct ext_input_observation_manager_v1 *observation;
++
++static Output *outputs;
++
++/* The pointer is told relative to a surface: one transparent pixel in the
++ * corner of an output, that takes no input. */
++static struct {
++	Output *output;
++	struct wl_surface *surface;
++	struct zwlr_layer_surface_v1 *layer;
++	struct wl_pointer *pointer;
++	struct ext_input_position_observer_v1 *observer;
++	ShmBuffer shm;
++} probe;
++
++static WaylandMovedProc *movedProc;
++static Bool pointerKnown;
++static int pointerX, pointerY;
++
++static void placeProbe(void);
++
++/* ---- shared memory ------------------------------------------------------ */
++
++static void freeShmBuffer(ShmBuffer *b)
++{
++	if (b->buffer)
++		wl_buffer_destroy(b->buffer);
++	if (b->data)
++		munmap(b->data, b->size);
++	memset(b, 0, sizeof(*b));
++}
++
++static Bool allocShmBuffer(ShmBuffer *b, uint32_t format, int width, int height, int stride)
++{
++	struct wl_shm_pool *pool;
++	size_t size = (size_t)stride * height;
++	void *data;
++	int fd;
++
++	if (b->buffer && b->format == format && b->width == width && b->height == height && b->stride == stride)
++		return True;
++	freeShmBuffer(b);
++
++	fd = memfd_create("wmagnify", MFD_CLOEXEC);
++	if (fd < 0)
++		return False;
++	if (ftruncate(fd, size) < 0 ||
++	    (data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)) == MAP_FAILED) {
++		close(fd);
++		return False;
++	}
++	pool = wl_shm_create_pool(shm, fd, size);
++	close(fd);
++	b->buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride, format);
++	wl_shm_pool_destroy(pool);
++	b->data = data;
++	b->size = size;
++	b->format = format;
++	b->width = width;
++	b->height = height;
++	b->stride = stride;
++	return True;
++}
++
++/* ---- captures ----------------------------------------------------------- */
++
++static Output *outputAt(int x, int y)
++{
++	Output *o;
++
++	for (o = outputs; o; o = o->next)
++		if (x >= o->x && x < o->x + o->width && y >= o->y && y < o->y + o->height)
++			return o;
++	return outputs;
++}
++
++static int clamp(int value, int min, int max)
++{
++	return value > max ? max : value < min ? min : value;
++}
++
++static void startFrame(WaylandView *view, Bool wait);
++
++static void retryFrame(void *data)
++{
++	WaylandView *view = data;
++
++	view->retry = NULL;
++	startFrame(view, False);
++	wl_display_flush(display);
++}
++
++static void endFrame(WaylandView *view)
++{
++	if (view->frame)
++		zwlr_screencopy_frame_v1_destroy(view->frame);
++	view->frame = NULL;
++}
++
++static void failFrame(WaylandView *view)
++{
++	endFrame(view);
++	if (!view->retry)
++		view->retry = WMAddTimerHandler(RETRY_DELAY, retryFrame, view);
++}
++
++static void frameBuffer(void *data, struct zwlr_screencopy_frame_v1 *frame,
++			uint32_t format, uint32_t width, uint32_t height, uint32_t stride)
++{
++	static Bool unknownFormat = False;
++	WaylandView *view = data;
++
++	switch (format) {
++	case WL_SHM_FORMAT_XRGB8888:
++	case WL_SHM_FORMAT_ARGB8888:
++	case WL_SHM_FORMAT_XBGR8888:
++	case WL_SHM_FORMAT_ABGR8888:
++	case WL_SHM_FORMAT_XRGB2101010:
++	case WL_SHM_FORMAT_ARGB2101010:
++	case WL_SHM_FORMAT_XBGR2101010:
++	case WL_SHM_FORMAT_ABGR2101010:
++		break;
++	default:
++		if (!unknownFormat)
++			wwarning("the compositor captures in an unknown format (0x%08x)", format);
++		unknownFormat = True;
++		endFrame(view);
++		return;
++	}
++	if (!allocShmBuffer(&view->shm, format, width, height, stride)) {
++		werror("could not allocate the capture");
++		failFrame(view);
++		return;
++	}
++	if (view->waiting)
++		zwlr_screencopy_frame_v1_copy_with_damage(frame, view->shm.buffer);
++	else
++		zwlr_screencopy_frame_v1_copy(frame, view->shm.buffer);
++}
++
++static void frameFlags(void *data, struct zwlr_screencopy_frame_v1 *frame, uint32_t flags)
++{
++	WaylandView *view = data;
++
++	(void)frame;
++	view->inverted = (flags & ZWLR_SCREENCOPY_FRAME_V1_FLAGS_Y_INVERT) != 0;
++}
++
++static inline uint32_t toRGB(uint32_t p, uint32_t format)
++{
++	switch (format) {
++	case WL_SHM_FORMAT_XBGR8888:
++	case WL_SHM_FORMAT_ABGR8888:
++		return ((p & 0xff) << 16) | (p & 0xff00) | ((p >> 16) & 0xff);
++	case WL_SHM_FORMAT_XRGB2101010:
++	case WL_SHM_FORMAT_ARGB2101010:
++		return ((p >> 6) & 0xff0000) | ((p >> 4) & 0xff00) | ((p >> 2) & 0xff);
++	case WL_SHM_FORMAT_XBGR2101010:
++	case WL_SHM_FORMAT_ABGR2101010:
++		return ((p << 14) & 0xff0000) | ((p >> 4) & 0xff00) | ((p >> 22) & 0xff);
++	default:
++		return p & 0xffffff;
++	}
++}
++
++/* The capture has the orientation of the output: turns it upright */
++static Bool uprightPixels(WaylandView *view, WaylandImage *image)
++{
++	const ShmBuffer *b = &view->shm;
++	Bool turned = (view->transform & 1) != 0;
++	int w = turned ? b->height : b->width, h = turned ? b->width : b->height;
++	size_t size = (size_t)w * h * sizeof(uint32_t);
++	int x, y;
++
++	if (view->pixelsSize != size) {
++		free(view->pixels);
++		view->pixels = malloc(size);
++		view->pixelsSize = view->pixels ? size : 0;
++		if (!view->pixels)
++			return False;
++	}
++	for (y = 0; y < b->height; y++) {
++		int row = view->inverted ? b->height - 1 - y : y;
++		const uint32_t *src = (const uint32_t *)((const char *)b->data + (size_t)row * b->stride);
++
++		for (x = 0; x < b->width; x++) {
++			int dx, dy;
++
++			switch (view->transform) {
++			default:
++			case WL_OUTPUT_TRANSFORM_NORMAL:      dx = x;         dy = y;         break;
++			case WL_OUTPUT_TRANSFORM_90:          dx = w - 1 - y; dy = x;         break;
++			case WL_OUTPUT_TRANSFORM_180:         dx = w - 1 - x; dy = h - 1 - y; break;
++			case WL_OUTPUT_TRANSFORM_270:         dx = y;         dy = h - 1 - x; break;
++			case WL_OUTPUT_TRANSFORM_FLIPPED:     dx = w - 1 - x; dy = y;         break;
++			case WL_OUTPUT_TRANSFORM_FLIPPED_90:  dx = y;         dy = x;         break;
++			case WL_OUTPUT_TRANSFORM_FLIPPED_180: dx = x;         dy = h - 1 - y; break;
++			case WL_OUTPUT_TRANSFORM_FLIPPED_270: dx = w - 1 - y; dy = h - 1 - x; break;
++			}
++			view->pixels[(size_t)dy * w + dx] = toRGB(src[x], b->format);
++		}
++	}
++	image->pixels = view->pixels;
++	image->width = w;
++	image->height = h;
++	return True;
++}
++
++static void frameReady(void *data, struct zwlr_screencopy_frame_v1 *frame,
++		       uint32_t secHi, uint32_t secLo, uint32_t nsec)
++{
++	WaylandView *view = data;
++	WaylandImage image;
++	Bool again = view->again;
++
++	(void)frame;
++	(void)secHi;
++	(void)secLo;
++	(void)nsec;
++	endFrame(view);
++	if (uprightPixels(view, &image)) {
++		image.scale = (double)image.width / view->gw;
++		image.x = view->gx;
++		image.y = view->gy;
++		image.pointerX = view->askedX;
++		image.pointerY = view->askedY;
++		view->ready(view->data, &image);
++	}
++	startFrame(view, !again);
++}
++
++static void frameFailed(void *data, struct zwlr_screencopy_frame_v1 *frame)
++{
++	(void)frame;
++	failFrame(data);
++}
++
++static void frameDamage(void *data, struct zwlr_screencopy_frame_v1 *frame,
++			uint32_t x, uint32_t y, uint32_t width, uint32_t height)
++{
++	(void)data;
++	(void)frame;
++	(void)x;
++	(void)y;
++	(void)width;
++	(void)height;
++}
++
++static const struct zwlr_screencopy_frame_v1_listener frameListener = {
++	.buffer = frameBuffer,
++	.flags = frameFlags,
++	.ready = frameReady,
++	.failed = frameFailed,
++	.damage = frameDamage
++};
++
++static void startFrame(WaylandView *view, Bool wait)
++{
++	Output *o = outputAt(view->x, view->y);
++
++	view->again = False;
++	if (!o || o->width <= 0 || o->height <= 0) {
++		failFrame(view);
++		return;
++	}
++	view->gw = view->width < o->width ? view->width : o->width;
++	view->gh = view->height < o->height ? view->height : o->height;
++	view->gx = clamp(view->x - view->gw / 2, o->x, o->x + o->width - view->gw);
++	view->gy = clamp(view->y - view->gh / 2, o->y, o->y + o->height - view->gh);
++	view->transform = o->transform;
++	view->askedX = view->x;
++	view->askedY = view->y;
++	view->waiting = wait;
++	view->inverted = False;
++	view->frame = zwlr_screencopy_manager_v1_capture_output_region(screencopy, 0, o->output,
++								       view->gx - o->x, view->gy - o->y,
++								       view->gw, view->gh);
++	zwlr_screencopy_frame_v1_add_listener(view->frame, &frameListener, view);
++}
++
++WaylandView *waylandCreateView(WaylandImageProc *ready, void *data)
++{
++	WaylandView *view = wmalloc(sizeof(WaylandView));
++
++	view->ready = ready;
++	view->data = data;
++	return view;
++}
++
++void waylandDestroyView(WaylandView *view)
++{
++	endFrame(view);
++	if (view->retry)
++		WMDeleteTimerHandler(view->retry);
++	freeShmBuffer(&view->shm);
++	free(view->pixels);
++	wfree(view);
++	wl_display_flush(display);
++}
++
++void waylandCapture(WaylandView *view, int x, int y, int width, int height)
++{
++	view->x = x;
++	view->y = y;
++	view->width = width;
++	view->height = height;
++
++	if (view->frame && !view->waiting) {
++		/* one at a time: the pointer moves more often than the screen is drawn */
++		view->again = True;
++		return;
++	}
++	endFrame(view);
++	if (view->retry)
++		return;
++	startFrame(view, False);
++	wl_display_flush(display);
++}
++
++/* ---- outputs ------------------------------------------------------------ */
++
++static void outputGeometry(void *data, struct wl_output *output, int32_t x, int32_t y,
++			   int32_t physicalWidth, int32_t physicalHeight, int32_t subpixel,
++			   const char *make, const char *model, int32_t transform)
++{
++	Output *o = data;
++
++	(void)output;
++	(void)x;
++	(void)y;
++	(void)physicalWidth;
++	(void)physicalHeight;
++	(void)subpixel;
++	(void)make;
++	(void)model;
++	o->transform = transform;
++}
++
++static void outputMode(void *data, struct wl_output *output, uint32_t flags,
++		       int32_t width, int32_t height, int32_t refresh)
++{
++	(void)data;
++	(void)output;
++	(void)flags;
++	(void)width;
++	(void)height;
++	(void)refresh;
++}
++
++static void outputDone(void *data, struct wl_output *output)
++{
++	(void)data;
++	(void)output;
++}
++
++static void outputScale(void *data, struct wl_output *output, int32_t scale)
++{
++	(void)data;
++	(void)output;
++	(void)scale;
++}
++
++static const struct wl_output_listener outputListener = {
++	.geometry = outputGeometry,
++	.mode = outputMode,
++	.done = outputDone,
++	.scale = outputScale
++};
++
++static void xdgOutputPosition(void *data, struct zxdg_output_v1 *xdg, int32_t x, int32_t y)
++{
++	Output *o = data;
++
++	(void)xdg;
++	o->x = x;
++	o->y = y;
++}
++
++static void xdgOutputSize(void *data, struct zxdg_output_v1 *xdg, int32_t width, int32_t height)
++{
++	Output *o = data;
++
++	(void)xdg;
++	o->width = width;
++	o->height = height;
++}
++
++static void xdgOutputDone(void *data, struct zxdg_output_v1 *xdg)
++{
++	(void)data;
++	(void)xdg;
++}
++
++static void xdgOutputText(void *data, struct zxdg_output_v1 *xdg, const char *text)
++{
++	(void)data;
++	(void)xdg;
++	(void)text;
++}
++
++static const struct zxdg_output_v1_listener xdgOutputListener = {
++	.logical_position = xdgOutputPosition,
++	.logical_size = xdgOutputSize,
++	.done = xdgOutputDone,
++	.name = xdgOutputText,
++	.description = xdgOutputText
++};
++
++static void watchOutput(Output *o)
++{
++	if (!xdgOutputs || o->xdg)
++		return;
++	o->xdg = zxdg_output_manager_v1_get_xdg_output(xdgOutputs, o->output);
++	zxdg_output_v1_add_listener(o->xdg, &xdgOutputListener, o);
++}
++
++/* ---- pointer ------------------------------------------------------------ */
++
++static void removeProbe(void)
++{
++	if (probe.observer)
++		ext_input_position_observer_v1_destroy(probe.observer);
++	if (probe.layer)
++		zwlr_layer_surface_v1_destroy(probe.layer);
++	if (probe.surface)
++		wl_surface_destroy(probe.surface);
++	probe.observer = NULL;
++	probe.layer = NULL;
++	probe.surface = NULL;
++	probe.output = NULL;
++}
++
++static void observerPosition(void *data, struct ext_input_position_observer_v1 *observer,
++			     struct wl_surface *surface, uint32_t instance, int32_t x, int32_t y)
++{
++	int px, py;
++
++	(void)data;
++	(void)observer;
++	(void)surface;
++	(void)instance;
++	/* wlmaker sends 24.8 fixed point, whatever the protocol says */
++	px = probe.output->x + (x >> 8);
++	py = probe.output->y + (y >> 8);
++	if (pointerKnown && px == pointerX && py == pointerY)
++		return;
++	pointerKnown = True;
++	pointerX = px;
++	pointerY = py;
++	movedProc();
++}
++
++static const struct ext_input_position_observer_v1_listener observerListener = {
++	.position = observerPosition
++};
++
++static void layerConfigure(void *data, struct zwlr_layer_surface_v1 *layer, uint32_t serial,
++			   uint32_t width, uint32_t height)
++{
++	(void)data;
++	(void)width;
++	(void)height;
++	zwlr_layer_surface_v1_ack_configure(layer, serial);
++	wl_surface_attach(probe.surface, probe.shm.buffer, 0, 0);
++	wl_surface_commit(probe.surface);
++	if (probe.observer)
++		return;
++	/* created on a mapped surface, so the compositor can answer with the current position */
++	probe.observer = ext_input_observation_manager_v1_create_pointer_observer(observation, probe.pointer,
++										  probe.surface);
++	ext_input_position_observer_v1_add_listener(probe.observer, &observerListener, NULL);
++}
++
++static void layerClosed(void *data, struct zwlr_layer_surface_v1 *layer)
++{
++	(void)data;
++	(void)layer;
++	removeProbe();
++	placeProbe();
++}
++
++static const struct zwlr_layer_surface_v1_listener layerListener = {
++	.configure = layerConfigure,
++	.closed = layerClosed
++};
++
++static void placeProbe(void)
++{
++	struct wl_region *none;
++
++	if (probe.surface || !outputs || !probe.pointer)
++		return;
++	probe.output = outputs;
++	probe.surface = wl_compositor_create_surface(compositor);
++	none = wl_compositor_create_region(compositor);
++	wl_surface_set_input_region(probe.surface, none);
++	wl_region_destroy(none);
++	probe.layer = zwlr_layer_shell_v1_get_layer_surface(layerShell, probe.surface, probe.output->output,
++							    ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, "wmagnify");
++	zwlr_layer_surface_v1_add_listener(probe.layer, &layerListener, NULL);
++	zwlr_layer_surface_v1_set_size(probe.layer, 1, 1);
++	zwlr_layer_surface_v1_set_anchor(probe.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
++					 ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
++	zwlr_layer_surface_v1_set_exclusive_zone(probe.layer, -1);
++	wl_surface_commit(probe.surface);
++}
++
++static void seatCapabilities(void *data, struct wl_seat *wl_seat, uint32_t capabilities)
++{
++	(void)data;
++	if ((capabilities & WL_SEAT_CAPABILITY_POINTER) && !probe.pointer) {
++		probe.pointer = wl_seat_get_pointer(wl_seat);
++		placeProbe();
++	}
++}
++
++static const struct wl_seat_listener seatListener = {
++	.capabilities = seatCapabilities
++};
++
++/* ---- connection --------------------------------------------------------- */
++
++static void registryGlobal(void *data, struct wl_registry *registry, uint32_t name,
++			   const char *interface, uint32_t version)
++{
++	(void)data;
++	if (strcmp(interface, wl_compositor_interface.name) == 0) {
++		compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 1);
++	} else if (strcmp(interface, wl_shm_interface.name) == 0) {
++		shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
++	} else if (strcmp(interface, wl_seat_interface.name) == 0 && !seat) {
++		seat = wl_registry_bind(registry, name, &wl_seat_interface, 1);
++	} else if (strcmp(interface, zxdg_output_manager_v1_interface.name) == 0) {
++		xdgOutputs = wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, 1);
++	} else if (strcmp(interface, zwlr_screencopy_manager_v1_interface.name) == 0 && version >= 2) {
++		screencopy = wl_registry_bind(registry, name, &zwlr_screencopy_manager_v1_interface, 2);
++	} else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
++		layerShell = wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, 1);
++	} else if (strcmp(interface, ext_input_observation_manager_v1_interface.name) == 0) {
++		observation = wl_registry_bind(registry, name, &ext_input_observation_manager_v1_interface, 1);
++	} else if (strcmp(interface, wl_output_interface.name) == 0 && version >= 2) {
++		Output *o = wmalloc(sizeof(Output)), **end = &outputs;
++
++		o->name = name;
++		o->output = wl_registry_bind(registry, name, &wl_output_interface, 2);
++		wl_output_add_listener(o->output, &outputListener, o);
++		while (*end)
++			end = &(*end)->next;
++		*end = o;
++		watchOutput(o);
++		placeProbe();
++	}
++}
++
++static void registryGlobalRemove(void *data, struct wl_registry *registry, uint32_t name)
++{
++	Output **p;
++
++	(void)data;
++	(void)registry;
++	for (p = &outputs; *p; p = &(*p)->next) {
++		Output *o = *p;
++
++		if (o->name != name)
++			continue;
++		*p = o->next;
++		if (probe.output == o) {
++			removeProbe();
++			placeProbe();
++		}
++		if (o->xdg)
++			zxdg_output_v1_destroy(o->xdg);
++		wl_output_destroy(o->output);
++		wfree(o);
++		return;
++	}
++}
++
++static const struct wl_registry_listener registryListener = {
++	.global = registryGlobal,
++	.global_remove = registryGlobalRemove
++};
++
++Bool waylandOpen(WaylandMovedProc *moved)
++{
++	struct wl_registry *registry;
++	Output *o;
++
++	display = wl_display_connect(NULL);
++	if (!display)
++		return False;
++	movedProc = moved;
++	registry = wl_display_get_registry(display);
++	wl_registry_add_listener(registry, &registryListener, NULL);
++	if (wl_display_roundtrip(display) < 0 || !compositor || !shm || !seat || !xdgOutputs ||
++	    !screencopy || !layerShell || !observation ||
++	    !allocShmBuffer(&probe.shm, WL_SHM_FORMAT_ARGB8888, 1, 1, 4)) {
++		wl_display_disconnect(display);
++		display = NULL;
++		return False;
++	}
++	for (o = outputs; o; o = o->next)
++		watchOutput(o);
++	wl_seat_add_listener(seat, &seatListener, NULL);
++	return wl_display_roundtrip(display) >= 0;
++}
++
++int waylandFd(void)
++{
++	return wl_display_get_fd(display);
++}
++
++Bool waylandDispatch(void)
++{
++	if (wl_display_dispatch(display) < 0)
++		return False;
++	return wl_display_flush(display) >= 0 || errno == EAGAIN;
++}
++
++Bool waylandPointer(int *x, int *y)
++{
++	*x = pointerX;
++	*y = pointerY;
++	return pointerKnown;
++}
+diff --git a/util/wmagnify-wayland.h b/util/wmagnify-wayland.h
+new file mode 100644
+index 0000000..85bc6b0
+--- /dev/null
++++ b/util/wmagnify-wayland.h
+@@ -0,0 +1,46 @@
++/*
++ * The screen of a Wayland session, for wmagnify.
++ *
++ * The X server of a Wayland session only has the X programs: the picture and
++ * the pointer of the whole screen come from the compositor, with
++ * wlr-screencopy and ext-input-observation.
++ */
++#ifndef WMAGNIFY_WAYLAND_H
++#define WMAGNIFY_WAYLAND_H
++
++#include <X11/Xlib.h>
++#include <stdint.h>
++
++/* A captured area: `scale` pixels, upright, for each unit of the layout. */
++typedef struct {
++	const uint32_t *pixels;		/* 0x00RRGGBB */
++	int width, height;
++	double scale;
++	int x, y;			/* where it is in the layout */
++	int pointerX, pointerY;		/* what it was asked for */
++} WaylandImage;
++
++typedef struct WaylandView WaylandView;
++typedef void WaylandImageProc(void *data, const WaylandImage *image);
++typedef void WaylandMovedProc(void);
++
++/* False if there is no Wayland session, or its compositor lacks a protocol */
++Bool waylandOpen(WaylandMovedProc *moved);
++
++/* Handles what the compositor sent. False when the connection was lost. */
++Bool waylandDispatch(void);
++int waylandFd(void);
++
++/* The pointer, in the layout of the screens. False before it is known. */
++Bool waylandPointer(int *x, int *y);
++
++WaylandView *waylandCreateView(WaylandImageProc *ready, void *data);
++void waylandDestroyView(WaylandView *view);
++
++/*
++ * Captures width x height around x, y, inside the screen that has them. The
++ * view then follows the changes of that area until the next request.
++ */
++void waylandCapture(WaylandView *view, int x, int y, int width, int height);
++
++#endif
+diff --git a/util/wmagnify.c b/util/wmagnify.c
+index ae5a751..5acbf74 100644
+--- a/util/wmagnify.c
++++ b/util/wmagnify.c
+@@ -9,7 +9,9 @@
+  * the client side and one image upload per frame instead of one rectangle
+  * per magnified pixel), mouse wheel zoom with fractional factors, smooth
+  * (bilinear) or pixel-perfect scaling, free resizing and an optional
+- * always-on-top state. Big WindowMaker.
++ * always-on-top state. In a Wayland session it magnifies the whole screen,
++ * not only the X programs, and draws when the screen or the pointer changes.
++ * Big WindowMaker.
+  */
+ #include <config.h>
+ 
+@@ -31,6 +33,10 @@
+ #include <stdio.h>
+ #include <time.h>
+ 
++#ifdef USE_WAYLAND
++#include "wmagnify-wayland.h"
++#endif
++
+ /* 30 frames per second; a frame whose source pixels, position and zoom did
+  * not change is not drawn again. */
+ int refreshrate = 33;
+@@ -55,7 +61,11 @@ typedef struct {
+ 	Bool shared;
+ } Buffer;
+ 
+-typedef struct {
++typedef struct BufferData {
++	struct BufferData *next;
++#ifdef USE_WAYLAND
++	WaylandView *view;
++#endif
+ 	WMWindow *win;
+ 	WMFrame *frame;
+ 	Window xwin;
+@@ -70,6 +80,7 @@ typedef struct {
+ 	uint32_t *last;		/* previous capture, to skip unchanged frames */
+ 	size_t lastSize;
+ 	int lastX, lastY;
++	double srcScale;	/* captured pixels for each one of the screen */
+ 	Bool dirty;		/* size, zoom or mode changed: draw */
+ 
+ 	int x, y;		/* frozen position */
+@@ -89,7 +100,12 @@ typedef struct {
+ 
+ static BufferData *newWindow(double zoom);
+ 
+-int windowCount = 0;
++static BufferData *windows = NULL;
++
++#ifdef USE_WAYLAND
++/* The picture and the pointer come from the Wayland compositor */
++static Bool onWayland = False;
++#endif
+ 
+ Display *dpy, *vdpy;
+ WMScreen *scr;
+@@ -232,9 +248,10 @@ static void scaleInto(BufferData *data, int gx, int gy, int cx, int cy)
+ {
+ 	XImage *src = data->src.image, *dst = data->dst.image;
+ 	int sw = src->width, sh = src->height;
+-	double zoom = data->zoom;
++	/* what a captured pixel is magnified by */
++	double zoom = data->zoom / data->srcScale;
+ 	/* pointer position inside the captured image (the center of the view) */
+-	double ccx = cx - gx + 0.5, ccy = cy - gy + 0.5;
++	double ccx = (cx - gx + 0.5) * data->srcScale, ccy = (cy - gy + 0.5) * data->srcScale;
+ 	int w = data->width, h = data->height;
+ 	int *mapX = malloc(sizeof(int) * w);
+ 	unsigned *fracX = malloc(sizeof(unsigned) * w);
+@@ -370,6 +387,52 @@ static void putFrame(BufferData *data)
+ 	}
+ }
+ 
++/* A new size makes the buffer again, and then the frame is drawn */
++static Bool fitBuffer(BufferData *data, Buffer *b, Display *d, int width, int height)
++{
++	if (b->image && b->image->width == width && b->image->height == height)
++		return True;
++	data->dirty = True;
++	return allocBuffer(b, d, width, height);
++}
++
++/* Draws the captured area, which starts at gx, gy, with cx, cy in the center */
++static void showCapture(BufferData *data, int gx, int gy, int cx, int cy)
++{
++	size_t bytes = (size_t)data->src.image->bytes_per_line * data->src.image->height;
++	double t0;
++
++	data->captures++;
++	if (!data->dirty && data->last && data->lastSize == bytes && data->lastX == cx && data->lastY == cy &&
++	    memcmp(data->last, data->src.image->data, bytes) == 0)
++		return;	/* nothing changed */
++	if (data->lastSize != bytes) {
++		free(data->last);
++		data->last = malloc(bytes);
++		data->lastSize = data->last ? bytes : 0;
++	}
++	if (data->last)
++		memcpy(data->last, data->src.image->data, bytes);
++	data->lastX = cx;
++	data->lastY = cy;
++	data->dirty = False;
++
++	t0 = data->stats ? now() : 0;
++	scaleInto(data, gx, gy, cx, cy);
++	if (data->stats) {
++		double t1 = now();
++
++		data->tScale += t1 - t0;
++		t0 = t1;
++	}
++	putFrame(data);
++	if (data->stats) {
++		XSync(dpy, False);
++		data->tPut += now() - t0;
++	}
++	data->frames++;
++}
++
+ static void updateImage(BufferData *data, int cx, int cy)
+ {
+ 	int scrW = WidthOfScreen(DefaultScreenOfDisplay(vdpy));
+@@ -377,22 +440,14 @@ static void updateImage(BufferData *data, int cx, int cy)
+ 	int sw = (int)ceil(data->width / data->zoom) + 2;
+ 	int sh = (int)ceil(data->height / data->zoom) + 2;
+ 	int gx, gy;
+-	size_t bytes;
+ 
+ 	if (sw > scrW)
+ 		sw = scrW;
+ 	if (sh > scrH)
+ 		sh = scrH;
+-	if (!data->src.image || data->src.image->width != sw || data->src.image->height != sh) {
+-		if (!allocBuffer(&data->src, vdpy, sw, sh))
+-			return;
+-		data->dirty = True;
+-	}
+-	if (!data->dst.image || data->dst.image->width != data->width || data->dst.image->height != data->height) {
+-		if (!allocBuffer(&data->dst, dpy, data->width, data->height))
+-			return;
+-		data->dirty = True;
+-	}
++	if (!fitBuffer(data, &data->src, vdpy, sw, sh) ||
++	    !fitBuffer(data, &data->dst, dpy, data->width, data->height))
++		return;
+ 
+ 	/* the captured area stays inside the screen: near an edge the pointer
+ 	 * is shown off center instead of a black border */
+@@ -419,39 +474,10 @@ static void updateImage(BufferData *data, int cx, int cy)
+ 				  data->src.image, 0, 0))
+ 			return;
+ 	}
+-	data->captures++;
+ 	if (data->stats)
+ 		data->tCapture += now() - t0;
+ 
+-	bytes = (size_t)data->src.image->bytes_per_line * sh;
+-	if (!data->dirty && data->last && data->lastSize == bytes && data->lastX == cx && data->lastY == cy &&
+-	    memcmp(data->last, data->src.image->data, bytes) == 0)
+-		return;	/* nothing changed */
+-	if (data->lastSize != bytes) {
+-		free(data->last);
+-		data->last = malloc(bytes);
+-		data->lastSize = data->last ? bytes : 0;
+-	}
+-	if (data->last)
+-		memcpy(data->last, data->src.image->data, bytes);
+-	data->lastX = cx;
+-	data->lastY = cy;
+-	data->dirty = False;
+-
+-	t0 = data->stats ? now() : 0;
+-	scaleInto(data, gx, gy, cx, cy);
+-	if (data->stats) {
+-		double t1 = now();
+-
+-		data->tScale += t1 - t0;
+-		t0 = t1;
+-	}
+-	putFrame(data);
+-	if (data->stats) {
+-		XSync(dpy, False);
+-		data->tPut += now() - t0;
+-	}
+-	data->frames++;
++	showCapture(data, gx, gy, cx, cy);
+ }
+ 
+ static void updateTitle(BufferData *data)
+@@ -467,6 +493,29 @@ static void updateTitle(BufferData *data)
+ 	WMSetWindowTitle(data->win, buf);
+ }
+ 
++static void printStats(BufferData *data)
++{
++	double t;
++
++	if (!data->stats)
++		return;
++	t = now();
++	if (t - data->statStart < 5)
++		return;
++	fprintf(stderr, "wmagnify: %.1f frames/s drawn, %.1f captures/s, zoom %.2f, %dx%d, "
++		"ms per frame: capture %.2f scale %.2f put %.2f\n",
++		data->frames / (t - data->statStart), data->captures / (t - data->statStart),
++		data->zoom, data->width, data->height,
++		data->captures ? 1000 * data->tCapture / data->captures : 0,
++		data->frames ? 1000 * data->tScale / data->frames : 0,
++		data->frames ? 1000 * data->tPut / data->frames : 0);
++	data->frames = data->captures = 0;
++	data->tCapture = data->tScale = data->tPut = 0;
++	data->statStart = t;
++}
++
++/* The X server cannot tell when the screen or the pointer changes: looks again
++ * after every delay. In a Wayland session it is called when something changed. */
+ static void update(void *d)
+ {
+ 	BufferData *data = (BufferData *) d;
+@@ -480,28 +529,77 @@ static void update(void *d)
+ 		ry = data->y;
+ 	} else {
+ 		XQueryPointer(dpy, DefaultRootWindow(dpy), &win, &win, &rx, &ry, &bla, &bla, &ubla);
++#ifdef USE_WAYLAND
++		if (onWayland)
++			waylandPointer(&rx, &ry);
++#endif
++	}
++#ifdef USE_WAYLAND
++	if (onWayland) {
++		waylandCapture(data->view, rx, ry, (int)ceil(data->width / data->zoom) + 2,
++			       (int)ceil(data->height / data->zoom) + 2);
++		return;
+ 	}
++#endif
+ 	updateImage(data, rx, ry);
++	printStats(data);
+ 
+-	if (data->stats) {
+-		double t = now();
+-
+-		if (t - data->statStart >= 5) {
+-			fprintf(stderr, "wmagnify: %.1f frames/s drawn, %.1f captures/s, zoom %.2f, %dx%d, "
+-				"ms per frame: capture %.2f scale %.2f put %.2f\n",
+-				data->frames / (t - data->statStart), data->captures / (t - data->statStart),
+-				data->zoom, data->width, data->height,
+-				data->captures ? 1000 * data->tCapture / data->captures : 0,
+-				data->frames ? 1000 * data->tScale / data->frames : 0,
+-				data->frames ? 1000 * data->tPut / data->frames : 0);
+-			data->frames = data->captures = 0;
+-			data->tCapture = data->tScale = data->tPut = 0;
+-			data->statStart = t;
+-		}
++	data->tid = WMAddTimerHandler(data->refreshrate, update, data);
++}
++
++/* The view changed: does not wait for the next time */
++static void refresh(BufferData *data)
++{
++	if (data->tid)
++		WMDeleteTimerHandler(data->tid);
++	data->tid = NULL;
++	update(data);
++}
++
++#ifdef USE_WAYLAND
++static void pointerMoved(void)
++{
++	BufferData *data;
++
++	for (data = windows; data; data = data->next)
++		if (!data->frozen)
++			update(data);
++}
++
++static void captured(void *d, const WaylandImage *image)
++{
++	BufferData *data = (BufferData *) d;
++	int x, y;
++
++	if (!fitBuffer(data, &data->src, dpy, image->width, image->height) ||
++	    !fitBuffer(data, &data->dst, dpy, data->width, data->height))
++		return;
++	for (y = 0; y < image->height; y++) {
++		const uint32_t *row = image->pixels + (size_t)y * image->width;
++
++		if (fast32(data->src.image))
++			memcpy(data->src.image->data + (size_t)y * data->src.image->bytes_per_line, row,
++			       image->width * sizeof(uint32_t));
++		else
++			for (x = 0; x < image->width; x++)
++				XPutPixel(data->src.image, x, y, row[x]);
+ 	}
++	data->srcScale = image->scale;
++	showCapture(data, image->x, image->y, image->pointerX, image->pointerY);
++	printStats(data);
++}
+ 
+-	data->tid = WMAddTimerHandler(data->refreshrate, update, data);
++static void waylandInput(int fd, int mask, void *d)
++{
++	(void)fd;
++	(void)mask;
++	(void)d;
++	if (!waylandDispatch()) {
++		werror("lost the connection to the Wayland compositor");
++		exit(1);
++	}
+ }
++#endif
+ 
+ static void setZoom(BufferData *data, double zoom)
+ {
+@@ -514,9 +612,7 @@ static void setZoom(BufferData *data, double zoom)
+ 	data->zoom = zoom;
+ 	data->dirty = True;
+ 	updateTitle(data);
+-	update(data);
+-	WMDeleteTimerHandler(data->tid);
+-	data->tid = WMAddTimerHandler(data->refreshrate, update, data);
++	refresh(data);
+ }
+ 
+ static void stepZoom(BufferData *data, int dir)
+@@ -569,6 +665,7 @@ static void resizedWindow(void *d, WMNotification * notif)
+ 	data->height = size.height;
+ 	WMResizeWidget(data->frame, size.width, size.height);
+ 	data->dirty = True;
++	refresh(data);
+ }
+ 
+ static void exposeHandler(XEvent *event, void *d)
+@@ -599,13 +696,21 @@ static void buttonHandler(XEvent *event, void *d)
+ static void closeWindow(WMWidget * w, void *d)
+ {
+ 	BufferData *data = (BufferData *) d;
++	BufferData **p;
+ 
+-	windowCount--;
+-	if (windowCount == 0) {
++	for (p = &windows; *p != data; p = &(*p)->next)
++		;
++	*p = data->next;
++	if (!windows) {
+ 		WMReleaseApplication();
+ 		exit(0);
+ 	} else {
+-		WMDeleteTimerHandler(data->tid);
++		if (data->tid)
++			WMDeleteTimerHandler(data->tid);
++#ifdef USE_WAYLAND
++		if (data->view)
++			waylandDestroyView(data->view);
++#endif
+ 		WMDestroyWidget(w);
+ 		freeBuffer(&data->src);
+ 		freeBuffer(&data->dst);
+@@ -636,6 +741,10 @@ static void keyHandler(XEvent * event, void *d)
+ 			if (data->frozen) {
+ 				data->x = event->xkey.x_root;
+ 				data->y = event->xkey.y_root;
++#ifdef USE_WAYLAND
++				if (onWayland)
++					waylandPointer(&data->x, &data->y);
++#endif
+ 			}
+ 			data->dirty = True;
+ 			updateTitle(data);
+@@ -670,6 +779,8 @@ static void keyHandler(XEvent * event, void *d)
+ 			setZoom(data, buf[0] - '0');
+ 			break;
+ 		}
++		if (data->dirty)
++			refresh(data);
+ 	}
+ }
+ 
+@@ -682,9 +793,10 @@ static BufferData *newWindow(double zoom)
+ 	WMFrame *frame;
+ 	BufferData *data;
+ 
+-	windowCount++;
+-
+ 	data = wmalloc(sizeof(BufferData));
++	data->next = windows;
++	windows = data;
++	data->srcScale = 1;
+ 	data->zoom = zoom;
+ 	data->refreshrate = refreshrate;
+ 	data->smooth = startSmooth;
+@@ -726,7 +838,11 @@ static BufferData *newWindow(double zoom)
+ 	WMSetWindowCloseAction(win, closeWindow, data);
+ 	if (startAbove)
+ 		setAbove(data, True);
+-	data->tid = WMAddTimerHandler(data->refreshrate, update, data);
++#ifdef USE_WAYLAND
++	if (onWayland)
++		data->view = waylandCreateView(captured, data);
++#endif
++	refresh(data);
+ 
+ 	return data;
+ }
+@@ -818,6 +934,14 @@ int main(int argc, char **argv)
+ 		vdpy = dpy;
+ 	}
+ 
++#ifdef USE_WAYLAND
++	/* -display and -vdisplay choose an X server */
++	if (!vdisplay && !*display && getenv("WAYLAND_DISPLAY") && waylandOpen(pointerMoved)) {
++		onWayland = True;
++		WMAddInputHandler(waylandFd(), WIReadMask, waylandInput, NULL);
++	}
++#endif
++
+ 	black = BlackPixel(dpy, DefaultScreen(dpy));
+ 
+ 	scr = WMCreateScreen(dpy, 0);

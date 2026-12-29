@@ -44,6 +44,7 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 | 0240 | `toplevel_tracker`: diz em que saída cada janela está (`output_enter` e `output_leave` do wlr-foreign-toplevel, da 0042), e a saída preferida de uma janela deixa de valer quando sai do layout (era usada depois de liberada); vai ao upstream com a 0042 |
 | 0241 | `toolkit`: a janela livre fica na área útil (um painel que aparece ou cresce, a janela aberta, restaurada ou que cresce sozinha), e a organizada, no tamanho que recebeu; vai ao upstream |
 | 0242 | `xdg_toplevel`: um tamanho pedido antes de o cliente responder ao anterior era descartado; só se espera por ele durante o redimensionamento interativo, e o último é enviado; vai ao upstream |
+| 0256 | `input_observation`: diz a posição do ponteiro ao criar o observador (uma lupa aberta pelo teclado mostrava o canto da tela até ele se mover); vai ao upstream |
 | libbase 0001, 0002 | `subprocess`: fecha os pipes de um processo terminado (close-on-exec); inicializa as saídas no teste |
 | libbase 0003 | `plist`: string sem aspas só se for ASCII |
 
@@ -52,7 +53,7 @@ Bugs e robustez que qualquer usuário do wlmaker tem.
 Úteis fora do Big WindowMaker, mas são decisões de produto do upstream.
 
 - **Protocolos:** 0001 (xdg-activation), 0002 (decoração KDE), 0006 (presentation-time), 0007 (single-pixel-buffer), 0008 (xdg-foreign), 0009 (ext-idle-notify), 0010 (gamma), 0011, 0012 (relative-pointer), 0013 (virtual pointer), 0014 (virtual keyboard), 0042, 0081 (foreign-toplevel), 0149 (pointer-constraints), 0197 (ext-workspace-v1: avisar as mudanças e aceitar a troca).
-- **Paridade com o Window Maker:** 0019 (sombrear), 0020, 0021 (miniaturizar), 0062–0064 (submenus, rolagem de menus), 0075 (áreas de trabalho por número), 0077 (título justificado), 0078 (aceleração do ponteiro), 0079 (recarregar no SIGHUP), 0080, 0084, 0086, 0092, 0093 (efeitos e comportamento do Dock, gavetas), 0094 (arrastar e soltar), 0126, 0134, 0135, 0171, 0213, 0224 (menu raiz, submenu gerado a cada abertura, com o estilo atual do menu), 0140 (Alt+Tab), 0246–0250 (diálogos modais, janelas secundárias do X11, jogos sem borda), 0174–0186, 0252 (Clip em grade; as janelas não ficam sob os ícones que não couberam na coluna).
+- **Paridade com o Window Maker:** 0019 (sombrear), 0020, 0021 (miniaturizar), 0062–0064 (submenus, rolagem de menus), 0075 (áreas de trabalho por número), 0077 (título justificado), 0078 (aceleração do ponteiro), 0079 (recarregar no SIGHUP), 0080, 0084, 0086, 0092, 0093 (efeitos e comportamento do Dock, gavetas), 0094 (arrastar e soltar), 0126, 0134, 0135, 0171, 0213, 0224 (menu raiz, submenu gerado a cada abertura, com o estilo atual do menu; as teclas de cada item, 0255), 0140 (Alt+Tab), 0246–0250 (diálogos modais, janelas secundárias do X11, jogos sem borda), 0174–0186, 0252 (Clip em grade; as janelas não ficam sob os ícones que não couberam na coluna).
 - **Dockapps nativos:** 0028–0030, 0051, 0067–0071 (`wlmcalclock`, `wlmmixer`, preferências).
 
 ## 3. Específicos do Big WindowMaker: ficam aqui

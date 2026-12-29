@@ -594,6 +594,10 @@
 #         dele ficava embaixo, com o texto cortado
 #   0254  O teclado virtual acoplado cobre os docks, como no Window Maker, em
 #         vez de empilhar a altura dele na do Dock com Abas
+#   0255  Cada item de menu mostra à direita as teclas da mesma ação, lidas dos
+#         atalhos em vigor, como no Window Maker
+#   0256  Quem observa o ponteiro sabe onde ele está sem esperar que se mova: a
+#         lupa abria no canto da tela
 #   libbase-0003  plist: uma string só é escrita sem aspas com bytes de
 #         identificador ASCII (no pt_BR.UTF-8 a regex [a-z] casava "á": o menu
 #         do wlmtool e qualquer plist com acento escrito nesse idioma não eram
@@ -603,7 +607,7 @@
 #         wlmaker
 pkgname=wlmaker
 pkgver=0.8.r96.g5576886
-pkgrel=41
+pkgrel=42
 epoch=1
 _commit=557688606d048acad951b1d6df02529f25bea7cf
 _libbase_commit=c64929f728804af44b1a06d6492efd5122465461
@@ -887,6 +891,8 @@ _patches=(
   0252-clip-Windows-keep-off-the-icons-its-column-has-no-ro.patch
   0253-xdg_popup-A-window-s-menu-stays-beside-the-docks.patch
   0254-layer-An-on-screen-keyboard-covers-the-docks-at-its.patch
+  0255-menu-An-item-shows-the-keys-of-its-action.patch
+  0256-input_observation-Tells-the-position-of-a-pointer-at.patch
 )
 source=(
   "git+https://github.com/phkaeser/wlmaker.git#commit=${_commit}"
@@ -1145,6 +1151,8 @@ sha256sums=('7b05e9cf7d18e1e32ea915ba1c8f171069d61c5adc2f9f295c28bc051d5f201a'
             '47de3ec61e6a8965a70b66f2292305f71580a3a3582ddfd7469bd20125c2a7a2'
             'cced9021b301542a97a97976bf4f315d8b9cbd802e7296affbfb9ab0c447742a'
             '73762af41bba170df655d8cc60ac24b4974ba0983f0dabb8c440611cae19aaab'
+            'a5850254549e5a5b65425a1609d07388603bead1b020936eedea40fc013f7fe9'
+            '2bfdaf21ba181d14556da83cabbc93556ee4ca6c6eec41eb3accecb1cad93bae'
             '64abe5f8deb7d5dbe587c0459a6e8acb1e1e4bcf41deb3f0260eb83251af17cb'
             '14af6e01a2fd6f593e815d917a2185da0337d1e82070597abdb3938f8890b698'
             'bd064e59e0608a9af1e70b95fb49697331d58088f09125d19023a1f48eabb7b5'

@@ -1,0 +1,119 @@
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Tue, 29 Dec 2026 02:20:00 -0300
+Subject: [PATCH] WINGs: The numbers of the color panel have room for any int
+
+The compiler cannot know that they have up to three digits, and warned
+that they could overflow their buffer.
+---
+diff --git a/WINGs/wcolorpanel.c b/WINGs/wcolorpanel.c
+index b799e0d..3329fe6 100644
+--- a/WINGs/wcolorpanel.c
++++ b/WINGs/wcolorpanel.c
+@@ -2296,7 +2296,7 @@ static void grayBrightnessSliderCallback(WMWidget * w, void *data)
+ {
+ 	CPColor cpColor;
+ 	int value;
+-	char tmp[4];
++	char tmp[12];
+ 	W_ColorPanel *panel = (W_ColorPanel *) data;
+ 
+ 	/* Parameter not used, but tell the compiler that it is ok */
+@@ -2317,7 +2317,7 @@ static void grayBrightnessSliderCallback(WMWidget * w, void *data)
+ static void grayPresetButtonCallback(WMWidget * w, void *data)
+ {
+ 	CPColor cpColor;
+-	char tmp[4];
++	char tmp[12];
+ 	int value;
+ 	int i = 0;
+ 	W_ColorPanel *panel = (W_ColorPanel *) data;
+@@ -2344,7 +2344,7 @@ static void grayPresetButtonCallback(WMWidget * w, void *data)
+ static void grayBrightnessTextFieldCallback(void *observerData, WMNotification * notification)
+ {
+ 	CPColor cpColor;
+-	char tmp[4];
++	char tmp[12];
+ 	int value;
+ 	W_ColorPanel *panel = (W_ColorPanel *) observerData;
+ 
+@@ -2372,7 +2372,7 @@ static void grayBrightnessTextFieldCallback(void *observerData, WMNotification *
+ 
+ void rgbIntToChar(W_ColorPanel *panel, int *value)
+ {
+-	char tmp[4];
++	char tmp[12];
+ 	const char *format;
+ 
+ 	switch (panel->rgbState) {
+@@ -2518,7 +2518,7 @@ static void cmykSliderCallback(WMWidget * w, void *data)
+ {
+ 	CPColor cpColor;
+ 	int value[4];
+-	char tmp[4];
++	char tmp[12];
+ 	W_ColorPanel *panel = (W_ColorPanel *) data;
+ 	double scale;
+ 
+@@ -2553,7 +2553,7 @@ static void cmykTextFieldCallback(void *observerData, WMNotification * notificat
+ {
+ 	CPColor cpColor;
+ 	int value[4];
+-	char tmp[4];
++	char tmp[12];
+ 	int n;
+ 	double scale;
+ 	W_ColorPanel *panel = (W_ColorPanel *) observerData;
+@@ -2606,7 +2606,7 @@ static void hsbSliderCallback(WMWidget * w, void *data)
+ {
+ 	CPColor cpColor = {};
+ 	int value[3];
+-	char tmp[4];
++	char tmp[12];
+ 	W_ColorPanel *panel = (W_ColorPanel *) data;
+ 
+ 	value[0] = WMGetSliderValue(panel->hsbHueS);
+@@ -2642,7 +2642,7 @@ static void hsbTextFieldCallback(void *observerData, WMNotification * notificati
+ {
+ 	CPColor cpColor = {};
+ 	int value[3];
+-	char tmp[12];  /* We only 4 bytes needed, but compilers cannot know that */
++	char tmp[12];
+ 	int n;
+ 	W_ColorPanel *panel = (W_ColorPanel *) observerData;
+ 
+@@ -3364,7 +3364,7 @@ static void wheelInit(W_ColorPanel * panel)
+ static void grayInit(W_ColorPanel * panel)
+ {
+ 	int value;
+-	char tmp[4];
++	char tmp[12];
+ 
+ 	if (panel->color.set != cpHSV)
+ 		convertCPColor(&panel->color);
+@@ -3378,7 +3378,7 @@ static void grayInit(W_ColorPanel * panel)
+ 
+ static void rgbInit(W_ColorPanel * panel)
+ {
+-	char tmp[4];
++	char tmp[12];
+ 	const char *format;
+ 
+ 	if (panel->color.set != cpRGB)
+@@ -3411,7 +3411,7 @@ static void rgbInit(W_ColorPanel * panel)
+ static void cmykInit(W_ColorPanel * panel)
+ {
+ 	int value[3];
+-	char tmp[4];
++	char tmp[12];
+ 
+ 	if (panel->color.set != cpRGB)
+ 		convertCPColor(&panel->color);
+@@ -3437,7 +3437,7 @@ static void cmykInit(W_ColorPanel * panel)
+ static void hsbInit(W_ColorPanel * panel)
+ {
+ 	int value[3];
+-	char tmp[4];
++	char tmp[12];
+ 
+ 	if (panel->color.set != cpHSV)
+ 		convertCPColor(&panel->color);
