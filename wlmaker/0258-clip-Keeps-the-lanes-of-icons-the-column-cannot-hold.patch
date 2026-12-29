@@ -5,7 +5,8 @@ Subject: [PATCH] clip: Keeps the lanes of icons the column cannot hold
 Moving one icon stores the cells of all of them, and a stored cell did
 not count as one the column had no room for: The windows then covered
 the icons beside it. The number of icons decides, not where the cells
-came from.
+came from. It gives the lanes they need: An icon put further out by hand
+is still covered, as one put beside a column that has room.
 ---
 diff --git a/src/clip.c b/src/clip.c
 --- a/src/clip.c
@@ -47,7 +48,7 @@ diff --git a/src/clip.c b/src/clip.c
                                   &area, &grid.lanes, &grid.slots);
      }
 -    wlmaker_clip_grid_resolve(&grid, stored_ptr, order_ptr, moved_ptr);
-+    wlmaker_clip_grid_resolve(&grid, stored_ptr, order_ptr, NULL);
++    wlmaker_clip_grid_resolve(&grid, stored_ptr, order_ptr);
      free(order_ptr);
 -    clip_ptr->overflow_lane = 0;
 -    for (size_t i = 0; i < n; ++i) {
@@ -64,7 +65,33 @@ diff --git a/src/clip.c b/src/clip.c
 diff --git a/src/clip_grid.c b/src/clip_grid.c
 --- a/src/clip_grid.c
 +++ b/src/clip_grid.c
-@@ -389,6 +389,21 @@ int wlmaker_clip_grid_max_lane(const wlmaker_clip_grid_t *grid_ptr)
+@@ -313,8 +313,7 @@ bool wlmaker_clip_grid_free_cell(
+ void wlmaker_clip_grid_resolve(
+     wlmaker_clip_grid_t *grid_ptr,
+     const bool *stored_ptr,
+-    const size_t *order_ptr,
+-    bool *derived_ptr)
++    const size_t *order_ptr)
+ {
+     size_t n = grid_ptr->n;
+     if (0 == n) return;
+@@ -326,7 +325,6 @@ void wlmaker_clip_grid_resolve(
+         for (size_t k = 0; k < n; ++k) {
+             grid_ptr->cells_ptr[order_ptr[k]] = (wlmaker_clip_cell_t){
+                 .lane = 0, .slot = 1 + (int)k };
+-            if (NULL != derived_ptr) derived_ptr[order_ptr[k]] = true;
+         }
+         if (NULL != placed_ptr) free(placed_ptr);
+         if (NULL != stored_cells_ptr) free(stored_cells_ptr);
+@@ -352,7 +350,6 @@ void wlmaker_clip_grid_resolve(
+     // Searched among the placed ones only.
+     for (size_t k = 0; k < n; ++k) {
+         size_t i = order_ptr[k];
+-        if (NULL != derived_ptr) derived_ptr[i] = !placed_ptr[i];
+         if (placed_ptr[i]) continue;
+         wlmaker_clip_cell_t c = { .lane = 0, .slot = 1 };
+         bool found = false;
+@@ -389,6 +386,21 @@ int wlmaker_clip_grid_max_lane(const wlmaker_clip_grid_t *grid_ptr)
      return max;
  }
  
@@ -86,7 +113,7 @@ diff --git a/src/clip_grid.c b/src/clip_grid.c
  /* ------------------------------------------------------------------------- */
  int wlmaker_clip_grid_max_slot(const wlmaker_clip_grid_t *grid_ptr, int lane)
  {
-@@ -461,6 +476,7 @@ static void test_cell_parse(bs_test_t *test_ptr);
+@@ -461,6 +473,7 @@ static void test_cell_parse(bs_test_t *test_ptr);
  static void test_geometry(bs_test_t *test_ptr);
  static void test_snap(bs_test_t *test_ptr);
  static void test_resolve(bs_test_t *test_ptr);
@@ -94,7 +121,7 @@ diff --git a/src/clip_grid.c b/src/clip_grid.c
  static void test_free_cell(bs_test_t *test_ptr);
  static void test_column_end(bs_test_t *test_ptr);
  static void test_push(bs_test_t *test_ptr);
-@@ -471,6 +487,7 @@ static const bs_test_case_t _wlmaker_clip_grid_test_cases[] = {
+@@ -471,6 +484,7 @@ static const bs_test_case_t _wlmaker_clip_grid_test_cases[] = {
      { true, "geometry", test_geometry },
      { true, "snap", test_snap },
      { true, "resolve", test_resolve },
@@ -102,7 +129,62 @@ diff --git a/src/clip_grid.c b/src/clip_grid.c
      { true, "free_cell", test_free_cell },
      { true, "column_end", test_column_end },
      { true, "push", test_push },
-@@ -788,6 +805,41 @@ void test_resolve(bs_test_t *test_ptr)
+@@ -734,16 +748,14 @@ void test_resolve(bs_test_t *test_ptr)
+     // dock-app 2, launcher 1).
+     wlmaker_clip_cell_t cells[4] = {};
+     bool stored[4] = {};
+-    bool derived[4] = {};
+     size_t order[4] = { 0, 2, 1 };
+     wlmaker_clip_grid_t g = { .n = 3, .cells_ptr = cells,
+                               .lanes = 4, .slots = 6 };
+-    wlmaker_clip_grid_resolve(&g, stored, order, derived);
++    wlmaker_clip_grid_resolve(&g, stored, order);
+     BS_TEST_VERIFY_EQ(test_ptr, 0, cells[0].lane);
+     BS_TEST_VERIFY_EQ(test_ptr, 1, cells[0].slot);
+     BS_TEST_VERIFY_EQ(test_ptr, 2, cells[2].slot);
+     BS_TEST_VERIFY_EQ(test_ptr, 3, cells[1].slot);
+-    BS_TEST_VERIFY_TRUE(test_ptr, derived[0] && derived[1] && derived[2]);
+ 
+     // Stored cells, with a hole and beside each other. One without: It gets
+     // the first free slot of the column.
+@@ -753,14 +765,12 @@ void test_resolve(bs_test_t *test_ptr)
+     stored[3] = false;
+     size_t order4[4] = { 0, 1, 2, 3 };
+     g.n = 4;
+-    wlmaker_clip_grid_resolve(&g, stored, order4, derived);
++    wlmaker_clip_grid_resolve(&g, stored, order4);
+     BS_TEST_VERIFY_EQ(test_ptr, 3, cells[0].slot);
+     BS_TEST_VERIFY_EQ(test_ptr, 1, cells[1].lane);
+     BS_TEST_VERIFY_EQ(test_ptr, 2, cells[2].lane);
+     BS_TEST_VERIFY_EQ(test_ptr, 0, cells[3].lane);
+     BS_TEST_VERIFY_EQ(test_ptr, 1, cells[3].slot);
+-    BS_TEST_VERIFY_FALSE(test_ptr, derived[0] || derived[1] || derived[2]);
+-    BS_TEST_VERIFY_TRUE(test_ptr, derived[3]);
+ 
+     // Two on the same cell (a hand-edited file), one on the Clip, one off
+     // the output (a smaller screen now): The first keeps it, the others get
+@@ -769,25 +779,59 @@ void test_resolve(bs_test_t *test_ptr)
+     cells[1] = (wlmaker_clip_cell_t){ 1, 1 }; stored[1] = true;
+     cells[2] = (wlmaker_clip_cell_t){ 0, 0 }; stored[2] = true;
+     cells[3] = (wlmaker_clip_cell_t){ 9, 1 }; stored[3] = true;
+-    wlmaker_clip_grid_resolve(&g, stored, order4, derived);
++    wlmaker_clip_grid_resolve(&g, stored, order4);
+     BS_TEST_VERIFY_EQ(test_ptr, 1, cells[0].lane);
+     BS_TEST_VERIFY_EQ(test_ptr, 1, cells[0].slot);
+     BS_TEST_VERIFY_EQ(test_ptr, 0, cells[1].lane);
+     BS_TEST_VERIFY_EQ(test_ptr, 1, cells[1].slot);
+     BS_TEST_VERIFY_EQ(test_ptr, 2, cells[2].slot);
+     BS_TEST_VERIFY_EQ(test_ptr, 3, cells[3].slot);
+-    BS_TEST_VERIFY_TRUE(test_ptr, derived[1] && derived[2] && derived[3]);
+ 
+     // More icons than fit: Past the column's end, each in its own cell.
+     wlmaker_clip_grid_t tiny = { .n = 3, .cells_ptr = cells,
+                                  .lanes = 1, .slots = 2 };
+     memset(stored, 0, sizeof(stored));
+-    wlmaker_clip_grid_resolve(&tiny, stored, order4, derived);
++    wlmaker_clip_grid_resolve(&tiny, stored, order4);
+     BS_TEST_VERIFY_EQ(test_ptr, 1, cells[0].slot);
+     BS_TEST_VERIFY_EQ(test_ptr, 2, cells[1].slot);
      BS_TEST_VERIFY_EQ(test_ptr, 3, cells[2].slot);
  }
  
@@ -147,7 +229,21 @@ diff --git a/src/clip_grid.c b/src/clip_grid.c
 diff --git a/src/clip_grid.h b/src/clip_grid.h
 --- a/src/clip_grid.h
 +++ b/src/clip_grid.h
-@@ -247,6 +247,15 @@ void wlmaker_clip_grid_resolve(
+@@ -234,19 +234,24 @@ bool wlmaker_clip_grid_free_cell(
+  * @param stored_ptr          For each icon: Whether its cell was stored.
+  * @param order_ptr           The icons, in the column's order (a
+  *                            permutation of 0 .. n-1).
+- * @param derived_ptr         Set for each icon whose cell was not kept
+- *                            (not stored, invalid, or off the output). May
+- *                            be NULL.
+  */
+ void wlmaker_clip_grid_resolve(
+     wlmaker_clip_grid_t *grid_ptr,
+     const bool *stored_ptr,
+-    const size_t *order_ptr,
+-    bool *derived_ptr);
++    const size_t *order_ptr);
+ 
  /** @return The highest lane used, or -1 if there are no icons. */
  int wlmaker_clip_grid_max_lane(const wlmaker_clip_grid_t *grid_ptr);
  

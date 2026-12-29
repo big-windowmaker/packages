@@ -300,7 +300,6 @@ int main(int argc, char **argv)
 		    "maria:x:1000:1000:Maria da Silva,Sala 1,,:/home/maria:/bin/bash\n"
 		    "joao:x:1001:1001::/home/joao:/usr/bin/zsh\n"
 		    "travado:x:1002:1002:Travado:/home/t:/bin/bash\n"
-		    "semsenha:x:1011:1011:Sem senha:/home/ss:/bin/bash\n"
 		    "expirado:x:1003:1003:Expirado:/home/e:/bin/bash\n"
 		    "peixe:x:1004:1004:Fish:/home/p:/usr/bin/fish\n"
 		    "semlogin:x:1005:1005:Sem login:/home/s:/sbin/nologin\n"
@@ -314,7 +313,6 @@ int main(int argc, char **argv)
 		    "maria:$6$abc:19000:0:99999:7:::\n"
 		    "joao:$6$abc:19000:0:99999:7:::\n"
 		    "travado:!$6$abc:19000:0:99999:7:::\n"
-		    "semsenha:*:19000:0:99999:7:::\n"
 		    "expirado:$6$abc:19000:0:99999:7::1:\n"
 		    "ana:$6$abc:19000:0:99999:7:::\n"
 		    "mesmo:$6$abc:19000:0:99999:7:::\n");
@@ -344,7 +342,6 @@ int main(int argc, char **argv)
 		}
 		CHECK(WDMFindUser(ul, "maria") == 2);
 		CHECK(WDMFindUser(ul, "travado") == -1);
-		CHECK(WDMFindUser(ul, "semsenha") == -1);
 		CHECK(WDMFindUser(ul, NULL) == -1);
 		WDMFreeUsers(ul);
 		ul = WDMReadUsers(&src, 4);	/* mais contas que o limite */

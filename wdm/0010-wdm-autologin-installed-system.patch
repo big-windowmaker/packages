@@ -11,7 +11,7 @@ autologin on in a running system does not act on the next logout.
 ---
 --- a/include/dm.h
 +++ b/include/dm.h
-@@ -274,6 +274,7 @@ struct greet_info {
+@@ -274,6 +274,7 @@
  	/* add new fields below this line, and preferably at the end */
  	Boolean		allow_null_passwd; /* allow null password on login */
  	Boolean		allow_root_login; /* allow direct root login */
@@ -21,16 +21,7 @@ autologin on in a running system does not act on the next logout.
  /* setgroups is not covered by POSIX, arg type varies */
 --- a/include/wdmusers.h
 +++ b/include/wdmusers.h
-@@ -41,6 +41,8 @@ typedef struct WDMUserSources {
-  * label; at most "max" entries (0 when there are more: a list that long is
-  * useless, wdmLogin then shows the text field).  Never returns NULL. */
- WDMUserList *WDMReadUsers(const WDMUserSources *src, int max);
-+/* WDMReadUsers() over the accounts of this system. */
-+WDMUserList *WDMReadSystemUsers(int max);
- void WDMFreeUsers(WDMUserList *list);
- int WDMFindUser(const WDMUserList *list, const char *login);
- 
-@@ -48,4 +50,8 @@ int WDMFindUser(const WDMUserList *list,
+@@ -48,4 +48,8 @@
  int WDMSaveLastUser(const char *statedir, const char *user);
  char *WDMLoadLastUser(const char *statedir);
  
@@ -41,60 +32,7 @@ autologin on in a running system does not act on the next logout.
  #endif /* _WDMUSERS_H */
 --- a/src/libwdm/users.c
 +++ b/src/libwdm/users.c
-@@ -86,7 +86,13 @@ static int valid_shell(const char *shell
- }
- 
- /* 1 when the shadow entry says the account cannot log in with a password
-- * now: locked ("!...") or expired. */
-+ * now: locked ("!..." or "*") or expired. */
-+static int no_password_login(const struct spwd *sp, long today)
-+{
-+	return (sp->sp_pwdp && (sp->sp_pwdp[0] == '!' || sp->sp_pwdp[0] == '*')) ||
-+	       (sp->sp_expire > 0 && today >= sp->sp_expire);
-+}
-+
- static int locked(const WDMUserSources *src, const char *login)
- {
- 	struct spwd *sp = NULL;
-@@ -101,16 +107,14 @@ static int locked(const WDMUserSources *
- 			if (strcmp(sp->sp_namp, login) == 0)
- 				break;
- 		if (sp)
--			r = (sp->sp_pwdp && sp->sp_pwdp[0] == '!') ||
--			    (sp->sp_expire > 0 && src->today >= sp->sp_expire);
-+			r = no_password_login(sp, src->today);
- 		fclose(f);
- 		return r;
- 	}
- 	sp = getspnam(login);
- 	if (!sp)
- 		return 0;	/* not in shadow (NSS, LDAP): let PAM decide */
--	return (sp->sp_pwdp && sp->sp_pwdp[0] == '!') ||
--	       (sp->sp_expire > 0 && src->today >= sp->sp_expire);
-+	return no_password_login(sp, src->today);
- }
- 
- static int system_account(const char *dir, const char *login)
-@@ -221,6 +225,18 @@ WDMUserList *WDMReadUsers(const WDMUserS
- 	return l;
- }
- 
-+WDMUserList *WDMReadSystemUsers(int max)
-+{
-+	WDMUserSources src;
-+
-+	memset(&src, 0, sizeof(src));
-+	src.loginDefs = "/etc/login.defs";
-+	src.shells = "/etc/shells";
-+	src.accountsDir = "/var/lib/AccountsService/users";
-+	src.today = (long)(time(NULL) / 86400);
-+	return WDMReadUsers(&src, max);
-+}
-+
- void WDMFreeUsers(WDMUserList *list)
- {
- 	int i;
-@@ -293,3 +309,28 @@ char *WDMLoadLastUser(const char *stated
+@@ -293,3 +293,28 @@
  	buf[strcspn(buf, "\r\n")] = '\0';
  	return WDMValidUserName(buf) ? xstrdup(buf) : NULL;
  }
@@ -125,7 +63,7 @@ autologin on in a running system does not act on the next logout.
 +}
 --- a/src/wdm/Greet.c
 +++ b/src/wdm/Greet.c
-@@ -105,6 +105,7 @@ from the X Consortium.
+@@ -105,6 +105,7 @@
  #include <ctype.h>
  #include <errno.h>
  #include <pwd.h>
@@ -133,7 +71,7 @@ autologin on in a running system does not act on the next logout.
  #include <time.h>
  #include <wdmfaillock.h>
  #include <unistd.h>
-@@ -120,6 +121,8 @@ from the X Consortium.
+@@ -120,6 +121,8 @@
  #include <sys/stat.h>
  
  #include <wdmlib.h>
@@ -142,7 +80,7 @@ autologin on in a running system does not act on the next logout.
  
  extern Display  *dpy;
  
-@@ -137,6 +140,7 @@ extern int   wdmVerify;
+@@ -137,6 +140,7 @@
  extern int   wdmAnimations;
  extern int   wdmUserList;
  extern int   wdmAutoLogin;
@@ -150,7 +88,7 @@ autologin on in a running system does not act on the next logout.
  extern char *wdmRunDir;
  extern char *wdmLocale;
  extern char *wdmLoginConfig;
-@@ -442,22 +446,16 @@ static int Greet (struct display *d, str
+@@ -442,22 +446,16 @@
  }
  
  /*
@@ -178,20 +116,20 @@ autologin on in a running system does not act on the next logout.
      if (!wdmRunDir || !*wdmRunDir)
          return False;
      if (mkdir (wdmRunDir, 0755) != 0 && errno != EEXIST)
-@@ -467,19 +465,81 @@ static int AutoLogin (struct display *d,
+@@ -467,19 +465,79 @@
      if (fd < 0)
          return False;           /* done before (or cannot be marked) */
      close (fd);
 +    return True;
 +}
 +
-+/* The user of wdmAutoLoginFile, when it is an account that could log in on
-+ * the login window: never root, a locked, expired or missing one, and never
-+ * on a remote display. An account without a shadow entry (LDAP) is refused
-+ * too: only a password would tell whether its server locked it. */
++/* The user of wdmAutoLoginFile, on a local display. An account without a
++ * password in shadow is refused: it is locked, or a server (LDAP) knows whether
++ * it is. The PAM service refuses root, system and expired accounts and those
++ * without a login shell. */
 +static char *AutoLoginUser (struct display *d)
 +{
-+    WDMUserList *users;
++    struct spwd *sp;
 +    char *user;
 +
 +    if (d->displayType.location != Local)
@@ -204,14 +142,12 @@ autologin on in a running system does not act on the next logout.
 +                  wdmAutoLoginFile);
 +        return NULL;
 +    }
-+    users = WDMReadSystemUsers (INT_MAX);
-+    if (WDMFindUser (users, user) < 0 || !getspnam (user)) {
-+        WDMError ("autologin of %s refused: not an account that can log in\n",
-+                  user);
++    sp = getspnam (user);
++    if (!sp || !sp->sp_pwdp || strchr ("!*", sp->sp_pwdp[0])) {
++        WDMError ("autologin of %s refused: no password in shadow\n", user);
 +        free (user);
-+        user = NULL;
++        return NULL;
 +    }
-+    WDMFreeUsers (users);
 +    return user;
 +}
 +
@@ -266,7 +202,7 @@ autologin on in a running system does not act on the next logout.
  
 --- a/src/wdm/resource.c
 +++ b/src/wdm/resource.c
-@@ -106,6 +106,7 @@ char	*wdmSessionStateDir;	/* last sessio
+@@ -106,6 +106,7 @@
  char	*wdmRunDir;		/* runtime state (failed session notices) */
  int_resource	wdmUserList;	/* wdmLogin shows a list of the users */
  int_resource	wdmAutoLogin;	/* first greeting logs wdmDefaultUser in */
@@ -274,7 +210,7 @@ autologin on in a running system does not act on the next logout.
  
  # define DM_STRING	0
  # define DM_INT		1
-@@ -420,6 +421,8 @@ struct dmResources wdmResources[] = {
+@@ -420,6 +421,8 @@
  				"true"} ,
  { "wdmAutoLogin",	"WdmAutoLogin",	DM_BOOL,	&wdmAutoLogin.c,
  				"false"} ,
@@ -285,7 +221,7 @@ autologin on in a running system does not act on the next logout.
  # define NUM_WDM_RESOURCES	(sizeof wdmResources/\
 --- a/src/wdm/verify.c
 +++ b/src/wdm/verify.c
-@@ -537,7 +537,8 @@ done:
+@@ -537,7 +537,8 @@
  
  	PAM_password = greet->password;
  	PAM_messages[0] = '\0';
@@ -295,21 +231,3 @@ autologin on in a running system does not act on the next logout.
  	PAM_BAIL;
  	pam_error = pam_set_item(*pamhp, PAM_TTY, d->name);
  	PAM_BAIL;
---- a/src/wdmLogin/Login.c
-+++ b/src/wdmLogin/Login.c
-@@ -2001,14 +2001,7 @@ main(int argc, char **argv)
- 
- 	if(userListArg)
- 	{
--		WDMUserSources src;
--
--		memset(&src, 0, sizeof(src));
--		src.loginDefs = "/etc/login.defs";
--		src.shells = "/etc/shells";
--		src.accountsDir = "/var/lib/AccountsService/users";
--		src.today = (long)(time(NULL) / 86400);
--		users = WDMReadUsers(&src, 100);
-+		users = WDMReadSystemUsers(100);
- 		if(users->count == 0)
- 		{	/* none, or too many to list: text field */
- 			WDMFreeUsers(users);
