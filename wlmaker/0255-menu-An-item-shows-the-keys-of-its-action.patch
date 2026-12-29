@@ -1423,7 +1423,7 @@ index dd212f8..b161b80 100644
  
  /* ------------------------------------------------------------------------- */
 diff --git a/src/toolkit/menu_item.c b/src/toolkit/menu_item.c
-index 7aa02b1..afed27e 100644
+index 7aa02b1..48dd6ed 100644
 --- a/src/toolkit/menu_item.c
 +++ b/src/toolkit/menu_item.c
 @@ -28,6 +28,7 @@
@@ -1703,7 +1703,17 @@ index 7aa02b1..afed27e 100644
      BS_TEST_CASE_SENTINEL()
  };
  
-@@ -1539,4 +1650,58 @@ void test_indicator(bs_test_t *test_ptr)
+@@ -1167,7 +1278,8 @@ void test_pointer(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_EQ(test_ptr, NULL, item_ptr->wlr_buffer_ptr);
+     BS_TEST_VERIFY_EQ(test_ptr, NULL, item_ptr->super_buffer.wlr_buffer_ptr);
+     struct wlr_box box = wlmtk_element_get_dimensions_box(e);
+-    BS_TEST_VERIFY_EQ(test_ptr, 80, box.width);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, wlmtk_menu_item_natural_width(item_ptr), box.width);
+     BS_TEST_VERIFY_EQ(test_ptr, (int)s->item.height, box.height);
+     wlmtk_menu_set_open(menu_ptr, true);
+     BS_TEST_VERIFY_NEQ(test_ptr, NULL, item_ptr->wlr_buffer_ptr);
+@@ -1539,4 +1651,58 @@ void test_indicator(bs_test_t *test_ptr)
      wlmtk_menu_style_ref_release(wlmtk_menu_style_to_ref(s));
  }
  
