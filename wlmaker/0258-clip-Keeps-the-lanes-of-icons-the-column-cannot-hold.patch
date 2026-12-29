@@ -1,0 +1,134 @@
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Tue, 29 Dec 2026 16:10:00 -0300
+Subject: [PATCH] clip: Keeps the lanes of icons the column cannot hold
+
+Moving one icon stores the cells of all of them, and a stored cell did
+not count as one the column had no room for: The windows then covered
+the icons beside it. The number of icons decides, not where the cells
+came from.
+---
+diff --git a/src/clip.c b/src/clip.c
+--- a/src/clip.c
++++ b/src/clip.c
+@@ -240,8 +240,8 @@ struct _wlmaker_clip_t {
+     /** For each icon of the grid: Whether its cell was not stored. */
+     bool                      *grid_derived_ptr;
+     /**
+-     * Highest lane of the icons that are not in a cell stored: The column had
+-     * no room for them. Windows keep off the lanes up to there.
++     * Highest lane of the icons the column has no room for. Windows keep off
++     * the lanes up to there.
+      */
+     int                       overflow_lane;
+     /** Lanes 1 .. of the grid. Lane 0 is the Clip's own dock. */
+@@ -3788,7 +3788,7 @@ void _wlmaker_clip_update_grid(wlmaker_clip_t *clip_ptr)
+     }
+     wlmaker_clip_grid_resolve(&grid, stored_ptr, order_ptr, moved_ptr);
+     free(order_ptr);
+-    clip_ptr->overflow_lane = 0;
++    clip_ptr->overflow_lane = wlmaker_clip_grid_overflow_lane(&grid);
+     for (size_t i = 0; i < n; ++i) {
+         if (moved_ptr[i]) {
+             clip_ptr->overflow_lane = BS_MAX(
+diff --git a/src/clip_grid.c b/src/clip_grid.c
+--- a/src/clip_grid.c
++++ b/src/clip_grid.c
+@@ -389,6 +389,21 @@ int wlmaker_clip_grid_max_lane(const wlmaker_clip_grid_t *grid_ptr)
+     return max;
+ }
+ 
++/* ------------------------------------------------------------------------- */
++int wlmaker_clip_grid_overflow_lane(const wlmaker_clip_grid_t *grid_ptr)
++{
++    // Without an output there are no bounds. The Clip takes a slot itself.
++    if (0 >= grid_ptr->slots || grid_ptr->n < (size_t)grid_ptr->slots) return 0;
++    size_t overflow = grid_ptr->n - (size_t)(grid_ptr->slots - 1);
++    size_t needed = (overflow - 1) / (size_t)grid_ptr->slots + 1;
++    int lane = 0;
++    for (size_t i = 0; i < grid_ptr->n; ++i) {
++        int l = grid_ptr->cells_ptr[i].lane;
++        if (0 < l && (size_t)l <= needed) lane = BS_MAX(lane, l);
++    }
++    return lane;
++}
++
+ /* ------------------------------------------------------------------------- */
+ int wlmaker_clip_grid_max_slot(const wlmaker_clip_grid_t *grid_ptr, int lane)
+ {
+@@ -461,6 +476,7 @@ static void test_cell_parse(bs_test_t *test_ptr);
+ static void test_geometry(bs_test_t *test_ptr);
+ static void test_snap(bs_test_t *test_ptr);
+ static void test_resolve(bs_test_t *test_ptr);
++static void test_overflow_lane(bs_test_t *test_ptr);
+ static void test_free_cell(bs_test_t *test_ptr);
+ static void test_column_end(bs_test_t *test_ptr);
+ static void test_push(bs_test_t *test_ptr);
+@@ -471,6 +487,7 @@ static const bs_test_case_t _wlmaker_clip_grid_test_cases[] = {
+     { true, "geometry", test_geometry },
+     { true, "snap", test_snap },
+     { true, "resolve", test_resolve },
++    { true, "overflow_lane", test_overflow_lane },
+     { true, "free_cell", test_free_cell },
+     { true, "column_end", test_column_end },
+     { true, "push", test_push },
+@@ -788,6 +805,41 @@ void test_resolve(bs_test_t *test_ptr)
+     BS_TEST_VERIFY_EQ(test_ptr, 3, cells[2].slot);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** The lanes kept for the icons the column has no room for. */
++void test_overflow_lane(bs_test_t *test_ptr)
++{
++    // Three slots, one of them the Clip's: The column holds two.
++    wlmaker_clip_cell_t cells[] = {
++        { 0, 1 }, { 0, 2 }, { 1, 0 }, { 1, 1 }, { 1, 2 }, { 2, 0 } };
++    wlmaker_clip_grid_t g = { .n = 2, .cells_ptr = cells,
++                              .lanes = 9, .slots = 3 };
++    BS_TEST_VERIFY_EQ(test_ptr, 0, wlmaker_clip_grid_overflow_lane(&g));
++    g.n = 3;
++    BS_TEST_VERIFY_EQ(test_ptr, 1, wlmaker_clip_grid_overflow_lane(&g));
++    g.n = 5;
++    BS_TEST_VERIFY_EQ(test_ptr, 1, wlmaker_clip_grid_overflow_lane(&g));
++    g.n = 6;
++    BS_TEST_VERIFY_EQ(test_ptr, 2, wlmaker_clip_grid_overflow_lane(&g));
++
++    // One dragged out of the column: Still more icons than it holds.
++    g.n = 4;
++    cells[0] = (wlmaker_clip_cell_t){ 5, 1 };
++    BS_TEST_VERIFY_EQ(test_ptr, 1, wlmaker_clip_grid_overflow_lane(&g));
++
++    // Put beside the column by hand, that has room for them: Not kept.
++    g.n = 2;
++    cells[0] = (wlmaker_clip_cell_t){ 1, 1 };
++    BS_TEST_VERIFY_EQ(test_ptr, 0, wlmaker_clip_grid_overflow_lane(&g));
++
++    // No icons, and no output.
++    g.n = 0;
++    BS_TEST_VERIFY_EQ(test_ptr, 0, wlmaker_clip_grid_overflow_lane(&g));
++    g.n = 6;
++    g.slots = 0;
++    BS_TEST_VERIFY_EQ(test_ptr, 0, wlmaker_clip_grid_overflow_lane(&g));
++}
++
+ /* ------------------------------------------------------------------------- */
+ /** A new icon goes to the first free slot next to the others. */
+ void test_free_cell(bs_test_t *test_ptr)
+diff --git a/src/clip_grid.h b/src/clip_grid.h
+--- a/src/clip_grid.h
++++ b/src/clip_grid.h
+@@ -247,6 +247,15 @@ void wlmaker_clip_grid_resolve(
+ /** @return The highest lane used, or -1 if there are no icons. */
+ int wlmaker_clip_grid_max_lane(const wlmaker_clip_grid_t *grid_ptr);
+ 
++/**
++ * The lanes beside the column that the icons need because it cannot hold them
++ * all, whether their cells are stored or not.
++ *
++ * @return The highest of these lanes that has an icon, or 0 for none: The
++ *     column could hold them all, or they are further away.
++ */
++int wlmaker_clip_grid_overflow_lane(const wlmaker_clip_grid_t *grid_ptr);
++
+ /** @return The highest slot used in `lane`, or 0 (the Clip's row). */
+ int wlmaker_clip_grid_max_slot(const wlmaker_clip_grid_t *grid_ptr, int lane);
+ 
