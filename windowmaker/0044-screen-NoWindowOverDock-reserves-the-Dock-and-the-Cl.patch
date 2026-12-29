@@ -12,6 +12,10 @@ of the monitor, of the Clip. A panel in the same column counts once, and
 the icons are still arranged below the Clip.
 
 The dialogs of a panel, which are at its level, are kept in the area too.
+
+Only the reservations of the other clients are checked for leaving too
+little room: beside a wide panel, the columns of the Dock and the Clip
+made the area narrow enough for the panel to be ignored.
 ---
 diff --git a/WPrefs.app/WindowHandling.c b/WPrefs.app/WindowHandling.c
 --- a/WPrefs.app/WindowHandling.c
@@ -224,14 +228,16 @@ diff --git a/src/screen.c b/src/screen.c
  
  		if (wPreferences.no_window_over_icons) {
  			if (wPreferences.icon_yard & IY_VERT) {
-@@ -930,6 +964,7 @@ void wScreenUpdateUsableArea(WScreen *scr)
+@@ -930,8 +964,7 @@ void wScreenUpdateUsableArea(WScreen *scr)
  					scr->totalUsableArea[i].y2 -= wPreferences.icon_size;
  			}
  		}
+-
+-		dropAbsurdReservations(&scr->totalUsableArea[i], rect);
 +		reserveClip(scr, &scr->totalUsableArea[i], i);
  
- 		dropAbsurdReservations(&scr->totalUsableArea[i], rect);
- 
+ 		tmp_area = (scr->totalUsableArea[i].x2 - scr->totalUsableArea[i].x1) *
+ 		    (scr->totalUsableArea[i].y2 - scr->totalUsableArea[i].y1);
 diff --git a/src/screen.h b/src/screen.h
 --- a/src/screen.h
 +++ b/src/screen.h
