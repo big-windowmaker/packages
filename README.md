@@ -12,7 +12,7 @@
   <a href="https://github.com/big-windowmaker/packages/actions/workflows/build.yml"><img src="https://github.com/big-windowmaker/packages/actions/workflows/build.yml/badge.svg" alt="build"></a>
   <img src="https://img.shields.io/badge/receitas-16-2d85c6" alt="16 receitas">
   <img src="https://img.shields.io/badge/pacotes-56-2d85c6" alt="56 pacotes">
-  <img src="https://img.shields.io/badge/windowmaker-0.96.0.r130--36-2d85c6" alt="windowmaker 0.96.0.r130-36">
+  <img src="https://img.shields.io/badge/windowmaker-0.96.0.r130--37-2d85c6" alt="windowmaker 0.96.0.r130-37">
   <img src="https://img.shields.io/badge/arch-x86__64-555" alt="x86_64">
   <img src="https://img.shields.io/badge/PKGBUILDs-0BSD-blue" alt="Licença 0BSD">
 </p>
@@ -58,7 +58,7 @@ integração do [big-wm](https://github.com/big-windowmaker/big-wm).
 
 | Pacote | Versão | O que mudou |
 |---|---|---|
-| `windowmaker` | `1:0.96.0.r130.g558e67f-36` | A Central de DockApps acopla, move e retira dockapps com a sessão aberta, nenhuma janela fica atrás do dock com abas, do Dock, do Clip nem de outro painel, e um diálogo que bloqueia o programa abre centralizado nele e vem para a frente quando ele é clicado. O menu raiz mostra os atalhos de cada item, como no teclado, e a lupa amplia a tela inteira também no Wayland. Depende da versão exata das bibliotecas de imagem (`libjxl.so`, `libtiff.so`, `libwebp.so`...). Se uma delas mudar, o pacman recusa a atualização em vez de deixar o computador sem tela de login. |
+| `windowmaker` | `1:0.96.0.r130.g558e67f-37` | A Central de DockApps acopla, move e retira dockapps com a sessão aberta, nenhuma janela fica atrás do dock com abas, do Dock, do Clip nem de outro painel, e um diálogo que bloqueia o programa abre centralizado nele e vem para a frente quando ele é clicado. O menu raiz mostra os atalhos de cada item, como no teclado, e a lupa amplia a tela inteira também no Wayland. Depende da versão exata das bibliotecas de imagem (`libjxl.so`, `libtiff.so`, `libwebp.so`...). Se uma delas mudar, o pacman recusa a atualização em vez de deixar o computador sem tela de login. |
 | `wlmaker` | `1:0.8.r96.g5576886-43` | A Central de DockApps acopla, move e retira dockapps com a sessão aberta, o monitor religado volta com o modo que ele anuncia, cada dock mostra as janelas do seu monitor, nenhuma janela fica atrás de um painel, e um diálogo que bloqueia o programa abre centralizado nele e vem para a frente quando ele é clicado. O menu raiz mostra os atalhos de cada item, como no teclado. |
 | `big-dockapps` | `20260412-19` | Mais sete dockapps do Window Maker (cnslock, gaugeCPU, jogo da velha, Matrix...), e o `wmcube` desenha desde o início, em vez de ficar branco por 3 s. |
 | `libthunarx` | `4.21.9+r21+gfe0938a20-1` | Novo, no lugar do `thunar-git`: a biblioteca e as extensões do Thunar, sem o programa. O gerenciador de arquivos agora é o [Big WM FileViewer](https://github.com/big-windowmaker/big-wm-fileviewer). |
@@ -96,7 +96,7 @@ integração do [big-wm](https://github.com/big-windowmaker/big-wm).
 | **Arquitetura** | `x86_64` (temas, chaveiro e `biglinux-livecd` são `any`) |
 | **Sistemas** | BigLinux e BigCommunity, sobre o Manjaro; o CI compila e instala num contêiner Manjaro limpo |
 | **Conteúdo** | 16 receitas, 56 pacotes |
-| **X11** | Window Maker `0.96.0.r130` (`558e67f`) + 47 patches |
+| **X11** | Window Maker `0.96.0.r130` (`558e67f`) + 48 patches |
 | **Wayland** | wlmaker `0.8.r96` (`5576886`) + 247 patches e 4 do `libbase`, sobre o `wlroots0.20` |
 | **Tela de login** | wdm `1.28` (`wdm.service`), com sessões X11 e Wayland |
 | **Dockapps** | 40 no `big-dockapps`, mais o `wmpulsemixer` e os do `wmake-zones` |
@@ -278,7 +278,7 @@ Versões lidas das `.SRCINFO` desta revisão (`pkgver-pkgrel`).
 
 | Diretório | Pacotes gerados | Versão | O que traz | Origem e patches |
 |---|---|---|---|---|
-| [`windowmaker/`](windowmaker/PKGBUILD) | `windowmaker` | `1:0.96.0.r130.g558e67f-36` | O Window Maker da sessão X11, com Pango, XRes, JPEG XL e catálogos pt_BR completos. Substitui o `extra/windowmaker` 0.96.0. Usa `epoch=1` porque, sem ela, o `vercmp` põe `0.96.0.r130` antes de `0.96.0`. | `master` do [window-maker/wmaker](https://github.com/window-maker/wmaker) no commit `558e67f`; **47 patches** ([lista](#patches-do-windowmaker)). |
+| [`windowmaker/`](windowmaker/PKGBUILD) | `windowmaker` | `1:0.96.0.r130.g558e67f-37` | O Window Maker da sessão X11, com Pango, XRes, JPEG XL e catálogos pt_BR completos. Substitui o `extra/windowmaker` 0.96.0. Usa `epoch=1` porque, sem ela, o `vercmp` põe `0.96.0.r130` antes de `0.96.0`. | `master` do [window-maker/wmaker](https://github.com/window-maker/wmaker) no commit `558e67f`; **47 patches** ([lista](#patches-do-windowmaker)). |
 | [`wlmaker/`](wlmaker/PKGBUILD) | `wlmaker` | `1:0.8.r96.g5576886-43` | O compositor Wayland da sessão Wayland, com `wlmdock`, Clip, dockapps nativos (`wlmclock`, `wlmmixer`, `wlmeyes`...) e XWayland. | `main` (0.9 em desenvolvimento) do [phkaeser/wlmaker](https://github.com/phkaeser/wlmaker) no commit `5576886` (16/11/2026, com ext-workspace-v1 e a refatoração do layout do toolkit), contra `wlroots0.20`; **247 patches** ([lista](#patches-do-wlmaker)). |
 | [`big-dockapps/`](big-dockapps/PKGBUILD) | `libdockapp` e 40 dockapps: `wmclock`, `wmcpuload`, `wmmemload`, `wmnet`, `wmsystemtray`, `wmbattery`, `wmusic`, `wmshutdown`, `wmmoonclock`, `wmcube`, `wmudmount`, `pclock`, `wmwifi`, `minidock`, `minicontrol`, `wmapmload`, `mountapp`, `wmcalclock`, `wmtime`, `wmclockmon`, `wmtz`, `wmtop`, `wmfsm`, `wmmon`, `wmcliphist`, `wmgtemp`, `wmsun`, `wmcalc`, `wmpager`, `wmcpufreq`, `wmglobe`, `wmweather`, `wmeyes`, `cnslock`, `wmcore`, `wmifinfo`, `wmmatrix`, `wmmisc`, `wmtictactoe`, `wmwork` | `20260412-19` | Os dockapps clássicos do Dock e da Central de DockApps. | [window-maker/dockapps](https://github.com/window-maker/dockapps) no commit `251e851` e tarballs de SourceForge, Zenwalk, Debian e FreeBSD; **31 patches**: `wmcliphist` no histórico do `big-wm-clipboard` (Super+V), com a última cópia certa quando o dono some, o Modo privado no menu e imagem, arquivos e HTML guardados junto do texto, `wmfsm` sem cair com montagens overlay e listando só discos, `wmusic` seguindo o player MPRIS que toca (pelos sinais do D-Bus, sem consultar a cada segundo), `minidock`/`minicontrol` em GTK 3, `wmapmload` pelo `/sys`, `wmcpufreq` pela `libcpupower`... |
 | [`wmpulsemixer/`](wmpulsemixer/PKGBUILD) | `wmpulsemixer` | `0.2.2-1` | O volume padrão do Dock: saída e microfone pelo PulseAudio/PipeWire. | Tag `0.2.2` do [polletfa/wmpulsemixer](https://github.com/polletfa/wmpulsemixer); 1 patch: espera o servidor de áudio, roda do mouse pelo volume real, menu de dispositivos sem efeito nos controles. |
@@ -449,7 +449,7 @@ Com `.ci-localdeps`, compile e instale antes o pacote listado. Para o
   `libarchive.so` (ver `analysis/02-x11-wmaker-dockapps.md`, seção 2.3). O
   `check()` roda o `make check` do upstream. As sonames (`libwraster.so.6`,
   `libWINGs.so.3`, `libWUtil.so.5`, `libWMaker.so.1`) são as mesmas da 0.96.0.
-  Os 47 patches (`git format-patch` da branch `big-wm/missao-2026-11` do
+  Os 48 patches (`git format-patch` da branch `big-wm/missao-2026-11` do
   fork, um commit por mudança, mais o 0032, do `check()`, o 0033, do balão
   dos ícones de aplicativo, o 0034, do `wmcliphist` depois de reiniciar,
   o 0035, do balão dos programas GTK 4 em Python, o 0036, do papel de

@@ -14,11 +14,11 @@ does when opened by the right button.
  static int restoreMenuRecurs(WScreen *scr, WMPropList *menus, WMenu *menu, const char *path);
  static void selectEntry(WMenu * menu, int entry_no);
 +static WMenu *parentMenu(WMenu * menu);
-+static Bool pointerOnSubmenuEntry(WMenu *root);
++static Bool pointerOnSubmenuEntry(WScreen *scr, WMenu *root);
  static void closeCascade(WMenu * menu);
  
  /****** Notification Observers ******/
-@@ -921,12 +923,17 @@
+@@ -921,12 +923,18 @@
  	return -1;
  }
  
@@ -33,10 +33,11 @@ does when opened by the right button.
  	int index;
 +	int result;
 +	WMenu *root;
++	WScreen *scr = menu->frame->screen_ptr;
  	WMenuEntry *entry;
  	int old_pos_x = menu->frame_x;
  	int old_pos_y = menu->frame_y;
-@@ -1034,7 +1041,10 @@
+@@ -1034,7 +1042,10 @@
  						XUngrabKeyboard(dpy, CurrentTime);
  
  						selectEntry(menu->cascades[entry->cascade], 0);
@@ -48,7 +49,7 @@ does when opened by the right button.
  							done = 1;
  
  						XGrabKeyboard(dpy, menu->frame->core->window, True,
-@@ -1070,15 +1080,20 @@
+@@ -1070,15 +1081,20 @@
  			break;
  
  		default:
@@ -60,7 +61,7 @@ does when opened by the right button.
  			WMHandleEvent(&event);
 +
 +			if (event.type == ButtonPress)
-+				done = pointerOnSubmenuEntry(root) ? 3 : 1;
++				done = pointerOnSubmenuEntry(scr, root) ? 3 : 1;
  		}
  	}
  
@@ -72,19 +73,19 @@ does when opened by the right button.
  	if (done == 2 && menu->selected_entry >= 0) {
  		entry = menu->entries[menu->selected_entry];
  	} else {
-@@ -1426,6 +1441,26 @@
+@@ -1426,6 +1442,26 @@
  	return menu;
  }
  
 +/* Whether the pointer is on an entry that opens a submenu, in the root menu or
 + * in one opened from it. */
-+static Bool pointerOnSubmenuEntry(WMenu *root)
++static Bool pointerOnSubmenuEntry(WScreen *scr, WMenu *root)
 +{
 +	WMenu *under;
 +	WMenuEntry *entry;
 +	int x, y, entry_no;
 +
-+	under = findMenu(root->frame->screen_ptr, &x, &y);
++	under = findMenu(scr, &x, &y);
 +	if (under == NULL || parentMenu(under) != root)
 +		return False;
 +
