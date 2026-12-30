@@ -40,6 +40,12 @@ DisplayManager*wdmUserList:	true
 ! wdmDefaultUser com a senha wdmDefaultPasswd, pelo PAM, na
 ! wdmDefaultSession; depois de sair da sessão, a tela aparece.
 DisplayManager*wdmAutoLogin:	false
+! Login automático do sistema instalado: este arquivo do root, com o nome de
+! uma conta, faz a primeira tela desde o boot entrar nela sem senha (serviço
+! PAM wdm-autologin), na última sessão que ela escolheu. Sem o arquivo, a
+! tela de login aparece. O instalador o cria quando "Entrar automaticamente"
+! é marcado; para desligar, apague-o. Só no display :0.
+DisplayManager._0.wdmAutoLoginFile:	/etc/wdm/autologin
 ! Reiniciar e desligar pela tela de login, sem senha (como no LightDM).
 DisplayManager*wdmReboot:	/usr/bin/systemctl reboot
 DisplayManager*wdmHalt:		/usr/bin/systemctl poweroff

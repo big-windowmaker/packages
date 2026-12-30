@@ -42,6 +42,9 @@
 #   0009  sessão lembrada: a duração é contada desde o boot, não pelo relógio,
 #         que a rede pode atrasar no meio da sessão; a recuperação do sistema
 #         (DesktopNames=BigRecovery) nunca é lembrada.
+#   0010  login automático do sistema instalado (wdmAutoLoginFile), sem
+#         senha gravada: serviço PAM próprio, só para a conta que o root
+#         escolheu e uma vez por boot.
 # A configuração (wdm-config, Xservers, Xsession, Wsession, PAM, unidade do
 # systemd) fica neste diretório, fora dos patches.
 #
@@ -51,7 +54,7 @@ pkgname=wdm
 pkgver=1.28
 _debrel=27
 _snapshot=20230829T151102Z
-pkgrel=19
+pkgrel=20
 pkgdesc='WINGs Display Manager: login screen with the NeXT look, X11 and Wayland sessions'
 arch=(x86_64)
 url='https://github.com/raorn/wdm'
@@ -79,6 +82,7 @@ optdepends=(
 )
 backup=(
   etc/pam.d/wdm
+  etc/pam.d/wdm-autologin
   etc/wdm/Wsession
   etc/wdm/Xaccess
   etc/wdm/Xreset
@@ -102,6 +106,7 @@ source=(
   0007-wdmLogin-background-per-monitor.patch
   0008-wdmLogin-go-button-asks-password.patch
   0009-wdm-remembered-session.patch
+  0010-wdm-autologin-installed-system.patch
   wdm-config
   wdmLogin-config
   Xservers
@@ -113,6 +118,7 @@ source=(
   Xsession
   Wsession
   wdm.pam
+  wdm-autologin.pam
   wdm.service
   wdm.tmpfiles
   test-sessions.c
@@ -128,7 +134,8 @@ sha256sums=('dbd4a1fe635592bda8ff748f6c071ba29141c7ea41c80477a64bf672c5d072b7'
             'fe3a31d8dd98b7b9ac846cc86eb579fdcd7ae2010fbfe0944cc3f6e679c0caef'
             '5300e38ad7068bd77a80ee302634c95511cb803ea563991ae1df64fcdd7ee0c6'
             'a4b255b23dbe3e493053f12fcc81f82ac4beb3d98aea42f260de94182e4cc2a6'
-            '4ce62e85e6773d33b7604e18fa4fb6da9acd33d66143e13544d8196f1f48eede'
+            '351243f59b0080a65169469fd61140bf6ab8eeace4af81ec52d4516996fd288f'
+            '4bab430ae2b00c539d4b050f36d428b4e990aa3260c64406d78529ec9ee699d8'
             '5894cdcf5c6149f79c3f4833533a152371a9ecb0acec9de7b24f67e0a57779fb'
             '2307e89b459169f00a7ef000de7bf4e39d8124ca060edaadcffa552f8fccabee'
             'ea0b27c20519b8087e5a331d8b76f4a7042bdc8171b1ac26fb9cbf3001822311'
@@ -139,9 +146,10 @@ sha256sums=('dbd4a1fe635592bda8ff748f6c071ba29141c7ea41c80477a64bf672c5d072b7'
             '0e8649c1a32be7c07ba4f06624ebe73d065671a013e4007e5cddbc27554ee67c'
             '2b283255df3416dd3b62d46ae2ffedba3946ab103455a2736cf4e9335f9bfd48'
             '64ef5a2ce80d9385e3a9e984349a36ae83a3349005509e8105d4f7065300cfe3'
+            '4c15ae3fab3ae0df1b1fa6bc565c8a61e9f30012643dfa702427e719f0a62cc5'
             '5404f913a87c43bf518b0b3089d5e538a52fd2b52183a394ef035bdd9037cb34'
             '3b7ece92f7a2b2f17a8c79368a4f6739d6c037ddd14bd7cae1f05b595e9318d7'
-            '528ba401fbe95c3adc01a3381cad31d97ab3866ac080dbef10a53673b61ce61e')
+            '2957ecdf4f8f5b0cddd63bc4d0feb46f39df2c9b43a2bc331213c83036b5b3ea')
 
 prepare() {
   cd "wdm-${pkgver}"
@@ -153,7 +161,7 @@ prepare() {
     patch -Np1 -i "${srcdir}/debian/patches/${_p}"
   done < "${srcdir}/debian/patches/series"
 
-  for _p in "${srcdir}"/000[0-9]-*.patch; do
+  for _p in "${srcdir}"/00[0-9][0-9]-*.patch; do
     patch -Np1 -i "${_p}"
   done
 
@@ -216,6 +224,7 @@ package() {
     install -Dm755 "${srcdir}/${_f}" "${pkgdir}/etc/wdm/${_f}"
   done
   install -Dm644 "${srcdir}/wdm.pam" "${pkgdir}/etc/pam.d/wdm"
+  install -Dm644 "${srcdir}/wdm-autologin.pam" "${pkgdir}/etc/pam.d/wdm-autologin"
   install -Dm644 "${srcdir}/wdm.service" "${pkgdir}/usr/lib/systemd/system/wdm.service"
   install -Dm644 "${srcdir}/wdm.tmpfiles" "${pkgdir}/usr/lib/tmpfiles.d/wdm.conf"
   install -Dm644 "${srcdir}/debian/copyright" "${pkgdir}/usr/share/licenses/${pkgname}/copyright"
