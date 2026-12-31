@@ -19,7 +19,7 @@ pkgname=windowmaker
 epoch=1
 _commit=558e67f30331eb03955d7bf3bf4a55c8520c64b6
 pkgver=0.96.0.r130.g558e67f
-pkgrel=37
+pkgrel=38
 pkgdesc='X11 window manager with a NeXTSTEP look and feel (upstream master snapshot)'
 arch=(x86_64)
 url='https://www.windowmaker.org/'
@@ -112,6 +112,8 @@ source=(
   0046-wmagnify-the-whole-screen-of-a-Wayland-session.patch
   0047-WINGs-The-numbers-of-the-color-panel-have-room-for-a.patch
   0048-menu-a-click-on-a-submenu-keeps-the-F12-menu-open.patch
+  0049-rootmenu-rebuild-the-shortcut-tree-after-the-menu-is.patch
+  0050-WINGs-do-not-read-past-the-event-mask-table.patch
 )
 sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             '08c066aabb93d30db14e8cb3a27e8e858393a67e6e8c7e9318b810251e3bd337'
@@ -161,7 +163,9 @@ sha256sums=('a86074fcac28629ad66ad970f59d5ea1b7ea494880d61d0ed0ffa0d1b3f84dcf'
             '3e6ae6477e3b800071f8bb7dce015b483cf371bf1f4d21d2d578d40f7b447c17'
             '6c4c5c0c508f2f264a5a4b07328354b6c455d7d6ee95543c0226f938221ebc1c'
             '16ad18b1ae9a73bec82d7925c27df7a7c6180b93f2f2c83c1f807bb385ba2eb6'
-            '265690f5953dcbdca3086114b89f098b5395d135855e32bb658a1f92d1b292f6')
+            '265690f5953dcbdca3086114b89f098b5395d135855e32bb658a1f92d1b292f6'
+            '83ee5ba10d05bcbbed213974b892169a00545f0eac1c68b36dd3294a92d69567'
+            'd5f3c3c632f30d641cbda596602c981322de36f39e8211e7d1e43dfe8ddbbdc0')
 
 prepare() {
   cd wmaker
@@ -413,6 +417,15 @@ prepare() {
   # 0048: no menu aberto pelo F12, o clique num item com submenu fechava tudo em
   # vez de abrir o submenu. Enviar ao upstream.
   patch -Np1 -i "${srcdir}/0048-menu-a-click-on-a-submenu-keeps-the-F12-menu-open.patch"
+
+  # 0049: o atalho de um item do menu raiz (Alt+Espaço, Super+E...) derrubava o
+  # Window Maker se o menu tivesse sido refeito antes: a árvore dos atalhos
+  # ainda apontava para o menu antigo, já liberado. Enviar ao upstream.
+  patch -Np1 -i "${srcdir}/0049-rootmenu-rebuild-the-shortcut-tree-after-the-menu-is.patch"
+
+  # 0050: os eventos das extensões do X liam além do fim da tabela de máscaras.
+  # Enviar ao upstream.
+  patch -Np1 -i "${srcdir}/0050-WINGs-do-not-read-past-the-event-mask-table.patch"
 
   # O master não define mais X-GDM-SessionRegisters no wmaker.desktop, então o
   # sed que o Arch faz na 0.96.0 não é necessário aqui.

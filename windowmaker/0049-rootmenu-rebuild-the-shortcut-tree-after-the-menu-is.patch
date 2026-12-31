@@ -1,0 +1,177 @@
+From: Rafael Ruscher <rruscher@gmail.com>
+Subject: [PATCH] rootmenu: rebuild the shortcut tree after the menu is remade
+
+OpenRootMenu() and wRootMenuReparse() free the old menu, but the tree that
+handleKeyPress() searches kept pointing at its entries: the next root menu
+shortcut called a freed callback, and Window Maker crashed. Whoever adds or
+frees a menu shortcut now marks the tree as stale, and the next key press
+rebuilds it first. A walk over the actions of a key stops if one of them
+replaced the tree, and a chain in progress is left before its nodes go.
+
+---
+ src/defaults.c |  5 +++++
+ src/event.c    | 20 +++++++++++++++++++-
+ src/event.h    |  1 +
+ src/keytree.c  |  9 +++++++++
+ src/keytree.h  | 10 ++++++++++
+ src/rootmenu.c |  2 ++
+ 6 files changed, 46 insertions(+), 1 deletion(-)
+
+diff --git a/src/defaults.c b/src/defaults.c
+index 6faf3ee3..04690a82 100644
+--- a/src/defaults.c
++++ b/src/defaults.c
+@@ -52,6 +52,7 @@
+ #include "screen.h"
+ #include "resources.h"
+ #include "defaults.h"
++#include "event.h"
+ #include "keybind.h"
+ #include "xmodifier.h"
+ #include "icon.h"
+@@ -1432,8 +1433,12 @@ void wKeyTreeRebuild(WScreen *scr)
+ 	/* Parameter not used */
+ 	(void)scr;
+ 
++	/* the cursor of a chain points into the old trie */
++	wKeyChainCancel();
+ 	wKeyTreeDestroy(wKeyTreeRoot);
+ 	wKeyTreeRoot = NULL;
++	wKeyTreeStale = False;
++	wKeyTreeVersion++;
+ 
+ 	/* Insert all wKeyBindings[] entries */
+ 	for (i = 0; i < WKBD_LAST; i++) {
+diff --git a/src/event.c b/src/event.c
+index 6c089631..734a6c8b 100644
+--- a/src/event.c
++++ b/src/event.c
+@@ -1513,6 +1513,17 @@ static void wCancelChainTimer(void)
+ 	}
+ }
+ 
++/* Leave the chain in progress, if any */
++void wKeyChainCancel(void)
++{
++	if (w_global.shortcut.curpos == NULL)
++		return;
++
++	wCancelChainTimer();
++	XUngrabKeyboard(dpy, CurrentTime);
++	w_global.shortcut.curpos = NULL;
++}
++
+ #define ISMAPPED(w) ((w) && !(w)->flags.miniaturized && ((w)->flags.mapped || (w)->flags.shaded))
+ #define ISFOCUSED(w) ((w) && (w)->flags.focused)
+ 
+@@ -2113,6 +2124,7 @@ static void handleKeyPress(XEvent * event)
+ 	WKeyNode  *siblings;
+ 	WKeyNode  *match;
+ 	WKeyAction *act;
++	unsigned int version;
+ 	int modifiers;
+ 
+ 	/* ignore CapsLock */
+@@ -2239,6 +2251,9 @@ static void handleKeyPress(XEvent * event)
+ 	 * NULL means we are at the root (idle).                              *
+ 	 * ------------------------------------------------------------------ */
+ 
++	if (wKeyTreeStale)
++		wKeyTreeRebuild(scr);
++
+ 	if (w_global.shortcut.curpos == NULL && wCommandKeysHandle(scr, &event->xkey, modifiers))
+ 		return;
+ 
+@@ -2333,7 +2348,8 @@ static void handleKeyPress(XEvent * event)
+ 		}
+ 	}
+ 
+-	/* Execute all leaf actions for this key sequence */
++	/* Execute all leaf actions for this key sequence, unless one of them replaces the trie */
++	version = wKeyTreeVersion;
+ 	for (act = match->actions; act != NULL; act = act->next) {
+ 		if (act->type == WKN_MENU) {
+ 			WMenu *menu  = (WMenu *) act->u.menu.menu;
+@@ -2343,6 +2359,8 @@ static void handleKeyPress(XEvent * event)
+ 		} else {
+ 			dispatchWKBDCommand(act->u.wkbd_idx, scr, wwin, event);
+ 		}
++		if (version != wKeyTreeVersion)
++			break;
+ 	}
+ 	return;
+ }
+diff --git a/src/event.h b/src/event.h
+index 21c6c1bb..04882ea0 100644
+--- a/src/event.h
++++ b/src/event.h
+@@ -34,6 +34,7 @@ void DispatchEvent(XEvent *event);
+ void ProcessPendingEvents(void);
+ WMagicNumber wAddDeathHandler(pid_t pid, WDeathHandler *callback, void *cdata);
+ Bool IsDoubleClick(WScreen *scr, XEvent *event);
++void wKeyChainCancel(void);
+ 
+ /* called from the signal handler */
+ void NotifyDeadProcess(pid_t pid, unsigned char status);
+diff --git a/src/keytree.c b/src/keytree.c
+index 29f23258..27d38048 100644
+--- a/src/keytree.c
++++ b/src/keytree.c
+@@ -26,6 +26,15 @@
+ /* Global trie root */
+ WKeyNode *wKeyTreeRoot = NULL;
+ 
++Bool wKeyTreeStale = False;
++unsigned int wKeyTreeVersion = 0;
++
++void wKeyTreeInvalidate(void)
++{
++	wKeyTreeStale = True;
++	wKeyTreeVersion++;
++}
++
+ WKeyNode *wKeyTreeFind(WKeyNode *siblings, unsigned int mod, KeyCode key)
+ {
+ 	WKeyNode *p = siblings;
+diff --git a/src/keytree.h b/src/keytree.h
+index 47788687..dea78b5b 100644
+--- a/src/keytree.h
++++ b/src/keytree.h
+@@ -65,6 +65,16 @@ typedef struct WKeyNode {
+ /* Global trie root */
+ extern WKeyNode *wKeyTreeRoot;
+ 
++/*
++ * The root-menu actions point into menus: whoever adds or frees a menu
++ * shortcut calls wKeyTreeInvalidate(), and the next key press rebuilds the
++ * trie before using it. wKeyTreeVersion changes with each invalidation and
++ * each rebuild, so that a walk over the actions knows when to stop.
++ */
++extern Bool wKeyTreeStale;
++extern unsigned int wKeyTreeVersion;
++void wKeyTreeInvalidate(void);
++
+ /*
+  * Insert a key sequence into *root.
+  *   mods[0]/keys[0] - root (leader) key
+diff --git a/src/rootmenu.c b/src/rootmenu.c
+index e1cef370..c845d86d 100644
+--- a/src/rootmenu.c
++++ b/src/rootmenu.c
+@@ -432,6 +432,7 @@ static void removeShortcutsForMenu(WMenu * menu)
+ 	}
+ 	shortcutList = newList;
+ 	menu->menu->screen_ptr->flags.root_menu_changed_shortcuts = 1;
++	wKeyTreeInvalidate();
+ }
+ 
+ static Bool addShortcut(const char *file, const char *shortcutDefinition, WMenu *menu, WMenuEntry *entry)
+@@ -513,6 +514,7 @@ static Bool addShortcut(const char *file, const char *shortcutDefinition, WMenu
+ 	shortcutList = ptr;
+ 
+ 	menu->menu->screen_ptr->flags.root_menu_changed_shortcuts = 1;
++	wKeyTreeInvalidate();
+ 
+ 	return True;
+ }
+-- 

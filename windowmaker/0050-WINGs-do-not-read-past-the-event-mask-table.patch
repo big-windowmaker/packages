@@ -1,0 +1,26 @@
+From: Rafael Ruscher <rruscher@gmail.com>
+Subject: [PATCH] WINGs: do not read past the event mask table
+
+The events of the X extensions (RandR, Shape, XKB) have numbers above the
+core ones, and WMHandleEvent() used them to index a table that ends at
+MappingNotify.
+
+---
+ WINGs/wevent.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/WINGs/wevent.c b/WINGs/wevent.c
+index 71be3d77..15392dc5 100644
+--- a/WINGs/wevent.c
++++ b/WINGs/wevent.c
+@@ -190,7 +190,8 @@ int WMHandleEvent(XEvent * event)
+ 		return False;
+ 	}
+ 
+-	mask = eventMasks[event->xany.type];
++	/* the events of the X extensions come after the ones of the table */
++	mask = event->type < wlengthof(eventMasks) ? eventMasks[event->type] : 0;
+ 
+ 	window = event->xany.window;
+ 
+-- 
