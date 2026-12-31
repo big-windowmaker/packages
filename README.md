@@ -96,7 +96,7 @@ integração do [big-wm](https://github.com/big-windowmaker/big-wm).
 | **Arquitetura** | `x86_64` (temas, chaveiro e `biglinux-livecd` são `any`) |
 | **Sistemas** | BigLinux e BigCommunity, sobre o Manjaro; o CI compila e instala num contêiner Manjaro limpo |
 | **Conteúdo** | 16 receitas, 56 pacotes |
-| **X11** | Window Maker `0.96.0.r130` (`558e67f`) + 48 patches |
+| **X11** | Window Maker `0.96.0.r130` (`558e67f`) + 50 patches |
 | **Wayland** | wlmaker `0.8.r96` (`5576886`) + 249 patches e 4 do `libbase`, sobre o `wlroots0.20` |
 | **Tela de login** | wdm `1.28` (`wdm.service`), com sessões X11 e Wayland |
 | **Dockapps** | 40 no `big-dockapps`, mais o `wmpulsemixer` e os do `wmake-zones` |
