@@ -1,0 +1,209 @@
+From: Rafael Ruscher <rruscher@gmail.com>
+Date: Thu, 31 Dec 2026 12:48:15 -0300
+Subject: [PATCH] toolkit: The window activated below a menu gets the keyboard
+
+A click on another window closed the open menu, and the seat's grab for
+the menu ignored the new focus: The window looked active, and the keys
+still went to the program with the menu, until some other window had
+been activated in between.
+
+---
+diff --git a/src/toolkit/surface.c b/src/toolkit/surface.c
+index 1c5628d..3deb9a4 100644
+--- a/src/toolkit/surface.c
++++ b/src/toolkit/surface.c
+@@ -26,6 +26,8 @@
+ #include <libbase/libbase.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <sys/socket.h>
++#include <unistd.h>
+ #include <wayland-server-protocol.h>
+ #include <wayland-util.h>
+ #define WLR_USE_UNSTABLE
+@@ -96,6 +98,11 @@ struct _wlmtk_surface_t {
+ 
+     /** Whether this surface is activated, ie. has keyboard focus. */
+     bool                      activated;
++    /**
++     * Listener for the seat's `keyboard_grab_end` signal. Connected while the
++     * surface is activated, but a grab (an open menu) kept the keyboard.
++     */
++    struct wl_listener        keyboard_grab_end_listener;
+ 
+     /**
+      * A button was pressed on this surface, and not all buttons are up yet:
+@@ -146,6 +153,10 @@ static bool _wlmtk_surface_element_keyboard_event(
+     wlmtk_element_t *element_ptr,
+     struct wlr_keyboard_key_event *wlr_keyboard_key_event_ptr);
+ 
++static void _wlmtk_surface_enter_keyboard(wlmtk_surface_t *surface_ptr);
++static void _wlmtk_surface_handle_keyboard_grab_end(
++    struct wl_listener *listener_ptr,
++    void *data_ptr);
+ static void _wlmtk_surface_handle_wlr_scene_tree_node_destroy(
+     struct wl_listener *listener_ptr,
+     void *data_ptr);
+@@ -264,18 +275,17 @@ void wlmtk_surface_set_activated(
+     if (surface_ptr->activated == activated) return;
+ 
+     if (NULL != surface_ptr->wlr_seat_ptr) {
+-        struct wlr_keyboard *wlr_keyboard_ptr = wlr_seat_get_keyboard(
+-            surface_ptr->wlr_seat_ptr);
++        wlmtk_util_disconnect_listener(
++            &surface_ptr->keyboard_grab_end_listener);
+         if (activated) {
+-            // Sets keyboard focus also without a keyboard: The seat tracks
+-            // the focus, so that keys of a keyboard added later (hotplug,
+-            // virtual keyboard) go to this surface.
+-            wlr_seat_keyboard_notify_enter(
+-                surface_ptr->wlr_seat_ptr,
+-                surface_ptr->wlr_surface_ptr,
+-                NULL != wlr_keyboard_ptr ? wlr_keyboard_ptr->keycodes : NULL,
+-                NULL != wlr_keyboard_ptr ? wlr_keyboard_ptr->num_keycodes : 0,
+-                NULL != wlr_keyboard_ptr ? &wlr_keyboard_ptr->modifiers : NULL);
++            _wlmtk_surface_enter_keyboard(surface_ptr);
++            // The grab of a menu ignores the new focus.
++            if (wlr_seat_keyboard_has_grab(surface_ptr->wlr_seat_ptr)) {
++                wlmtk_util_connect_listener_signal(
++                    &surface_ptr->wlr_seat_ptr->events.keyboard_grab_end,
++                    &surface_ptr->keyboard_grab_end_listener,
++                    _wlmtk_surface_handle_keyboard_grab_end);
++            }
+         } else if (surface_ptr->wlr_seat_ptr->keyboard_state.focused_surface ==
+                    surface_ptr->wlr_surface_ptr) {
+             wlr_seat_keyboard_clear_focus(surface_ptr->wlr_seat_ptr);
+@@ -448,6 +458,7 @@ void _wlmtk_surface_fini(wlmtk_surface_t *surface_ptr)
+     if (_wlmtk_surface_pressed_ptr == surface_ptr) {
+         _wlmtk_surface_pressed_ptr = NULL;
+     }
++    wlmtk_util_disconnect_listener(&surface_ptr->keyboard_grab_end_listener);
+     _wlmtk_surface_forget_shape_trees(surface_ptr, true);
+     if (NULL != surface_ptr->shape_ptr) free(surface_ptr->shape_ptr);
+     if (NULL != surface_ptr->wlr_scene_tree_ptr) {
+@@ -740,6 +751,38 @@ bool _wlmtk_surface_element_keyboard_event(
+     return true;
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/**
++ * Gives the keyboard focus to the surface. Also without a keyboard: The seat
++ * tracks the focus, so that keys of a keyboard added later (hotplug, virtual
++ * keyboard) go to this surface.
++ *
++ * @param surface_ptr
++ */
++void _wlmtk_surface_enter_keyboard(wlmtk_surface_t *surface_ptr)
++{
++    struct wlr_keyboard *wlr_keyboard_ptr = wlr_seat_get_keyboard(
++        surface_ptr->wlr_seat_ptr);
++    wlr_seat_keyboard_notify_enter(
++        surface_ptr->wlr_seat_ptr,
++        surface_ptr->wlr_surface_ptr,
++        NULL != wlr_keyboard_ptr ? wlr_keyboard_ptr->keycodes : NULL,
++        NULL != wlr_keyboard_ptr ? wlr_keyboard_ptr->num_keycodes : 0,
++        NULL != wlr_keyboard_ptr ? &wlr_keyboard_ptr->modifiers : NULL);
++}
++
++/* ------------------------------------------------------------------------- */
++/** The menu that held the keyboard closed: The surface gets it. */
++void _wlmtk_surface_handle_keyboard_grab_end(
++    struct wl_listener *listener_ptr,
++    __UNUSED__ void *data_ptr)
++{
++    wlmtk_surface_t *surface_ptr = BS_CONTAINER_OF(
++        listener_ptr, wlmtk_surface_t, keyboard_grab_end_listener);
++    wlmtk_util_disconnect_listener(&surface_ptr->keyboard_grab_end_listener);
++    _wlmtk_surface_enter_keyboard(surface_ptr);
++}
++
+ /* ------------------------------------------------------------------------- */
+ /**
+  * Handler for the `destroy` signal of `wlr_scene_tree_ptr->node`.
+@@ -1114,12 +1157,14 @@ void _wlmtk_surface_commit_size(
+ static void test_create_destroy(bs_test_t *test_ptr);
+ static void test_dimensions(bs_test_t *test_ptr);
+ static void test_shape(bs_test_t *test_ptr);
++static void test_activated_during_grab(bs_test_t *test_ptr);
+ 
+ /** Test cases */
+ static const bs_test_case_t _wlmtk_surface_test_cases[] = {
+     { 1, "create_destroy", test_create_destroy },
+     { 1, "dimensions", test_dimensions },
+     { 1, "shape", test_shape },
++    { 1, "activated_during_grab", test_activated_during_grab },
+     BS_TEST_CASE_SENTINEL()
+ };
+ 
+@@ -1231,4 +1276,71 @@ void test_shape(bs_test_t *test_ptr)
+     wlmtk_surface_destroy(s);
+ }
+ 
++/* ------------------------------------------------------------------------- */
++/** Keyboard grab of a menu: The focus does not change. */
++static void _test_grab_enter(
++    __UNUSED__ struct wlr_seat_keyboard_grab *grab,
++    __UNUSED__ struct wlr_surface *surface,
++    __UNUSED__ const uint32_t keycodes[],
++    __UNUSED__ size_t num_keycodes,
++    __UNUSED__ const struct wlr_keyboard_modifiers *modifiers) {}
++/** See @ref _test_grab_enter. */
++static void _test_grab_cancel(
++    __UNUSED__ struct wlr_seat_keyboard_grab *grab) {}
++
++/* ------------------------------------------------------------------------- */
++/** A surface activated below an open menu gets the keyboard as it closes. */
++void test_activated_during_grab(bs_test_t *test_ptr)
++{
++    struct wl_display *display_ptr = wl_display_create();
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, display_ptr);
++    struct wlr_seat *seat_ptr = wlr_seat_create(display_ptr, "seat0");
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, seat_ptr);
++    int fds[2];
++    BS_TEST_VERIFY_EQ_OR_RETURN(
++        test_ptr, 0, socketpair(AF_UNIX, SOCK_STREAM, 0, fds));
++    struct wl_client *client_ptr = wl_client_create(display_ptr, fds[0]);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, client_ptr);
++
++    struct wlr_surface wlr_surface = {
++        .resource = wl_resource_create(
++            client_ptr, &wl_surface_interface, 4, 0) };
++    wl_list_init(&wlr_surface.current.subsurfaces_below);
++    wl_list_init(&wlr_surface.current.subsurfaces_above);
++    wl_signal_init(&wlr_surface.events.commit);
++    wl_signal_init(&wlr_surface.events.destroy);
++    wl_signal_init(&wlr_surface.events.map);
++    wl_signal_init(&wlr_surface.events.unmap);
++    wlmtk_surface_t *s = wlmtk_surface_create(&wlr_surface, seat_ptr);
++    BS_TEST_VERIFY_NEQ_OR_RETURN(test_ptr, NULL, s);
++
++    static const struct wlr_keyboard_grab_interface iface = {
++        .enter = _test_grab_enter,
++        .cancel = _test_grab_cancel,
++    };
++    struct wlr_seat_keyboard_grab grab = { .interface = &iface };
++
++    // Left again before the menu closes: No focus.
++    wlr_seat_keyboard_start_grab(seat_ptr, &grab);
++    wlmtk_surface_set_activated(s, true);
++    wlmtk_surface_set_activated(s, false);
++    wlr_seat_keyboard_end_grab(seat_ptr);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, NULL, seat_ptr->keyboard_state.focused_surface);
++
++    wlr_seat_keyboard_start_grab(seat_ptr, &grab);
++    wlmtk_surface_set_activated(s, true);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, NULL, seat_ptr->keyboard_state.focused_surface);
++    wlr_seat_keyboard_end_grab(seat_ptr);
++    BS_TEST_VERIFY_EQ(
++        test_ptr, &wlr_surface, seat_ptr->keyboard_state.focused_surface);
++
++    wlmtk_surface_set_activated(s, false);
++    wlmtk_surface_destroy(s);
++    wl_client_destroy(client_ptr);
++    wl_display_destroy(display_ptr);
++    close(fds[1]);
++}
++
+ /* == End of surface.c ===================================================== */
